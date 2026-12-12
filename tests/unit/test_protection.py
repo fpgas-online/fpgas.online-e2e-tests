@@ -129,6 +129,16 @@ def test_the_protected_device_is_refused_where_it_is_now_whoever_was_there_befor
     assert "acorn-holly" in DisruptionGuard(SITE, fetch=lambda _url: text).refusal(_board("a"))
 
 
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_protected_device_is_never_taken_to_be_gone(order):
+    """It may be there but silent (its agent dead for six hours) while another machine registers at its hostname."""
+    text = _registered(*[("a", SERIAL, "missing"), ("a", "0001", "operational"), ("b", "0002", "operational")][::order])
+    guard = DisruptionGuard(SITE, fetch=lambda _url: text)
+    assert "acorn-holly" in guard.refusal(_board("a"))
+    assert guard.refusal(_board("b")) == ""  # only its own hostname is refused
+
+
 # -- refusing the protected device ----------------------------------------------------------------------------------
 
 
