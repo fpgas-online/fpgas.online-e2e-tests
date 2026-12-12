@@ -381,7 +381,8 @@ def upload_succeeded(page_text: str) -> bool:
     return "uploaded" in text and not any(word in text for word in _ERROR_PAGE)
 
 
-# Where the board page itself answers an upload (fpgas.online-site pibup static/js/upload.js), and how that answer begins.
+# Where the board page itself answers an upload (fpgas.online-site pibup static/js/upload.js), and how that answer
+# begins.
 UPLOAD_ANSWER = "#upload-answer"
 UPLOAD_DONE = re.compile(r"^\s*(?:Uploaded:|Upload failed)")
 
