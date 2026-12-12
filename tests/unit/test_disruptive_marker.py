@@ -76,6 +76,7 @@ def test_the_real_shared_tests_carry_the_marker(pytestconfig):
     assert marked(power.test_reset_button_power_cycles_the_board)
     assert not marked(basics.test_a_board_page_gives_you_a_live_camera_and_a_working_terminal)
     assert not marked(ssh.test_ssh_instructions_on_the_page_let_you_log_in)
+    assert not marked(ssh.test_the_same_command_logs_in_over_ipv6)
 
 
 def test_disruptive_without_boards_fails_before_any_test_runs_and_says_so(nested):

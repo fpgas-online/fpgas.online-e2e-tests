@@ -16,6 +16,10 @@ SITES = {
     "ps1": "https://ps1.fpgas.online",
 }
 
+# The sites whose name has an IPv6 address. e2e.ipv6 fails a site that is here and has none, and one that has one and
+# is not here.
+IPV6_SITES = {"welland"}
+
 # welland's card is headed with the board's own name ("acorn-sycamore") and carries its
 # host name as data-hostname (fpgas.online-site, December 2026). Older builds head it
 # with the host name: "pi-sw2-p46", and ps1, still on the pre-split build, "FPGA pi2".
@@ -40,6 +44,10 @@ class Site:
     @property
     def index_url(self) -> str:
         return f"{self.base_url}/fpgas/"
+
+    @property
+    def has_ipv6(self) -> bool:
+        return self.name in IPV6_SITES
 
     def url(self, path: str) -> str:
         return f"{self.base_url}{path}"

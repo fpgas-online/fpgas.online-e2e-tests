@@ -17,6 +17,7 @@ import shlex
 import time
 from pathlib import Path
 
+from e2e import ipv6
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.session import BoardSession
@@ -215,8 +216,7 @@ class SshBannerHasNoPassword(AssertionError):
 
 def direct_ssh_works(session: BoardSession, evidence: EvidenceLog, known_hosts: Path, timeout: float = 30.0) -> None:
     """The ssh command the page prints, run in a real ssh client, reaches the board."""
-    board, page = session.board, session.page
-    instructions = parse_instructions(page.inner_text("body"))
+    instructions = parse_instructions(session.page.inner_text("body"))
     evidence.claim(
         "the page prints an ssh command to copy",
         bool(instructions.ssh_command),
@@ -233,6 +233,31 @@ def direct_ssh_works(session: BoardSession, evidence: EvidenceLog, known_hosts: 
             port == str(instructions.port) and words[-1] == target,
             detail=f"command {command!r}; the page states port {instructions.port}, {target}",
         )
+    _logs_in_to_the_board(command, session, evidence, known_hosts, timeout)
+
+
+def direct_ssh_works_over_ipv6(
+    session: BoardSession, evidence: EvidenceLog, known_hosts: Path, timeout: float = 30.0
+) -> None:
+    """The page's ssh command, made to use IPv6, reaches the same board.
+
+    The page names the site, not an address, so a visitor whose network has
+    IPv6 uses it without knowing. Ask e2e.ipv6.why_not before opening a board
+    for this: it says whether IPv6 can be tried from here.
+    """
+    printed = parse_instructions(session.page.inner_text("body")).ssh_command
+    try:
+        command = ipv6.over_ipv6(printed)
+    except ValueError as exc:
+        evidence.claim("the page prints an ssh command that can use IPv6", False, detail=str(exc))
+        return
+    _logs_in_to_the_board(command, session, evidence, known_hosts, timeout)
+
+
+def _logs_in_to_the_board(
+    command: str, session: BoardSession, evidence: EvidenceLog, known_hosts: Path, timeout: float
+) -> None:
+    board = session.board
     try:
         login = log_in_with_the_printed_command(command, ["hostname"], known_hosts, timeout=timeout)
     except SshUnreachable as exc:
