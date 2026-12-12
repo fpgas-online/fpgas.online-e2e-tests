@@ -54,6 +54,7 @@ def _stub(monkeypatch, name, effect):
 
 def _run_basics(monkeypatch, terminal_effect, evidence=None):
     _stub(monkeypatch, "camera_is_live", None)
+    _stub(monkeypatch, "camera_and_terminal_are_large_enough", None)
     _stub(monkeypatch, "terminal_reaches_the_board", terminal_effect)
     basics.test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(
         lambda: object(), evidence or EvidenceLog()

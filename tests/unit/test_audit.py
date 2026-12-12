@@ -280,6 +280,7 @@ def _stub_journeys(monkeypatch, called):
     for name, result in (
         ("page_names_the_board", None),
         ("camera_is_live", None),
+        ("camera_and_terminal_are_large_enough", None),
         ("terminal_reaches_the_board", None),
         ("poe_status_is_reported", "on"),
         ("direct_ssh_works", None),

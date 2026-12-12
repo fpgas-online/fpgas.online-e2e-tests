@@ -36,6 +36,11 @@ BOOT_BUDGET = 300.0
 # The camera step of a board whose fleet registry entry lists no camera (Board.has_camera).
 NO_CAMERA = "no camera on this board"
 
+# The least height, in CSS pixels, at which a person can use the camera and the terminal, and the window they are
+# measured in: an ordinary laptop's. On 12 December 2026 both were 158 px high for part of a day (#26).
+USABLE_HEIGHT = 300
+LAPTOP = {"width": 1280, "height": 900}
+
 
 def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     """The page that opened is the board's page, and it says what hardware it is.
@@ -101,6 +106,31 @@ def camera_is_live(session: BoardSession, evidence: EvidenceLog, timeout: float 
         # the detail of a failure, not in the record of what proved a pass.
         detail=detail if live else f"{detail}; player {camera.player_state()}",
     )
+
+
+def camera_and_terminal_are_large_enough(session: BoardSession, evidence: EvidenceLog) -> None:
+    """In a laptop's window the camera's picture and the terminal are high enough to use.
+
+    The page's own size comes back afterwards: the other journeys read the
+    terminal's pixels at the size the suite opens it.
+    """
+    page = session.page
+    parts = [("terminal", "#wssh_if")]
+    if session.board.has_camera is not False:
+        parts.insert(0, ("camera", session.camera.video_selector()))
+    before = page.viewport_size
+    page.set_viewport_size(LAPTOP)
+    try:
+        boxes = {what: page.locator(selector).first.bounding_box(timeout=10_000) for what, selector in parts}
+    finally:
+        page.set_viewport_size(before)
+    for what, selector in parts:
+        box = boxes[what]
+        evidence.claim(
+            f"the {what} is at least {USABLE_HEIGHT} px high in a {LAPTOP['width']}x{LAPTOP['height']} window",
+            box is not None and box["height"] >= USABLE_HEIGHT,
+            detail=f"{selector} is not displayed" if box is None else f"{selector} is {box['height']:.0f} px high",
+        )
 
 
 def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, timeout: float = 45.0) -> None:

@@ -143,9 +143,9 @@ visits every board the index lists and runs the same journeys on each,
 producing one row per board:
 
     ### ps1: 9 boards, audited 2026-09-14T04:10:22Z   (illustrative hostnames)
-    board  page  camera             terminal  poe status  ssh   upload  power cycle
-    HOST2  ok    FAIL               FAIL      ok (on)     FAIL  FAIL    FAIL
-    HOST7  ok    ok (reset needed)  ok        ok (on)     ok    FAIL    ok
+    board  page  camera             size  terminal  poe status  ssh   upload  power cycle
+    HOST2  ok    FAIL               ok    FAIL      ok (on)     FAIL  FAIL    FAIL
+    HOST7  ok    ok (reset needed)  ok    ok        ok (on)     ok    FAIL    ok
     ...
 
     why:
