@@ -75,26 +75,31 @@ def _machines(text: str) -> list[dict]:
 
 
 def parse_registry(text: str) -> dict[str, str]:
-    """hostname -> serial, from the site's /fleet/registry.json.
+    """hostname -> serial of the machine there now, from the site's /fleet/registry.json.
 
-    A machine with no hostname cannot be named with --boards, so it is not in
-    the map. Raises RegistryError for a document that is not the registry, one
-    with no named machines, a machine with no serial, or one hostname given two
-    serials: any of them means the identities cannot be trusted.
+    The registry keeps every machine the site has seen, each under the last
+    hostname it had; a board that was re-patched leaves its old entry behind
+    with the condition "missing". Such a machine is not at the hostname, so it
+    is not in the map, nor is one with no hostname (it cannot be named with
+    --boards). Only the word "missing" counts as gone: any other condition is
+    a machine that may be there. Raises RegistryError for a document that is
+    not the registry, one with no present, named machines, a machine with no
+    serial, or one hostname given two present serials: any of them means the
+    identities cannot be trusted.
     """
     registry: dict[str, str] = {}
     for machine in _machines(text):
         hostname, serial = machine.get("hostname"), machine.get("serial")
         if not isinstance(serial, str) or not serial.strip():
             raise RegistryError(f"a registry machine has no serial: {machine!r}")
-        if not isinstance(hostname, str) or not hostname.strip():
+        if not isinstance(hostname, str) or not hostname.strip() or machine.get("condition") == "missing":
             continue
         hostname, serial = hostname.strip(), serial.strip().lower()
         if registry.get(hostname, serial) != serial:
             raise RegistryError(f"the registry gives {hostname} two serials, {registry[hostname]} and {serial}")
         registry[hostname] = serial
     if not registry:
-        raise RegistryError("the registry lists no machines")
+        raise RegistryError("the registry lists no machines that are present")
     return registry
 
 
@@ -118,7 +123,7 @@ def disruption_refusal(board: Board, registry: dict[str, str], protected: dict[s
     serial = registry.get(board.hostname)
     if serial is None:
         return (
-            f"{board.hostname} is not in the site's registry, so its identity is unknown "
+            f"the site's registry has no machine present at {board.hostname}, so its identity is unknown "
             "and nothing disruptive is done to it"
         )
     entry = protected.get(serial)
