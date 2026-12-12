@@ -16,8 +16,10 @@ SITES = {
     "ps1": "https://ps1.fpgas.online",
 }
 
-# welland heads a card "pi-sw2-p46" and links pi-sw2-p46.html; ps1, still on the
-# pre-split build, "FPGA pi2" and pi2.html.
+# welland's card is headed with the board's own name ("acorn-sycamore") and carries its
+# host name as data-hostname (fpgas.online-site, December 2026). Older builds head it
+# with the host name: "pi-sw2-p46", and ps1, still on the pre-split build, "FPGA pi2".
+# Each links <hostname>.html.
 _HOSTNAME_PREFIX = re.compile(r"^\s*FPGA\s+", re.IGNORECASE)
 _PAGE_HREF = re.compile(r"^[\w.-]+\.html$")
 _PLAYER_ID = re.compile(r"^video-player(\d+)$")
@@ -46,28 +48,39 @@ class Site:
 def parse_boards(html: str) -> list[Board]:
     """Read the board cards off a rendered /fpgas/ page.
 
-    Each card is a table whose first cell holds an <h1> with the hostname and
-    (on current deployments) the FPGA name as trailing text, and whose second
-    cell links to its <hostname>.html page. PS1 runs an older build whose heading reads
-    "FPGA pi2" and which names no FPGA at all.
+    Each card links to its board's <hostname>.html page. On current builds it is an
+    element with data-hostname, whose <h1> is the board's name and whose <p class="type">,
+    when there is one, its type: together, the FPGA. On older ones it
+    is a table whose <h1> holds the hostname with the FPGA name as trailing text; PS1's
+    heading reads "FPGA pi2" and names no FPGA at all.
     """
     soup = BeautifulSoup(html, "html.parser")
     boards: list[Board] = []
     for link in soup.find_all("a", href=_PAGE_HREF):
-        card = link.find_parent("table")
+        named = link.find_parent(attrs={"data-hostname": True})
+        card = named or link.find_parent("table")
         if card is None:
             continue
         heading = card.find("h1")
         if heading is None:
+            if named is not None:  # a board card by its own word, and nothing on it names the board
+                raise ValueError(f"the card for {named['data-hostname']!r} has no <h1>")
             continue
-        hostname = _HOSTNAME_PREFIX.sub("", heading.get_text()).strip()
+        if named is not None:
+            hostname = named["data-hostname"]
+            if link["href"] != f"{hostname}.html":
+                raise ValueError(f"the card for {hostname!r} links {link['href']!r}")
+            kind = card.find("p", class_="type")
+            fpga = " ".join(e.get_text(" ", strip=True) for e in (heading, kind) if e is not None)
+        else:
+            hostname = _HOSTNAME_PREFIX.sub("", heading.get_text()).strip()
+            fpga = "".join(s for s in heading.next_siblings if isinstance(s, str)).strip()
         # The page is named by hostname, but the page's element ids carry the
         # switch port, which the card's own player id states.
         player = card.find(id=_PLAYER_ID)
         if player is None:
             raise ValueError(f"the card for {hostname!r} has no video-player<port> element to take the port from")
         port = int(_PLAYER_ID.match(player["id"]).group(1))
-        fpga = "".join(s for s in heading.next_siblings if isinstance(s, str)).strip()
         boards.append(Board(hostname=hostname, port=port, fpga_board=fpga))
     return boards
 

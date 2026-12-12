@@ -40,12 +40,31 @@ NO_CAMERA = "no camera on this board"
 def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     """The page that opened is the board's page, and it says what hardware it is.
 
-    A person choosing a board needs both: welland's heading reads "Accessing
-    pi-sw2-p37 -- Digilent Arty A7-35T"; a heading that stops at the hostname
-    leaves them to guess what they are about to program.
+    A person choosing a board needs both: a heading that stops at the hostname
+    leaves them to guess what they are about to program. welland's heading is the
+    board's name ("acorn-sycamore -- Acorn CLE-215+") and carries the hostname as
+    data-hostname; older builds' reads "Accessing pi-sw2-p37 -- Digilent Arty A7-35T".
     """
     board = session.board
-    heading = session.page.locator("h1").first.inner_text(timeout=10_000)
+    first = session.page.locator("h1").first
+    heading = first.inner_text(timeout=10_000)
+    named = first.get_attribute("data-hostname", timeout=10_000)
+    if named is not None:
+        evidence.claim(
+            f"the page is {board.hostname}'s", named == board.hostname, detail=f"its heading carries {named!r}"
+        )
+        evidence.claim(
+            "the page says what FPGA board is fitted",
+            heading.strip() not in ("", board.hostname),
+            detail=f"heading reads {heading!r}",
+        )
+        # "acorn-sycamore — Acorn CLE-215+" here is "acorn-sycamore Acorn CLE-215+" there
+        evidence.claim(
+            "the page names the board the index named",
+            heading.replace("—", " ").split() == board.fpga_board.split(),
+            detail=f"heading reads {heading!r}; the index said {board.fpga_board!r}",
+        )
+        return
     evidence.claim(
         f"the page heading names {board.hostname}",
         board.hostname in heading,
