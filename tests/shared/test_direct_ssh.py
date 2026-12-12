@@ -9,7 +9,7 @@ shell on the Pi that agrees with the page about which board it is.
 
 import pytest
 
-from e2e import journeys
+from e2e import ipv6, journeys
 from e2e.terminal import TerminalBusy
 from tests.busy import skip_for_busy_terminal
 
@@ -26,12 +26,12 @@ def test_ssh_instructions_on_the_page_let_you_log_in(board_page, evidence, known
 
 
 @pytest.mark.live
-def test_the_same_command_logs_in_over_ipv6(board_page, evidence, known_hosts):
+def test_the_same_command_logs_in_over_ipv6(site, board_page, evidence, known_hosts):
     """The page names the site, so ssh takes IPv6 wherever a visitor's network has it."""
+    if reason := ipv6.why_not(site):  # before a board is opened: nothing of a visitor's is touched only to skip
+        pytest.skip(f"ssh over IPv6 was not tried: {reason}")
     session = board_page()
     try:
-        reason = journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
+        journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
     except TerminalBusy as exc:
         skip_for_busy_terminal(evidence, exc)
-    if reason:
-        pytest.skip(f"ssh over IPv6 was not tried: {reason}")

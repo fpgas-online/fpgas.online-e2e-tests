@@ -1,31 +1,50 @@
 """Whether ssh to a site can be tried over IPv6 from this machine.
 
-Two things can be missing that say nothing about a board: the site may publish
-no IPv6 address, and the machine running the tests may have no IPv6 (GitHub's
-hosted runners had none in December 2026). Both are reasons to skip, told apart. Anything else,
-such as a name server that does not answer, is an error and is raised.
+Two things can be missing that say nothing about a board: the site may be one
+without IPv6 (e2e.site.IPV6_SITES says which have it), and the machine running
+the tests may have none (GitHub's hosted runners had none in December 2026).
+Only those are reasons to skip. A site whose address is gone, a site that has
+one the table does not know of, an address that cannot be one, and a name
+server that does not answer are raised.
 """
 
 from __future__ import annotations
 
+import errno
 import socket
+from urllib.parse import urlsplit
+
+from e2e.site import Site
 
 _NO_ADDRESS = (socket.EAI_NONAME, socket.EAI_NODATA)
+_NO_ROUTE = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT)
 
 
-def why_not(host: str, port: int) -> str:
-    """Why an ssh login to `host` over IPv6 cannot be tried from here; "" when it can."""
+class IPv6AddressWrong(AssertionError):
+    """The site's name has no IPv6 address although the site has IPv6, or the other way round."""
+
+
+def why_not(site: Site) -> str:
+    """Why an ssh login to `site` over IPv6 cannot be tried from here; "" when it can. Sends nothing to the site."""
+    host = urlsplit(site.base_url).hostname
     try:
-        found = socket.getaddrinfo(host, port, socket.AF_INET6, socket.SOCK_DGRAM)
+        found = socket.getaddrinfo(host, 22, socket.AF_INET6, socket.SOCK_DGRAM)
     except socket.gaierror as exc:
-        if exc.errno in _NO_ADDRESS:
-            return f"{host} has no IPv6 address"
-        raise
-    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
-        try:
-            probe.connect(found[0][4])  # a datagram socket: asks for a route and sends nothing
-        except OSError as exc:
-            return f"this machine has no IPv6 route to {host} ({found[0][4][0]}): {exc}"
+        if exc.errno not in _NO_ADDRESS:
+            raise
+        if site.has_ipv6:
+            raise IPv6AddressWrong(f"{host} has no IPv6 address any more: nobody reaches the site over IPv6") from exc
+        return f"{host} has no IPv6 address, as e2e.site.IPV6_SITES says"
+    address = found[0][4]
+    if not site.has_ipv6:
+        raise IPv6AddressWrong(f"{host} has the IPv6 address {address[0]} now: add {site.name!r} to IPV6_SITES")
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.connect(address)  # a datagram socket: asks for a route and sends nothing
+    except OSError as exc:
+        if exc.errno not in _NO_ROUTE:
+            raise
+        return f"this machine has no IPv6 route to {host} ({address[0]}): {exc}"
     return ""
 
 

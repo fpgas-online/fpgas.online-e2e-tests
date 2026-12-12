@@ -10,7 +10,7 @@ import pytest
 
 import tests.shared.test_board_page_basics as basics
 import tests.shared.test_direct_ssh as ssh
-from e2e import journeys
+from e2e import ipv6, journeys
 from e2e.evidence import EvidenceLog
 from e2e.terminal import TerminalBusy
 from tests.busy import skip_for_busy_terminal
@@ -66,20 +66,36 @@ def _run_ssh(monkeypatch, effect, evidence=None):
     ssh.test_ssh_instructions_on_the_page_let_you_log_in(lambda: object(), evidence or EvidenceLog(), None)
 
 
-@pytest.mark.parametrize("run", [_run_basics, _run_ssh])
+def _run_ssh6(monkeypatch, effect, evidence=None):
+    monkeypatch.setattr(ipv6, "why_not", lambda site: "")
+    _stub(monkeypatch, "direct_ssh_works_over_ipv6", effect)
+    ssh.test_the_same_command_logs_in_over_ipv6(None, lambda: object(), evidence or EvidenceLog(), None)
+
+
+def test_without_ipv6_the_login_is_skipped_before_a_board_is_opened(monkeypatch):
+    monkeypatch.setattr(ipv6, "why_not", lambda site: "no IPv6 route")
+
+    def board_page():
+        raise AssertionError("a board was opened")
+
+    with pytest.raises(pytest.skip.Exception, match="was not tried: no IPv6 route"):
+        ssh.test_the_same_command_logs_in_over_ipv6(None, board_page, EvidenceLog(), None)
+
+
+@pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])
 def test_a_busy_terminal_skips_the_scheduled_test(monkeypatch, run):
     with pytest.raises(pytest.skip.Exception, match="a visitor is using the terminal"):
         run(monkeypatch, BUSY)
 
 
-@pytest.mark.parametrize("run", [_run_basics, _run_ssh])
+@pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])
 def test_a_dead_terminal_still_fails_the_scheduled_test(monkeypatch, run):
     """A ground-truth failure is an AssertionError out of the journey; it must not be turned into a skip."""
     with pytest.raises(AssertionError, match="the web terminal reaches a shell prompt"):
         run(monkeypatch, AssertionError("the web terminal reaches a shell prompt"))
 
 
-@pytest.mark.parametrize("run", [_run_basics, _run_ssh])
+@pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])
 def test_a_busy_terminal_does_not_hide_evidence_that_already_failed(monkeypatch, run):
     with pytest.raises(pytest.fail.Exception, match="did not hold"):
         run(monkeypatch, BUSY, _failing_evidence())
@@ -241,7 +257,7 @@ def test_a_visitor_typing_does_not_hide_evidence_that_already_failed_in_the_fixt
     result.stdout.fnmatch_lines(["*every board tried was working*"])
 
 
-@pytest.mark.parametrize("run", [_run_basics, _run_ssh])
+@pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])
 def test_a_broken_terminal_is_never_turned_into_a_skip(monkeypatch, run):
     from e2e.terminal import TerminalLost
 
