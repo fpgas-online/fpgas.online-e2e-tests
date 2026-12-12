@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from e2e import sshclient
@@ -222,3 +224,41 @@ def test_after_the_host_key_question_the_login_also_waits_with_ssh_s_own_prompt(
         )
     assert sshclient._SSH_PASSWORD_PROMPT in seen[1]
     assert sshclient._PASSWORD_PROMPT not in seen[1]
+
+
+class _TranscriptChild(_FakeChild):
+    """Plays back what ssh printed, and finds in it what the caller waits for, as pexpect does."""
+
+    def __init__(self, transcript):
+        super().__init__("")
+        self.rest = transcript
+
+    def expect(self, patterns, **_kwargs):
+        found = [(m.start(), i, m) for i, p in enumerate(patterns) if isinstance(p, str)
+                 if (m := re.search(p, self.rest))]
+        assert found, f"nothing the caller waits for is in {self.rest!r}"
+        _start, which, match = min(found, key=lambda f: f[:2])
+        self.before, self.after, self.rest = self.rest[:match.start()], match.group(), self.rest[match.end():]
+        return which
+
+
+def _log_in_to(monkeypatch, tmp_path, transcript):
+    child = _TranscriptChild(transcript)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    with pytest.raises(sshclient.SshNoBannerPassword) as caught:
+        sshclient.log_in_with_the_printed_command("ssh -p 10722 pi@ps1.fpgas.online", [], tmp_path / "known_hosts")
+    return child, str(caught.value)
+
+
+@pytest.mark.parametrize("prompt", ["pi@ps1.fpgas.online's password:", "(pi@ps1.fpgas.online) Password:"])
+def test_a_server_without_a_banner_is_told_nothing_but_yes(monkeypatch, tmp_path, prompt):
+    without_banner = FIRST_CONNECTION.replace("ship7ohT\r\n", "").replace("pi@ps1.fpgas.online's password:", prompt)
+
+    child, said = _log_in_to(monkeypatch, tmp_path, without_banner + " ")
+
+    assert child.sent == ["yes"]
+    assert said.endswith("it read ''")
+
+
+def test_the_prompt_of_a_keyboard_interactive_login_is_not_part_of_the_banner():
+    assert banner_from("ship7ohT\r\n(pi@ps1.fpgas.online) Password:") == "ship7ohT"

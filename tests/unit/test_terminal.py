@@ -589,3 +589,67 @@ def test_the_busy_reason_quotes_the_screen_it_was_judged_from():
 
     assert "the screen reads" in str(caught.value) and "pi-sw2-p46" in str(caught.value)
     assert page.keyboard.pressed == []
+
+
+# -- a closed connection ------------------------------------------------------
+
+
+class _FakeSocket:
+    def __init__(self, url="wss://welland.fpgas.online/wssh/ws?id=1", closed=False):
+        self.url = url
+        self.closed = closed
+
+    def on(self, _event, _handler):
+        pass
+
+    def is_closed(self):
+        return self.closed
+
+
+class _PageWithSockets(_FakePage):
+    def on(self, event, handler):
+        assert event == "websocket"
+        self.open_socket = handler
+
+
+def _attached_terminal(screen, *sockets):
+    _page, term = _ready_terminal(screen)
+    term.page = _PageWithSockets()
+    term.page.keyboard = _page.keyboard
+    term.attach()
+    for socket in sockets:
+        term.page.open_socket(socket)
+    return term
+
+
+@pytest.mark.parametrize("left_on_the_line", ["sudo apt install pipx", "[]"])
+def test_text_left_on_a_dead_terminal_is_a_failure_not_a_visitor(left_on_the_line):
+    term = _attached_terminal(f"03:26:04 pi@pi7:~ $ {left_on_the_line}\n", _FakeSocket(closed=True))
+
+    with pytest.raises(TerminalLost, match="connection is closed.*still reads '03:26:04"):
+        term.run("hostname", settle=0)
+    assert term.page.keyboard.pressed == []
+
+
+def test_only_the_newest_connection_counts():
+    """"reset ssh" closes the old connection and opens a new one."""
+    screen = "03:26:04 pi@pi7:~ $ sudo apt install pipx\n"
+    term = _attached_terminal(screen, _FakeSocket(closed=True), _FakeSocket())
+
+    with pytest.raises(TerminalBusy):
+        term.run("hostname", settle=0)
+
+
+def test_another_websocket_of_the_page_is_not_the_terminals():
+    screen = "03:26:04 pi@pi7:~ $ sudo apt install pipx\n"
+    term = _attached_terminal(screen, _FakeSocket(), _FakeSocket("wss://welland.fpgas.online/ws/poe", closed=True))
+
+    with pytest.raises(TerminalBusy):
+        term.run("hostname", settle=0)
+
+
+def test_waiting_for_a_prompt_on_a_dead_terminal_is_a_timeout_not_a_visitor():
+    term = _attached_terminal("03:26:04 pi@pi7:~ $ sudo apt install pipx\n", _FakeSocket(closed=True))
+
+    with pytest.raises(TimeoutError, match="connection is closed"):
+        term.wait_for_prompt(timeout=0.5)
