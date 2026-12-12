@@ -130,6 +130,7 @@ def camera_and_terminal_are_large_enough(session: BoardSession, evidence: Eviden
                 measured["camera"] = (None, str(exc))
     finally:
         page.close()
+        session.page.bring_to_front()  # the next journey reads its terminal by clipboard and screenshot
     for what, (height, detail) in measured.items():
         evidence.claim(
             f"the {what} is at least {USABLE_HEIGHT} px high in a {LAPTOP['width']}x{LAPTOP['height']} window",

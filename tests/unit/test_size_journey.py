@@ -51,13 +51,15 @@ def _run(heights, has_camera=None, shown=True):
 
     session = SimpleNamespace(
         board=Board("pi-sw2-p44", 44, "Arty", has_camera=has_camera),
-        page=SimpleNamespace(url=URL, context=SimpleNamespace(new_page=lambda: second)),  # the first page is only named
+        page=SimpleNamespace(  # the first page is only named, and in front again at the end
+            url=URL, context=SimpleNamespace(new_page=lambda: second), bring_to_front=lambda: second.did.append("first")
+        ),
         camera=SimpleNamespace(on=lambda page: SimpleNamespace(video_selector=video_selector)),
     )
     try:
         journeys.camera_and_terminal_are_large_enough(session, log)
     finally:
-        assert second.did == ["route", journeys.LAPTOP, URL, "closed"] and second.blocked == ["**/wssh/**"]
+        assert second.did == ["route", journeys.LAPTOP, URL, "closed", "first"] and second.blocked == ["**/wssh/**"]
     return [f.detail for f in log.failures]
 
 
