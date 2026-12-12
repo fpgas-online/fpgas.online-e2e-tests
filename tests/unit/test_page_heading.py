@@ -28,8 +28,8 @@ class Heading:
 
 
 class Session:
-    def __init__(self, page, hostname="pi-sw2-p43", fpga="acorn-sycamore Acorn CLE-215+"):
-        self.page, self.board = page, Board(hostname, 43, fpga)
+    def __init__(self, page, fpga):
+        self.page, self.board = page, Board("pi-sw2-p43", 43, fpga)
 
 
 def results(session):
@@ -52,4 +52,5 @@ def results(session):
     ],
 )
 def test_the_heading_says_which_page_and_which_board(heading, passed):
-    assert results(Session(heading)) == passed
+    fpga = "" if heading.hostname is None else "acorn-sycamore Acorn CLE-215+"  # ps1's list names no board
+    assert results(Session(heading, fpga)) == passed
