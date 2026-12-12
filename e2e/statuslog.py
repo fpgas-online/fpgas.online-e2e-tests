@@ -104,7 +104,8 @@ class StatusLog:
 
         The box words it "status: PoE on" after "Check PoE" and "reset: PoE
         off then on" after a reset; the last word of the last such line is
-        what a person reads off it. With `since` -- the box's text before
+        what a person reads off it. The newer report of a reset (RESET_REPORT)
+        names no state. With `since` -- the box's text before
         a click -- only lines the click added are read, so a stale line from
         earlier is not mistaken for an answer.
         """

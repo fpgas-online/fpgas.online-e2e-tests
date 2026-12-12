@@ -143,7 +143,7 @@ def test_the_reset_report_in_a_visitors_words_counts_and_a_refusal_does_not():
     ok, detail = StatusLog(_GrowingPage([said]), 46).wait_for_reset_report("", timeout=0)
     assert ok and "cut and restored" in detail
     for other in ("05:33:11 UTC: reset failed (503): the switch did not answer\n",
-                  "05:33:11 UTC: visitor: pressed Reset\n"):
+                  "05:33:11 UTC: reset: the switch did not answer\n", "05:33:11 UTC: visitor: pressed Reset\n"):
         assert not StatusLog(_GrowingPage([other]), 46).wait_for_reset_report("", timeout=0)[0]
 
 

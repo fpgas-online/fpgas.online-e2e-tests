@@ -70,14 +70,19 @@ def test_an_upload_answered_on_the_board_page_is_read_there_and_the_page_stays()
     assert ("back",) not in page.did
 
 
-@pytest.mark.parametrize("last, timeout", [
-    ("Upload failed. The board's Raspberry Pi did not take the file.", 60),
-    ("Upload failed. top.bit was not uploaded: the site answered 502.", 60),  # "uploaded" is in it, too
-    ("Uploading top.bit (2.1 MB)…", 0),  # it never answers
+@pytest.mark.parametrize("last", [
+    "Upload failed. The board's Raspberry Pi did not take the file.",
+    "Upload failed. top.bit was not uploaded: the site answered 502.",  # "uploaded" is in it, too
 ])
-def test_an_upload_that_fails_or_never_answers_is_no_success(last, timeout):
-    answer = submit_upload(_Page(answers=[last]), timeout=timeout)
-    assert not upload_succeeded(answer) and last in answer
+def test_an_upload_that_fails_is_read_at_once_and_no_success(last):
+    answer = submit_upload(_Page(answers=[last]), timeout=0)
+    assert answer == last and not upload_succeeded(answer)
+
+
+def test_an_upload_that_is_never_answered_is_no_success_and_says_what_stood_there():
+    answer = submit_upload(_Page(answers=["Uploading top.bit (2.1 MB)…"]), timeout=0)
+    assert answer == "no answer within 0s; the page said: 'Uploading top.bit (2.1 MB)…'"
+    assert not upload_succeeded(answer)
 
 
 def test_an_older_page_lands_on_another_page_and_is_brought_back():

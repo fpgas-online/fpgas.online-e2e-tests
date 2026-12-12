@@ -443,7 +443,7 @@ def no_bitstream_reason(board) -> str:
 def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     """Can a person upload a bitstream through the form and see it running?
 
-    The claim is the success page. The ground truth is that the file really
+    The claim is the site's answer. The ground truth is that the file really
     landed on the Pi at the right size and just now, that openFPGALoader
     really programmed the part, and that the LEDs visibly changed and are
     moving.
@@ -475,7 +475,7 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     try:
         terminal.wait_for_prompt(timeout=45)
     except TimeoutError as exc:
-        evidence.ground_truth("the web terminal is back after returning to the page", False, detail=str(exc))
+        evidence.ground_truth("the web terminal works after the upload", False, detail=str(exc))
 
     # The size alone does not prove THIS upload landed: the identical file
     # from a previous run, or another user's, satisfies it just as well. A
