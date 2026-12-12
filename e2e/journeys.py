@@ -17,6 +17,7 @@ import shlex
 import time
 from pathlib import Path
 
+from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.session import BoardSession
 from e2e.sshbanner import parse_instructions
@@ -111,26 +112,37 @@ def camera_is_live(session: BoardSession, evidence: EvidenceLog, timeout: float 
 def camera_and_terminal_are_large_enough(session: BoardSession, evidence: EvidenceLog) -> None:
     """In a laptop's window the camera's picture and the terminal are high enough to use.
 
-    The page's own size comes back afterwards: the other journeys read the
-    terminal's pixels at the size the suite opens it.
+    Measured on the same page opened a second time, with the terminal's own
+    address blocked: the frame is there at its size, and no second client
+    joins the shared terminal, nor does a resize of ours redraw it for a
+    visitor who is typing.
     """
-    page = session.page
-    parts = [("terminal", "#wssh_if")]
-    if session.board.has_camera is not False:
-        parts.insert(0, ("camera", session.camera.video_selector()))
-    before = page.viewport_size
-    page.set_viewport_size(LAPTOP)
+    page = session.page.context.new_page()
     try:
-        boxes = {what: page.locator(selector).first.bounding_box(timeout=10_000) for what, selector in parts}
+        page.route("**/wssh/**", lambda route: route.abort())
+        page.set_viewport_size(LAPTOP)
+        page.goto(session.page.url, wait_until="load")
+        measured = {"terminal": _height(page, "#wssh_if")}
+        if session.board.has_camera is not False:
+            try:
+                measured["camera"] = _height(page, session.camera.on(page).video_selector())
+            except CameraNotShown as exc:
+                measured["camera"] = (None, str(exc))
     finally:
-        page.set_viewport_size(before)
-    for what, selector in parts:
-        box = boxes[what]
+        page.close()
+    for what, (height, detail) in measured.items():
         evidence.claim(
             f"the {what} is at least {USABLE_HEIGHT} px high in a {LAPTOP['width']}x{LAPTOP['height']} window",
-            box is not None and box["height"] >= USABLE_HEIGHT,
-            detail=f"{selector} is not displayed" if box is None else f"{selector} is {box['height']:.0f} px high",
+            height is not None and height >= USABLE_HEIGHT,
+            detail=detail,
         )
+
+
+def _height(page, selector: str) -> tuple[float | None, str]:
+    box = page.locator(selector).first.bounding_box(timeout=10_000)
+    if box is None:
+        return None, f"{selector} is not displayed"
+    return box["height"], f"{selector} is {box['height']:.0f} px high"
 
 
 def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, timeout: float = 45.0) -> None:
