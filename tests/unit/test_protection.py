@@ -6,6 +6,7 @@ not carry are null), and the same document with the protected device's hostname
 changed, which is what a board re-patched or renamed looks like to a run.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -92,6 +93,50 @@ def test_one_hostname_with_two_serials_is_an_error():
     text = '{"machines": [{"hostname": "a", "serial": "0001"}, {"hostname": "a", "serial": "0002"}]}'
     with pytest.raises(RegistryError, match="two serials"):
         parse_registry(text)
+
+
+def _registered(*machines):
+    """A registry document of (hostname, serial, condition) machines."""
+    return json.dumps({"machines": [dict(zip(("hostname", "serial", "condition"), m, strict=True)) for m in machines]})
+
+
+def test_a_machine_that_has_gone_does_not_dispute_its_old_hostname():
+    """The registry keeps every machine it has seen. welland on 2026-12-12: five hostnames with two or three machines,
+    at most one of them present, and every disruptive run was refused as "two serials" (#22)."""
+    text = _registered(
+        ("pi-sw2-p11", "00000000665fad00", "operational"),
+        ("pi-sw2-p11", "64f48c65009558ab", "missing"),
+        ("pi-sw2-p13", "0000000080863963", "missing"),
+        ("pi-sw2-p13", "00000000c7fd25ca", "attention"),
+        ("pi-sw2-p48", "10000000613a4524", "missing"),
+        ("pi-sw2-p48", "10000000a8317fb6", "missing"),
+    )
+    assert parse_registry(text) == {"pi-sw2-p11": "00000000665fad00", "pi-sw2-p13": "00000000c7fd25ca"}
+    guard = DisruptionGuard(SITE, fetch=lambda _url: text)
+    assert guard.refusal(_board("pi-sw2-p11")) == ""
+    assert "no machine present" in guard.refusal(_board("pi-sw2-p48"))
+
+
+@pytest.mark.parametrize("condition", ["operational", "attention", "checking", None, "a word this suite does not know"])
+def test_two_machines_present_on_one_hostname_are_still_an_error(condition):
+    text = _registered(("a", "0001", "operational"), ("a", "0002", condition))
+    with pytest.raises(RegistryError, match="two serials"):
+        parse_registry(text)
+
+
+def test_the_protected_device_is_refused_where_it_is_now_whoever_was_there_before():
+    text = _registered(("a", "0001", "missing"), ("a", SERIAL, "checking"))
+    assert "acorn-holly" in DisruptionGuard(SITE, fetch=lambda _url: text).refusal(_board("a"))
+
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_protected_device_is_never_taken_to_be_gone(order):
+    """It may be there but silent (its agent dead for six hours) while another machine registers at its hostname."""
+    text = _registered(*[("a", SERIAL, "missing"), ("a", "0001", "operational"), ("b", "0002", "operational")][::order])
+    guard = DisruptionGuard(SITE, fetch=lambda _url: text)
+    assert "acorn-holly" in guard.refusal(_board("a"))
+    assert guard.refusal(_board("b")) == ""  # only its own hostname is refused
 
 
 # -- refusing the protected device ----------------------------------------------------------------------------------

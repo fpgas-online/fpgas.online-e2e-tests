@@ -150,3 +150,10 @@ def test_two_machines_on_one_hostname_that_disagree_say_not_known_never_no_camer
                         {"hostname": "pi-sw2-p47", "serial": "d", "cameras": []}]}
     found = cameras_by_hostname(json.dumps(doc))
     assert found == {"pi-sw2-p48": None, "pi-sw2-p47": False}  # agreeing duplicates keep what they say
+
+
+def test_a_machine_that_has_gone_says_nothing_about_the_camera_of_the_one_there_now():
+    doc = {"machines": [{"hostname": "pi-sw2-p11", "serial": "a", "condition": "missing", "cameras": [{}]},
+                        {"hostname": "pi-sw2-p11", "serial": "b", "condition": "operational", "cameras": []},
+                        {"hostname": "pi-sw2-p48", "serial": "c", "condition": "missing", "cameras": []}]}
+    assert cameras_by_hostname(json.dumps(doc)) == {"pi-sw2-p11": False}  # p48: not known, never "no camera"
