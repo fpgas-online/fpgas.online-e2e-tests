@@ -70,7 +70,12 @@ the player is stuck (nothing on the Pi); types `hostname` and `uptime -p`
 into the shared tmux session, which land in that shell's history and on the
 screen of anyone watching; and makes one ssh login with the banner's
 password, typing `hostname`, which is a second client on the same tmux
-session. It does not click "Check PoE", Reset, or the upload form.
+session. Where the site has an IPv6 address and the machine running the suite
+has IPv6, it makes a second such login with `-6`; elsewhere that test is
+skipped and says which of the two is missing. GitHub's hosted runners had no
+IPv6 when this was written (December 2026), so the scheduled runs skip it: run
+it from a machine that has.
+It does not click "Check PoE", Reset, or the upload form.
 
 The suite does not assume it has the terminal to itself. Typing appends to
 whatever is on the shell's line and Enter runs it, so before typing, in the

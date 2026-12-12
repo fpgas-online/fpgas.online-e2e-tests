@@ -23,3 +23,15 @@ def test_ssh_instructions_on_the_page_let_you_log_in(board_page, evidence, known
         # The ssh login lands in the shared tmux session; a visitor's text on
         # the line means nothing was sent. Skipped with the reason.
         skip_for_busy_terminal(evidence, exc)
+
+
+@pytest.mark.live
+def test_the_same_command_logs_in_over_ipv6(board_page, evidence, known_hosts):
+    """The page names the site, so ssh takes IPv6 wherever a visitor's network has it."""
+    session = board_page()
+    try:
+        reason = journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
+    except TerminalBusy as exc:
+        skip_for_busy_terminal(evidence, exc)
+    if reason:
+        pytest.skip(f"ssh over IPv6 was not tried: {reason}")
