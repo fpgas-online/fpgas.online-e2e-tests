@@ -1,6 +1,6 @@
 """Can a person upload a bitstream through the form and see it running?
 
-The claim is the success page. The ground truth is that the file really landed
+The claim is the site's answer. The ground truth is that the file really landed
 on the Pi at the right size and just now, that openFPGALoader really programmed
 the part, and that the LEDs visibly changed and are now moving.
 
