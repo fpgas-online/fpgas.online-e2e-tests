@@ -95,7 +95,6 @@ def test_one_hostname_with_two_serials_is_an_error():
         parse_registry(text)
 
 
-
 def _registered(*machines):
     """A registry document of (hostname, serial, condition) machines."""
     return json.dumps({"machines": [dict(zip(("hostname", "serial", "condition"), m, strict=True)) for m in machines]})

@@ -85,7 +85,9 @@ def parse_registry(text: str) -> dict[str, str]:
     a machine that may be there. Raises RegistryError for a document that is
     not the registry, one with no present, named machines, a machine with no
     serial, or one hostname given two present serials: any of them means the
-    identities cannot be trusted.
+    identities cannot be trusted. The site calls a machine "missing" only after
+    six hours of silence, so for that long after a board is swapped every
+    disruptive run at the site is refused: the two cannot be told apart yet.
     """
     registry: dict[str, str] = {}
     for machine in _machines(text):
