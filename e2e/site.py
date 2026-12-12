@@ -70,7 +70,7 @@ def parse_boards(html: str) -> list[Board]:
             hostname = named["data-hostname"]
             if link["href"] != f"{hostname}.html":
                 raise ValueError(f"the card for {hostname!r} links {link['href']!r}")
-            kind = heading.find_next_sibling("p", class_="type")
+            kind = card.find("p", class_="type")
             fpga = " ".join(e.get_text(" ", strip=True) for e in (heading, kind) if e is not None)
         else:
             hostname = _HOSTNAME_PREFIX.sub("", heading.get_text()).strip()

@@ -56,6 +56,12 @@ def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
         evidence.claim(
             "the page says what FPGA board is fitted",
             heading.strip() not in ("", board.hostname),
+            detail=f"heading reads {heading!r}",
+        )
+        # "acorn-sycamore — Acorn CLE-215+" here is "acorn-sycamore Acorn CLE-215+" there
+        evidence.claim(
+            "the page names the board the index named",
+            heading.replace("—", " ").split() == board.fpga_board.split(),
             detail=f"heading reads {heading!r}; the index said {board.fpga_board!r}",
         )
         return

@@ -28,23 +28,24 @@ class Heading:
 
 
 class Session:
-    def __init__(self, page, hostname="pi-sw2-p43", fpga=""):
+    def __init__(self, page, hostname="pi-sw2-p43", fpga="acorn-sycamore Acorn CLE-215+"):
         self.page, self.board = page, Board(hostname, 43, fpga)
 
 
 def results(session):
     log = EvidenceLog()
-    page_names_the_board(session, log)
+    page_names_the_board(session, log)  # reads the page's first <h1>: the board's, "Accessing directly" is later
     return [entry.passed for entry in log.entries]
 
 
 @pytest.mark.parametrize(
     ("heading", "passed"),
     [
-        (Heading("acorn-sycamore — Acorn CLE-215+", "pi-sw2-p43"), [True, True]),
-        (Heading("acorn-sycamore — Acorn CLE-215+", "pi-sw2-p44"), [False, True]),  # another board's page
-        (Heading("pi-sw2-p43", "pi-sw2-p43"), [True, False]),  # names no board
-        (Heading("", "pi-sw2-p43"), [True, False]),
+        (Heading("acorn-sycamore — Acorn CLE-215+", "pi-sw2-p43"), [True, True, True]),
+        (Heading("acorn-holly — Acorn CLE-215+", "pi-sw2-p43"), [True, True, False]),  # not what the index said
+        (Heading("acorn-sycamore — Acorn CLE-215+", "pi-sw2-p44"), [False, True, True]),  # another board's page
+        (Heading("pi-sw2-p43", "pi-sw2-p43"), [True, False, False]),  # names no board
+        (Heading("", "pi-sw2-p43"), [True, False, False]),
         (Heading("Accessing pi-sw2-p43 — Acorn (cle-215+)"), [True, True]),  # the older page
         (Heading("Accessing pi-sw2-p43"), [True, False]),
         (Heading("acorn-sycamore"), [False, False]),  # no host name anywhere

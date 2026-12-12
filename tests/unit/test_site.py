@@ -75,6 +75,11 @@ def test_a_named_card_with_no_type_is_the_name_alone():
     assert board.fpga_board == "acorn-sycamore"
 
 
+def test_a_named_card_with_two_boards_names_both():
+    html = NAMED_CARD.replace("acorn-sycamore", "acorn-sycamore + Fomu EVT")
+    assert parse_boards(html)[0].fpga_board == "acorn-sycamore + Fomu EVT Acorn CLE-215+"
+
+
 def test_a_named_card_that_links_another_boards_page_is_an_error():
     with pytest.raises(ValueError, match="links 'pi-sw2-p44.html'"):
         parse_boards(NAMED_CARD.replace("pi-sw2-p43.html", "pi-sw2-p44.html"))
