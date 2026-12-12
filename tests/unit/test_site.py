@@ -51,6 +51,40 @@ def test_a_card_without_a_player_id_is_an_error():
         parse_boards(html)
 
 
+NAMED_CARD = """
+<div class="board" data-hostname="pi-sw2-p43">
+  <h1>acorn-sycamore</h1>
+  <p class="type">Acorn CLE-215+</p>
+  <p>Boot check passed <time>1 d ago</time></p>
+  <a class="use" href="pi-sw2-p43.html">Use this board</a>
+  <video id="video-player43"></video>
+</div>
+"""
+
+
+def test_a_card_headed_by_the_boards_name_gives_its_hostname_apart():
+    (board,) = parse_boards(NAMED_CARD)
+    assert (board.hostname, board.port) == ("pi-sw2-p43", 43)
+    assert board.fpga_board == "acorn-sycamore Acorn CLE-215+"
+    assert board.fpga_type == "acorn"
+    assert board.page_path == "/fpgas/pi-sw2-p43.html"
+
+
+def test_a_named_card_with_no_type_is_the_name_alone():
+    (board,) = parse_boards(NAMED_CARD.replace('<p class="type">Acorn CLE-215+</p>', ""))
+    assert board.fpga_board == "acorn-sycamore"
+
+
+def test_a_named_card_that_links_another_boards_page_is_an_error():
+    with pytest.raises(ValueError, match="links 'pi-sw2-p44.html'"):
+        parse_boards(NAMED_CARD.replace("pi-sw2-p43.html", "pi-sw2-p44.html"))
+
+
+def test_a_named_card_with_no_heading_is_an_error():
+    with pytest.raises(ValueError, match="pi-sw2-p43"):
+        parse_boards(NAMED_CARD.replace("<h1>acorn-sycamore</h1>", ""))
+
+
 def test_ps1_snapshot_uses_the_older_heading_format(ps1_boards):
     assert [b.hostname for b in ps1_boards][:2] == ["pi2", "pi3"]
     assert ps1_boards[0].port == 2
