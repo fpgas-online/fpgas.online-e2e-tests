@@ -49,7 +49,9 @@ activity in the repository. Each site's `/management/` page then reads
 
     gh workflow enable e2e.yml --repo fpgas-online/fpgas.online-e2e-tests
 
-The workflow runs about every six hours on one randomly chosen board per site, and
+The workflow asks to run every two hours and tests when the last test is five
+or more hours old; GitHub starts it less often, so tests can be 10 to 20 hours
+apart. Each runs on one randomly chosen board per site, and
 it never power-cycles or reprograms a board unattended. Tests marked
 `@pytest.mark.disruptive` are skipped unless `--disruptive` is given (one hook
 in `tests/conftest.py`), with the reason "needs --disruptive", listed in the

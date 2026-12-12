@@ -20,7 +20,7 @@ import dataclasses
 import json
 import tomllib
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path
 
 from e2e.board import Board
@@ -74,7 +74,7 @@ def _machines(text: str) -> list[dict]:
     return machines
 
 
-def parse_registry(text: str) -> dict[str, str]:
+def parse_registry(text: str, protected: Collection[str] = ()) -> dict[str, str]:
     """hostname -> serial of the machine there now, from the site's /fleet/registry.json.
 
     The registry keeps every machine the site has seen, each under the last
@@ -82,7 +82,9 @@ def parse_registry(text: str) -> dict[str, str]:
     with the condition "missing". Such a machine is not at the hostname, so it
     is not in the map, nor is one with no hostname (it cannot be named with
     --boards). Only the word "missing" counts as gone: any other condition is
-    a machine that may be there. Raises RegistryError for a document that is
+    a machine that may be there. A machine whose serial is in `protected` is
+    never taken to be gone: its last hostname stays its own, whoever else is
+    registered there. Raises RegistryError for a document that is
     not the registry, one with no present, named machines, a machine with no
     serial, or one hostname given two present serials: any of them means the
     identities cannot be trusted. The site calls a machine "missing" only after
@@ -90,19 +92,24 @@ def parse_registry(text: str) -> dict[str, str]:
     disruptive run at the site is refused: the two cannot be told apart yet.
     """
     registry: dict[str, str] = {}
+    protected_but_silent: dict[str, str] = {}
     for machine in _machines(text):
         hostname, serial = machine.get("hostname"), machine.get("serial")
         if not isinstance(serial, str) or not serial.strip():
             raise RegistryError(f"a registry machine has no serial: {machine!r}")
-        if not isinstance(hostname, str) or not hostname.strip() or machine.get("condition") == "missing":
+        if not isinstance(hostname, str) or not hostname.strip():
             continue
         hostname, serial = hostname.strip(), serial.strip().lower()
+        if machine.get("condition") == "missing":
+            if serial in protected:
+                protected_but_silent[hostname] = serial
+            continue
         if registry.get(hostname, serial) != serial:
             raise RegistryError(f"the registry gives {hostname} two serials, {registry[hostname]} and {serial}")
         registry[hostname] = serial
     if not registry:
         raise RegistryError("the registry lists no machines that are present")
-    return registry
+    return registry | protected_but_silent
 
 
 def http_get(url: str) -> str:
@@ -110,14 +117,16 @@ def http_get(url: str) -> str:
         return response.read().decode("utf-8")
 
 
-def read_registry(site: Site, fetch: Callable[[str], str] = http_get) -> dict[str, str]:
+def read_registry(
+    site: Site, fetch: Callable[[str], str] = http_get, protected: Collection[str] = ()
+) -> dict[str, str]:
     """The site's current hostname -> serial map. Raises RegistryError, naming why, if it cannot be had."""
     url = f"{site.base_url}/fleet/registry.json"
     try:
         text = fetch(url)
     except Exception as exc:  # noqa: BLE001 - whatever stopped the read is the reason to report
         raise RegistryError(f"the registry at {url} could not be read: {exc}") from exc
-    return parse_registry(text)
+    return parse_registry(text, protected)
 
 
 def disruption_refusal(board: Board, registry: dict[str, str], protected: dict[str, ProtectedBoard]) -> str:
@@ -168,7 +177,7 @@ class DisruptionGuard:
 
     def refusal(self, board: Board) -> str:
         try:
-            registry = read_registry(self.site, self.fetch)
+            registry = read_registry(self.site, self.fetch, self.protected)
         except RegistryError as exc:
             return f"{exc}, so the identity of {board.hostname} is unknown and nothing disruptive is done to it"
         return disruption_refusal(board, registry, self.protected)
