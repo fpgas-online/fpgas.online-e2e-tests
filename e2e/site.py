@@ -88,6 +88,7 @@ def parse_boards(html: str) -> list[Board]:
 def cameras_by_hostname(text: str) -> dict[str, bool | None]:
     """Hostname -> whether its newest registration lists a camera, from the site's /fleet/registry.json.
 
+    Machines the registry calls "missing" are not at their hostname and are left out.
     True if `cameras` lists one or more, False if it is an empty list, None if
     the site does not say (null, or not a list). None is never read as "no
     camera". A text that is not the registry document gives {}: it says
@@ -101,6 +102,8 @@ def cameras_by_hostname(text: str) -> dict[str, bool | None]:
     for machine in machines if isinstance(machines, list) else []:
         if not isinstance(machine, dict) or not isinstance(machine.get("hostname"), str):
             continue
+        if machine.get("condition") == "missing":
+            continue  # gone: the registry keeps it under its last hostname, where another machine may be now
         cameras = machine.get("cameras")
         hostname, says = machine["hostname"].strip(), bool(cameras) if isinstance(cameras, list) else None
         # two machines on one hostname that disagree say nothing certain: "not known", never "no camera"

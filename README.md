@@ -43,7 +43,15 @@ a failure can be replayed against the same board with `--seed`.
 
 ## What runs on the schedule, and what `--disruptive` adds
 
-The workflow runs every six hours on one randomly chosen board per site, and
+GitHub turns a public repository's schedules off after 60 days without
+activity in the repository. Each site's `/management/` page then reads
+"Browser test: stopped", because it calls a result too old a failure. Turn the schedule on again with:
+
+    gh workflow enable e2e.yml --repo fpgas-online/fpgas.online-e2e-tests
+
+The workflow asks to run every two hours and tests when the last test is five
+or more hours old; GitHub starts it less often, so tests can be 10 to 20 hours
+apart. Each runs on one randomly chosen board per site, and
 it never power-cycles or reprograms a board unattended. Tests marked
 `@pytest.mark.disruptive` are skipped unless `--disruptive` is given (one hook
 in `tests/conftest.py`), with the reason "needs --disruptive", listed in the
