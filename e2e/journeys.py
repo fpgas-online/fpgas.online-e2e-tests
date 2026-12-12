@@ -249,6 +249,24 @@ def require_may_disrupt(session: BoardSession) -> None:
         raise DisruptionRefused(f"refused: {why}")
 
 
+def click_and_confirm(page, selector: str) -> None:
+    """Click, and answer "OK" if the page asks first.
+
+    The board page asks before a reset since fpgas.online-site issue 217, and Playwright answers "Cancel" to a question
+    nobody listens for. An older page does not ask: then the listener is taken off again, so that it answers no later
+    question.
+    """
+
+    def accept(dialog):
+        dialog.accept()
+
+    page.on("dialog", accept)
+    try:
+        page.click(selector)  # returns after the question is answered
+    finally:
+        page.remove_listener("dialog", accept)
+
+
 def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     """Does "turn it off and on again" actually turn the board off and on again?
 
@@ -281,7 +299,7 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
     require_may_disrupt(session)
     baseline = status.text()
     clicked_at = time.monotonic()
-    page.click(f"#reset{board.port}")
+    click_and_confirm(page, f"#reset{board.port}")
 
     seen, detail = status.wait_for_reset_report(baseline, timeout=30)
     evidence.claim("the status box reports the PoE port being switched", seen, detail=detail)
@@ -346,13 +364,50 @@ CHANGED = 0.00005
 STILL_RUNNING = 0.00005
 
 
-_ERROR_PAGE = ("traceback", "server error", "exception", "not found", "forbidden")
+_ERROR_PAGE = (
+    "traceback",
+    "server error",
+    "exception",
+    "not found",
+    "forbidden",
+    "upload failed",  # the board page's own word for it
+    "no answer within",  # submit_upload's
+)
 
 
 def upload_succeeded(page_text: str) -> bool:
-    """Does the page the form landed on report the upload, and nothing gone wrong?"""
+    """Does the site's answer report the upload, and nothing gone wrong?"""
     text = page_text.lower()
     return "uploaded" in text and not any(word in text for word in _ERROR_PAGE)
+
+
+# Where the board page itself answers an upload (fpgas.online-site pibup static/js/upload.js), and how that answer begins.
+UPLOAD_ANSWER = "#upload-answer"
+UPLOAD_DONE = re.compile(r"^\s*(?:Uploaded:|Upload failed)")
+
+
+def submit_upload(page, timeout: float = 120.0) -> str:
+    """Press the form's upload button; returns the text in which the site answers, with the board page open again.
+
+    A page with UPLOAD_ANSWER answers there and stays open: going back would leave the board. An older page goes to
+    another page that holds the answer, and has to be brought back.
+    """
+    if page.locator(UPLOAD_ANSWER).count() == 0:
+        page.click("#upform input[type=submit]")
+        try:
+            page.wait_for_load_state("domcontentloaded")
+            return page.inner_text("body")
+        finally:
+            page.go_back()
+    page.click("#upform input[type=submit]")
+    deadline = time.monotonic() + timeout
+    while True:
+        answer = page.inner_text(UPLOAD_ANSWER)
+        if UPLOAD_DONE.match(answer):
+            return answer
+        if time.monotonic() >= deadline:
+            return f"no answer within {timeout:.0f}s; the page said: {answer!r}"
+        page.wait_for_timeout(500)
 
 
 def file_is_fresh(text: str, window: int = 600) -> tuple[bool, str]:
@@ -408,24 +463,13 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
 
     require_may_disrupt(session)
     page.set_input_files("#upform input[type=file]", str(bitstream))
-    page.click("#upform input[type=submit]")
-    try:
-        page.wait_for_load_state("domcontentloaded")
-        # Read the rendered text, not the HTML source. The site runs with
-        # DEBUG=True, so a failed upload renders Django's technical traceback,
-        # whose visible text contains both "handle_uploaded_file" and the
-        # request URL with pino= in it. Only a page that reports the upload
-        # and is not an error page counts.
-        landed = page.inner_text("body")
-        evidence.claim(
-            "the upload form reports success, not an error page",
-            upload_succeeded(landed),
-            detail=f"landed on {page.url} showing: {landed[:400]!r}",
-        )
-    finally:
-        # Whatever the form did, come back to the board page: everything after
-        # this, and every journey after this one, reads it.
-        page.go_back()
+    # Read the rendered text, not the HTML source. A site running with DEBUG=True renders a failed upload as Django's
+    # technical traceback, whose visible text contains both "handle_uploaded_file" and the request URL with pino= in
+    # it. Only an answer that reports the upload and is not an error counts.
+    answer = submit_upload(page)
+    evidence.claim(
+        "the upload form reports success, not an error", upload_succeeded(answer), detail=f"it showed: {answer[:400]!r}"
+    )
     terminal.reset()
     try:
         terminal.wait_for_prompt(timeout=45)

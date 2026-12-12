@@ -24,8 +24,12 @@ import time
 _POE_REPORT = re.compile(
     r"(?:^|\s)(?:status|reset): PoE ((?:on|off)(?: then (?:on|off))*)[ \t\r]*$", re.IGNORECASE | re.MULTILINE
 )
-# What a click on Reset adds to the box when the port was switched.
-RESET_REPORT = re.compile(r"(?:^|\s)reset: PoE (?:on|off) then (?:on|off)[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
+# What a click on Reset adds to the box when the port was switched: since fpgas.online-site issue 217 in a visitor's
+# words, with what happens next behind them; before, the two states.
+RESET_REPORT = re.compile(
+    r"(?:^|\s)reset: (?:the power was cut and restored\b|PoE (?:on|off) then (?:on|off)[ \t\r]*$)",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 class StatusLog:
@@ -57,7 +61,7 @@ class StatusLog:
         return False, f"{needle!r} never appeared after the click; the box added: {added.strip()!r}"
 
     def wait_for_reset_report(self, baseline: str, timeout: float = 30.0) -> tuple[bool, str]:
-        """Wait for "reset: PoE <a> then <b>" to be added after `baseline`: the port was switched."""
+        """Wait for a RESET_REPORT to be added after `baseline`: the port was switched."""
         deadline = time.monotonic() + timeout
         added = ""
         while True:
@@ -66,7 +70,7 @@ class StatusLog:
             if RESET_REPORT.search(added):
                 return True, f"after the click the box said: {added.strip()!r}"
             if time.monotonic() >= deadline:
-                return False, f"no 'reset: PoE ... then ...' appeared after the click; the box added: {added.strip()!r}"
+                return False, f"no report of a reset appeared after the click; the box added: {added.strip()!r}"
             self.page.wait_for_timeout(500)
 
     def wait_for_poe_state(self, baseline: str, timeout: float = 30.0) -> tuple[str, str]:

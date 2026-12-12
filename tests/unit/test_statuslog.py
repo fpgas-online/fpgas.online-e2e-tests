@@ -137,6 +137,16 @@ def test_the_reset_report_needs_both_states_and_only_counts_what_the_click_added
     assert not ok
 
 
+def test_the_reset_report_in_a_visitors_words_counts_and_a_refusal_does_not():
+    said = ("05:33:11 UTC: reset: the power was cut and restored. The board is back in about two minutes, and the "
+            "terminal and the camera then connect again by themselves.\n")
+    ok, detail = StatusLog(_GrowingPage([said]), 46).wait_for_reset_report("", timeout=0)
+    assert ok and "cut and restored" in detail
+    for other in ("05:33:11 UTC: reset failed (503): the switch did not answer\n",
+                  "05:33:11 UTC: visitor: pressed Reset\n"):
+        assert not StatusLog(_GrowingPage([other]), 46).wait_for_reset_report("", timeout=0)[0]
+
+
 def test_the_reset_journey_waits_through_the_status_logs_reset_report():
     """Pins the journey to the site's wording by way of StatusLog, not a literal of its own."""
     source = inspect.getsource(journeys.reset_power_cycles_the_board)

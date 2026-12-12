@@ -263,7 +263,7 @@ def test_the_check_is_asked_again_each_time():
 
 @pytest.mark.parametrize(
     ("name", "action"),
-    [("upload_programs_the_board", "page.set_input_files"), ("reset_power_cycles_the_board", "page.click(f\"#reset")],
+    [("upload_programs_the_board", "page.set_input_files"), ("reset_power_cycles_the_board", "click_and_confirm(page, f\"#reset")],
 )
 def test_each_disruptive_journey_asks_immediately_before_its_action(name, action):
     import inspect
