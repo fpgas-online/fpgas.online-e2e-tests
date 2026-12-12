@@ -151,6 +151,7 @@ def audit_board(session, known_hosts, disruptive: bool = False, refusal=None) ->
     steps = [
         ("page", lambda log: journeys.page_names_the_board(session, log), None, False),
         ("camera", lambda log: journeys.camera_is_live(session, log), camera_note, True),
+        ("size", lambda log: journeys.camera_and_terminal_are_large_enough(session, log), None, False),
         ("terminal", lambda log: journeys.terminal_reaches_the_board(session, log), None, True),
         ("poe status", lambda log: journeys.poe_status_is_reported(session, log), poe_note, False),
         ("ssh", lambda log: journeys.direct_ssh_works(session, log, known_hosts), None, True),

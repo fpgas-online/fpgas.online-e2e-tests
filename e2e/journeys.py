@@ -17,6 +17,7 @@ import shlex
 import time
 from pathlib import Path
 
+from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.session import BoardSession
 from e2e.sshbanner import parse_instructions
@@ -35,6 +36,11 @@ BOOT_BUDGET = 300.0
 
 # The camera step of a board whose fleet registry entry lists no camera (Board.has_camera).
 NO_CAMERA = "no camera on this board"
+
+# The least height, in CSS pixels, at which a person can use the camera and the terminal, and the window they are
+# measured in: an ordinary laptop's. On 12 December 2026 both were 158 px high for part of a day (#26).
+USABLE_HEIGHT = 300
+LAPTOP = {"width": 1280, "height": 900}
 
 
 def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
@@ -101,6 +107,43 @@ def camera_is_live(session: BoardSession, evidence: EvidenceLog, timeout: float 
         # the detail of a failure, not in the record of what proved a pass.
         detail=detail if live else f"{detail}; player {camera.player_state()}",
     )
+
+
+def camera_and_terminal_are_large_enough(session: BoardSession, evidence: EvidenceLog) -> None:
+    """In a laptop's window the camera's picture and the terminal are high enough to use.
+
+    Measured on the same page opened a second time, with the terminal's own
+    address blocked: the frame is there at its size, and no second client
+    joins the shared terminal, nor does a resize of ours redraw it for a
+    visitor who is typing.
+    """
+    page = session.page.context.new_page()
+    try:
+        page.route("**/wssh/**", lambda route: route.abort())
+        page.set_viewport_size(LAPTOP)
+        page.goto(session.page.url, wait_until="load")
+        measured = {"terminal": _height(page, "#wssh_if")}
+        if session.board.has_camera is not False:
+            try:
+                measured["camera"] = _height(page, session.camera.on(page).video_selector())
+            except CameraNotShown as exc:
+                measured["camera"] = (None, str(exc))
+    finally:
+        page.close()
+        session.page.bring_to_front()  # the next journey reads its terminal by clipboard and screenshot
+    for what, (height, detail) in measured.items():
+        evidence.claim(
+            f"the {what} is at least {USABLE_HEIGHT} px high in a {LAPTOP['width']}x{LAPTOP['height']} window",
+            height is not None and height >= USABLE_HEIGHT,
+            detail=detail,
+        )
+
+
+def _height(page, selector: str) -> tuple[float | None, str]:
+    box = page.locator(selector).first.bounding_box(timeout=10_000)
+    if box is None:
+        return None, f"{selector} is not displayed"
+    return box["height"], f"{selector} is {box['height']:.0f} px high"
 
 
 def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, timeout: float = 45.0) -> None:

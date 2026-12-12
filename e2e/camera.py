@@ -130,6 +130,10 @@ class Camera:
         # The page's own controls are addressed by switch port.
         self.port = port if port is not None else video_selector.rsplit("player", 1)[-1]
 
+    def on(self, page) -> Camera:
+        """The same camera on another page that shows it."""
+        return Camera(page, self.selector, self.port)
+
     def _candidates(self) -> list[tuple[str, str]]:
         """The elements that can show this board's picture, WHEP first: (what it is, selector)."""
         hls_id = self.selector.lstrip("#")

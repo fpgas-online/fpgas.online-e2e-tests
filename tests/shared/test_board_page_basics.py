@@ -17,6 +17,7 @@ from tests.busy import skip_for_busy_terminal
 def test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(board_page, evidence):
     session = board_page()
     journeys.camera_is_live(session, evidence)
+    journeys.camera_and_terminal_are_large_enough(session, evidence)
     try:
         journeys.terminal_reaches_the_board(session, evidence)
     except TerminalBusy as exc:
