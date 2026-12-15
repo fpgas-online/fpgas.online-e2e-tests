@@ -131,7 +131,14 @@ def test_player_state_reports_nothing_displayed_instead_of_raising():
 
 
 class _ShotPage(FakePage):
-    """Takes a screenshot only of an element that is visible, as Playwright does."""
+    """Takes a screenshot only of an element that is visible, as Playwright does.
+
+    The element is `element` CSS pixels and shows a `video` picture, letterboxed ("contain").
+    """
+
+    def __init__(self, existing, hidden=(), element=(4, 4), video=(4, 4)):
+        super().__init__(existing, hidden)
+        self.element, self.video = element, video
 
     def locator(self, selector):
         locator = super().locator(selector)
@@ -139,24 +146,31 @@ class _ShotPage(FakePage):
         def screenshot():
             if selector in self.hidden:
                 raise TimeoutError("element is not visible")
-            return _PNG
+            return _png(self.element)
+
+        def evaluate(_script):
+            (w, h), (vw, vh) = self.element, self.video
+            return {"w": w, "h": h, "vw": vw, "vh": vh, "fit": "contain"}
 
         locator.screenshot = screenshot
+        locator.evaluate = evaluate
         return locator
 
 
-def _png():
+def _png(size=(4, 4)):
     buffer = io.BytesIO()
-    Image.new("RGB", (4, 4)).save(buffer, "PNG")
+    Image.new("RGB", size).save(buffer, "PNG")
     return buffer.getvalue()
-
-
-_PNG = _png()
 
 
 def test_a_shot_is_taken_of_the_displayed_element_and_the_hidden_one_is_never_asked():
     page = _ShotPage({WHEP, VIDEOJS}, hidden={VIDEOJS})
     assert Camera(page, "#video-player46").shot().size == (4, 4)
+
+
+def test_a_shot_is_of_the_picture_without_the_bars_around_it():
+    page = _ShotPage({WHEP, VIDEOJS}, hidden={VIDEOJS}, element=(40, 80), video=(640, 540))
+    assert Camera(page, "#video-player46").shot().size == (40, 34)
 
 
 def test_a_shot_with_nothing_displayed_raises_with_the_element_states():

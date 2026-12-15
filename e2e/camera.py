@@ -38,6 +38,36 @@ TICK = 0.001
 PICTURE_REGION = (0.0, 0.15, 1.0, 0.85)
 
 
+def picture_box(
+    shot_size: tuple[int, int], element_size: tuple[float, float], video_size: tuple[int, int], object_fit: str
+) -> tuple[int, int, int, int] | None:
+    """Where the picture is drawn inside a screenshot of its <video> element, as a crop box; None for all of it.
+
+    A <video> scales its picture to fit the element ("contain", the default)
+    and leaves bars where the shapes differ: a 640x540 picture in a tall
+    461x660 element has black above and below it. The camera's own regions
+    (the clock in the top-left corner) are fractions of the picture, not of
+    the element; measured on the element, the clock region was all bar and
+    every live camera on such a page read as dead (12 Dec 2026).
+
+    The shot may be in device pixels and the element in CSS pixels, so the
+    box is worked out in fractions of the element and applied to the shot.
+    """
+    ew, eh = element_size
+    vw, vh = video_size
+    if not (ew > 0 and eh > 0 and vw > 0 and vh > 0):
+        return None  # no picture yet, nothing to measure against
+    if object_fit not in ("contain", "scale-down"):
+        return None  # "fill" stretches the picture over the element; others are not used by the pages
+    scale = min(ew / vw, eh / vh)
+    if object_fit == "scale-down":
+        scale = min(scale, 1.0)
+    pw, ph = vw * scale / ew, vh * scale / eh  # the picture, as fractions of the element
+    left, top = (1 - pw) / 2, (1 - ph) / 2
+    sw, sh = shot_size
+    return round(left * sw), round(top * sh), round((left + pw) * sw), round((top + ph) * sh)
+
+
 def crop_fraction(image: Image.Image, left: float, top: float, width: float, height: float) -> Image.Image:
     w, h = image.size
     box = (round(left * w), round(top * h), round((left + width) * w), round((top + height) * h))
@@ -160,16 +190,30 @@ class Camera:
         raise CameraNotShown(f"no camera picture is displayed; found {'; '.join(found)}")
 
     def shot_with_selector(self) -> tuple[Image.Image, str]:
-        """A screenshot of the displayed video element as rendered, and the selector it was taken from.
+        """A screenshot of the displayed picture as rendered, and the selector of the element it was taken from.
+
+        Cropped to the picture itself (see picture_box), so that the regions
+        above are fractions of what the camera sees, whatever bars the page
+        puts around it.
 
         Anything that compares shots takes them with this and requires the same
         selector throughout.
         """
         selector = self.video_selector()
-        return Image.open(io.BytesIO(self.page.locator(selector).screenshot())), selector
+        locator = self.page.locator(selector)
+        shot = Image.open(io.BytesIO(locator.screenshot()))
+        geometry = locator.evaluate(
+            """(v) => {
+              const r = v.getBoundingClientRect();
+              return {w: r.width, h: r.height, vw: v.videoWidth, vh: v.videoHeight,
+                      fit: getComputedStyle(v).objectFit};
+            }"""
+        )
+        box = picture_box(shot.size, (geometry["w"], geometry["h"]), (geometry["vw"], geometry["vh"]), geometry["fit"])
+        return (shot.crop(box) if box else shot), selector
 
     def shot(self) -> Image.Image:
-        """A screenshot of the displayed video element as rendered."""
+        """A screenshot of the displayed picture as rendered (see shot_with_selector)."""
         return self.shot_with_selector()[0]
 
     def _sample(self, count: int, pause: float) -> list[tuple[Image.Image, str]]:

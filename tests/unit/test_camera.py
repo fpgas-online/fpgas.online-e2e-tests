@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import pytest
 from PIL import Image, ImageDraw
 
-from e2e import camera
+from e2e import camera, ocr
 from e2e.camera import CameraNotShown, clock_advanced
 
 
@@ -358,3 +360,41 @@ def test_a_board_whose_camera_the_site_does_not_say_is_checked_like_one_that_has
     session = _Session(Board("pi2", 2, ""), live=False)
     with pytest.raises(AssertionError):
         journeys.camera_is_live(session, EvidenceLog())
+
+
+# -- the picture inside its element ---------------------------------------------
+
+# A visitor's shot of acorn-linden's <video> element on 16 Dec 2026, in real
+# Chrome: a 640x540 picture letterboxed in a 461x660 element, with the clock
+# at about 22 % of the element's height, well below CLOCK_REGION's 12 %.
+LETTERBOXED = Path(__file__).resolve().parents[2] / "fixtures" / "camera" / "welland-pi-sw2-p41-letterboxed.png"
+
+
+def test_a_wide_picture_in_a_tall_element_has_bars_above_and_below():
+    box = camera.picture_box((461, 660), (461, 660), (640, 540), "contain")
+    assert box == (0, 136, 461, 524)
+
+
+def test_a_tall_picture_in_a_wide_element_has_bars_left_and_right():
+    assert camera.picture_box((800, 400), (800, 400), (480, 640), "contain") == (250, 0, 550, 400)
+
+
+def test_the_box_follows_the_shot_in_device_pixels():
+    # The element is 461x660 CSS pixels, the shot twice that.
+    assert camera.picture_box((922, 1320), (461, 660), (640, 540), "contain") == (0, 271, 922, 1049)
+
+
+@pytest.mark.parametrize(
+    "element, video, fit",
+    [((461, 660), (0, 0), "contain"), ((0, 0), (640, 540), "contain"), ((461, 660), (640, 540), "fill")],
+)
+def test_no_picture_or_a_stretched_one_is_the_whole_shot(element, video, fit):
+    assert camera.picture_box((461, 660), element, video, fit) is None
+
+
+def test_the_clock_region_finds_the_clock_in_a_letterboxed_picture():
+    """On 12 Dec 2026 every camera at welland in a tall element read as dead: the region was all bar."""
+    shot = Image.open(LETTERBOXED)
+    assert ocr.read_clock(camera.crop_fraction(shot, *camera.CLOCK_REGION)) is None
+    picture = shot.crop(camera.picture_box(shot.size, shot.size, (640, 540), "contain"))
+    assert ocr.read_clock(camera.crop_fraction(picture, *camera.CLOCK_REGION)) == "22:19:24"
