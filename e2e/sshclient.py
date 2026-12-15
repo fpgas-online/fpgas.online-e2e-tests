@@ -33,10 +33,11 @@ from e2e.terminal import (
 
 _HOST_KEY_QUESTION = r"\(yes/no(?:/\[fingerprint\])?\)\?"
 _PASSWORD_PROMPT = r"[Pp]assword:"
-# What the ssh client itself prints when it wants the password: "pi@host's password:". Waiting for the bare
+# What the ssh client itself prints when it wants the password: "pi@host's password:", or
+# "(pi@host) Password:" when the server asks by keyboard-interactive. Waiting for the bare
 # word would stop at a banner line such as "password: <the password>", before the real prompt, and the
 # banner would be cut short there.
-_SSH_PASSWORD_PROMPT = r"\S+@[\w.-]+'s\s+" + _PASSWORD_PROMPT
+_SSH_PASSWORD_PROMPT = r"(?:\S+@[\w.-]+'s|\(\S+@[\w.-]+\))\s+" + _PASSWORD_PROMPT
 # What the page's block must look like for this to be the page's command and
 # not ours: the ssh client, a port, and user@host. Anything else is refused.
 _PRINTED_COMMAND = re.compile(r"^ssh(?:\s+-[46])?\s+-p\s*\d+\s+[\w.][\w.-]*@[\w.-]+$")

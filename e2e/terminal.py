@@ -300,6 +300,8 @@ class WebTerminal:
     _cursor_seen: bool | None = None
     # Whether the last screen read had ink in the cell just left of a cursor it found.
     _glyph_against_cursor: bool = False
+    # The terminal's newest WebSocket; None until the page has opened one.
+    _socket = None
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
         self.page = page
@@ -315,13 +317,31 @@ class WebTerminal:
 
         def on_websocket(ws):
             if _WSSH_WS in ws.url:
+                self._socket = ws
                 ws.on("framereceived", lambda payload: self._frames.append(payload))
 
         self.page.on("websocket", on_websocket)
 
+    def _connection_closed(self) -> bool:
+        """Is the terminal's connection gone? Then the screen is a leftover picture, and nobody is typing in it.
+
+        No socket seen (None) is not "closed": the page has not opened its
+        connection yet, or reset()/reconnect() forgot the old one and the new
+        one is still coming. Then the screen alone decides, as before.
+        """
+        return self._socket is not None and self._socket.is_closed()
+
     def reset(self) -> None:
-        """Forget buffered output -- e.g. after navigating away and back."""
+        """Forget buffered output and a closed connection -- e.g. after navigating away and back.
+
+        The old connection closes when the page goes away; remembering it
+        would call a healthy terminal dead until its new connection is seen.
+        A connection that is still open is the page's new one, opened before
+        this call, and is kept.
+        """
         self._frames.clear()
+        if self._connection_closed():
+            self._socket = None
 
     def wait_for_prompt(self, timeout: float = 60.0, look_every: float = 3.0) -> None:
         """Block until a prompt is on screen.
@@ -350,10 +370,12 @@ class WebTerminal:
                 next_look = time.monotonic() + look_every
             self.page.wait_for_timeout(500)
         line = read_shell_line(self._last_screen)
-        if line.state == "busy" and self._cursor_seen is not False:
+        closed = self._connection_closed()
+        if line.state == "busy" and self._cursor_seen is not False and not closed:
             raise TerminalBusy(self.busy_reason(line.text, self._last_screen))
+        why = "the terminal's connection is closed; " if closed else describe_busy_shell(self._last_screen)
         raise TimeoutError(
-            f"no shell prompt within {timeout}s; {describe_busy_shell(self._last_screen)}"
+            f"no shell prompt within {timeout}s; {why}"
             f"the screen reads {ocr.normalise(self._last_screen)[-600:]!r} "
             f"and the socket sent {ocr.normalise(decode_wssh_frames(self._frames))[-600:]!r}"
         )
@@ -419,6 +441,9 @@ class WebTerminal:
         while True:
             self._frames.clear()
             self._last_screen = ""
+            # Forget the old connection before the click, which closes it and
+            # may open the new one before click() returns.
+            self._socket = None
             self.page.click("#wssh-connect")
             remaining = deadline - time.monotonic()
             try:
@@ -484,6 +509,9 @@ class WebTerminal:
         prompt, or text not recognised, is TerminalLost, a failure quoting
         the screen. (A visitor who starts typing in the few milliseconds
         between this look and the keystrokes cannot be detected.)
+
+        A closed connection is TerminalLost whatever the screen shows: text
+        left on a dead terminal looks just like a visitor's.
         """
         # The cursor is blanked out of the picture before OCR (see e2e.cursor),
         # so text after the prompt is glyphs. xterm blinks it, though, and a
@@ -502,6 +530,11 @@ class WebTerminal:
             if self._cursor_seen is not False or look == CURSOR_LOOKS - 1:
                 break
             self.page.wait_for_timeout(400)
+        if self._connection_closed():
+            raise TerminalLost(
+                f"nothing was typed: the terminal's connection is closed; "
+                f"the screen still reads {ocr.normalise(screen)[-300:]!r}"
+            )
         if line.state == "busy" and self._cursor_seen is False and len(set(looks)) != 1:
             raise TerminalLost(
                 f"nothing was typed: {line.text!r} follows the prompt, no cursor was found in {CURSOR_LOOKS} "

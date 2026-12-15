@@ -19,8 +19,9 @@ _DETAILS = re.compile(
 _SSH_COMMAND = re.compile(r"ssh(?:\s+-[46])?\s+-p\s*\d+\s+\S+@[\w.-]+")
 # A credential printed on a line of its own: one token, no spaces, not prose.
 _BARE_PASSWORD = re.compile(r"[\w.@:+/=-]{6,64}")
+# `?+` and `*+` never give back what they took, so in a bare "Password:" the colon is not read as the password.
 _PASSWORD = re.compile(
-    r"password(?:\s+is|:)?\s*[\"']?(?P<pw>[^\"'\r\n]+?)[\"']?\s*$",
+    r"password(?:\s+is|:)?+\s*+[\"']?(?P<pw>[^\"'\r\n]+?)[\"']?\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -59,6 +60,6 @@ def password_from_banner(banner: str) -> str | None:
         return match.group("pw").strip()
 
     lines = [line.strip() for line in banner.splitlines() if line.strip()]
-    if len(lines) == 1 and _BARE_PASSWORD.fullmatch(lines[0]):
+    if len(lines) == 1 and _BARE_PASSWORD.fullmatch(lines[0]) and not lines[0].lower().endswith("password:"):
         return lines[0]
     return None

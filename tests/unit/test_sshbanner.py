@@ -77,3 +77,8 @@ def test_an_empty_banner_yields_no_password():
 def test_a_bare_word_banner_is_not_mistaken_for_a_password_when_it_is_a_sentence():
     """A single line of several words is a notice, not a credential."""
     assert password_from_banner("Unauthorised access is prohibited\n") is None
+
+
+@pytest.mark.parametrize("prompt", ["Password:", "Password: ", "(pi@ps1.fpgas.online) Password:"])
+def test_a_password_prompt_holds_no_password(prompt):
+    assert password_from_banner(prompt) is None
