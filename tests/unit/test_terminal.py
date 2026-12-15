@@ -687,3 +687,12 @@ def test_a_connection_opened_by_the_click_is_kept():
     term.reconnect(timeout=10.0, attempt=1.0)
 
     assert term._socket is new and term._connection_closed()
+
+
+def test_reset_keeps_a_connection_the_page_already_opened_again():
+    new = _FakeSocket()
+    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True), new)
+
+    term.reset()
+
+    assert term._socket is new

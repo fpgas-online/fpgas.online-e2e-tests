@@ -332,13 +332,16 @@ class WebTerminal:
         return self._socket is not None and self._socket.is_closed()
 
     def reset(self) -> None:
-        """Forget buffered output and the old connection -- e.g. after navigating away and back.
+        """Forget buffered output and a closed connection -- e.g. after navigating away and back.
 
         The old connection closes when the page goes away; remembering it
         would call a healthy terminal dead until its new connection is seen.
+        A connection that is still open is the page's new one, opened before
+        this call, and is kept.
         """
         self._frames.clear()
-        self._socket = None
+        if self._connection_closed():
+            self._socket = None
 
     def wait_for_prompt(self, timeout: float = 60.0, look_every: float = 3.0) -> None:
         """Block until a prompt is on screen.
