@@ -323,12 +323,22 @@ class WebTerminal:
         self.page.on("websocket", on_websocket)
 
     def _connection_closed(self) -> bool:
-        """Is the terminal's connection gone? Then the screen is a leftover picture, and nobody is typing in it."""
+        """Is the terminal's connection gone? Then the screen is a leftover picture, and nobody is typing in it.
+
+        No socket seen (None) is not "closed": the page has not opened its
+        connection yet, or reset()/reconnect() forgot the old one and the new
+        one is still coming. Then the screen alone decides, as before.
+        """
         return self._socket is not None and self._socket.is_closed()
 
     def reset(self) -> None:
-        """Forget buffered output -- e.g. after navigating away and back."""
+        """Forget buffered output and the old connection -- e.g. after navigating away and back.
+
+        The old connection closes when the page goes away; remembering it
+        would call a healthy terminal dead until its new connection is seen.
+        """
         self._frames.clear()
+        self._socket = None
 
     def wait_for_prompt(self, timeout: float = 60.0, look_every: float = 3.0) -> None:
         """Block until a prompt is on screen.
@@ -428,6 +438,9 @@ class WebTerminal:
         while True:
             self._frames.clear()
             self._last_screen = ""
+            # Forget the old connection before the click, which closes it and
+            # may open the new one before click() returns.
+            self._socket = None
             self.page.click("#wssh-connect")
             remaining = deadline - time.monotonic()
             try:

@@ -653,3 +653,37 @@ def test_waiting_for_a_prompt_on_a_dead_terminal_is_a_timeout_not_a_visitor():
 
     with pytest.raises(TimeoutError, match="connection is closed"):
         term.wait_for_prompt(timeout=0.5)
+
+
+def test_reset_forgets_the_old_connection():
+    """After navigating back, the old connection is closed but the terminal is not dead."""
+    term = _attached_terminal("03:26:04 pi@pi7:~ $ sudo apt install pipx\n", _FakeSocket(closed=True))
+
+    term.reset()
+
+    with pytest.raises(TerminalBusy):
+        term.run("hostname", settle=0)
+
+
+def test_reconnect_forgets_the_old_connection_before_clicking():
+    """'reset ssh' closes the old connection; only one opened by the click may count."""
+    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True))
+    term.wait_for_prompt = lambda timeout=60.0: None
+    seen_at_click = []
+    term.page.click = lambda selector: seen_at_click.append(term._socket)
+
+    term.reconnect(timeout=10.0, attempt=1.0)
+
+    assert seen_at_click == [None]
+    assert not term._connection_closed()
+
+
+def test_a_connection_opened_by_the_click_is_kept():
+    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True))
+    term.wait_for_prompt = lambda timeout=60.0: None
+    new = _FakeSocket(closed=True)
+    term.page.click = lambda selector: term.page.open_socket(new)
+
+    term.reconnect(timeout=10.0, attempt=1.0)
+
+    assert term._socket is new and term._connection_closed()

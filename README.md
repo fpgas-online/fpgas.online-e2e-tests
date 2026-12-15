@@ -102,6 +102,11 @@ costs nothing, so it stays. What it does, in plain terms:
   "Stale file handle", "Input/output error", a broadcast, a kernel line,
   "Read-only file system") or that the suite does not recognise. When in
   doubt it fails: a skip hides a broken board, a failure gets looked at.
+- **A closed connection fails, whatever the screen shows.** When the web
+  terminal's WebSocket has closed, the picture is what was left on a dead
+  terminal, and text on its prompt line is not a visitor typing: the test
+  fails, quoting the screen. Only the newest connection counts; "reset ssh"
+  and navigating back forget the old one.
 - **The camera is checked before the terminal**, so a busy terminal cannot
   hide a board whose picture is dead.
 - **A skip never hides a failure**: if the test had already recorded evidence
