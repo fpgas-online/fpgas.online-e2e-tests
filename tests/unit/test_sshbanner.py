@@ -114,9 +114,9 @@ class _Blocks(HTMLParser):
             self._open = None
 
 
-def _page_blocks():
+def _page_blocks(name=None):
     parser = _Blocks()
-    parser.feed(BOARD_PAGE.read_text())
+    parser.feed((BOARD_PAGE.with_name(name) if name else BOARD_PAGE).read_text())
     return parser.blocks
 
 
@@ -138,9 +138,22 @@ def test_the_command_comes_from_its_block_not_from_the_text_with_the_copy_button
 
 def test_without_blocks_the_text_is_searched_as_before():
     assert parse_instructions(PAGE).ssh_command == "ssh -p 21622 pi@welland.fpgas.online"
-    assert parse_instructions(PAGE, ["vlc https://welland.fpgas.online/live/x.m3u8"]).ssh_command == (
-        "ssh -p 21622 pi@welland.fpgas.online"
-    )
+    assert parse_instructions(PAGE, []).ssh_command == "ssh -p 21622 pi@welland.fpgas.online"
+
+
+def test_blocks_without_an_ssh_command_fail_instead_of_reading_the_text():
+    # The text of a page with copy buttons glues the label to the host (#34, #36).
+    with pytest.raises(ValueError, match="none of the page's 2 command blocks is an ssh command"):
+        parse_instructions(RENDERED, ["vlc https://welland.fpgas.online/live/x.m3u8", "scp -P 1 * pi@h:Uploads"])
+
+
+def test_both_page_builds_hold_the_ssh_command_in_a_block():
+    # ps1 runs the older build (October 2026); welland the newer one (December).
+    for name, command in [
+        ("welland-board-page-2026-10-04.html", "ssh -p 24622 pi@welland.fpgas.online"),
+        ("welland-board-page-2026-12-16.html", "ssh -p 24322 pi@welland.fpgas.online"),
+    ]:
+        assert command_from_blocks(_page_blocks(name)) == command
 
 
 def test_a_block_counts_only_when_all_of_it_is_an_ssh_command():
