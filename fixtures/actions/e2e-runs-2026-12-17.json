@@ -1,0 +1,225 @@
+{
+ "captured": "2026-12-17, GET repos/fpgas-online/fpgas.online-e2e-tests/actions/workflows/e2e.yml/runs?per_page=8 and each run's jobs; only the fields e2e/run_alarm.py reads",
+ "runs": [
+  {
+   "id": 49849452575,
+   "event": "schedule",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-16T16:42:11Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49849452575",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (ps1)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49782776121,
+   "event": "workflow_dispatch",
+   "status": "completed",
+   "conclusion": "success",
+   "created_at": "2026-12-16T11:10:24Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49782776121",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "success"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49782769226,
+   "event": "workflow_dispatch",
+   "status": "completed",
+   "conclusion": "success",
+   "created_at": "2026-12-16T11:10:22Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49782769226",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "success"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49727454103,
+   "event": "schedule",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-16T05:33:49Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49727454103",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (ps1)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49710795428,
+   "event": "workflow_dispatch",
+   "status": "completed",
+   "conclusion": "success",
+   "created_at": "2026-12-16T03:32:06Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49710795428",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "success"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49710332380,
+   "event": "workflow_dispatch",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-16T03:28:51Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49710332380",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49708453340,
+   "event": "workflow_dispatch",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-16T03:15:25Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49708453340",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  },
+  {
+   "id": 49526471046,
+   "event": "schedule",
+   "status": "completed",
+   "conclusion": "failure",
+   "created_at": "2026-12-15T11:10:46Z",
+   "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/49526471046",
+   "jobs": [
+    {
+     "name": "plan",
+     "conclusion": "success"
+    },
+    {
+     "name": "unit",
+     "conclusion": "success"
+    },
+    {
+     "name": "shared (ps1)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "shared (welland)",
+     "conclusion": "failure"
+    },
+    {
+     "name": "audit",
+     "conclusion": "skipped"
+    }
+   ]
+  }
+ ]
+}

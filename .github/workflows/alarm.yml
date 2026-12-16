@@ -1,0 +1,41 @@
+name: alarm
+
+# Keeps the browser test's alarm issues true (#33): one per site ("welland: the
+# browser test failed", "ps1: ..."), opened while the newest run that tested the
+# site failed there and closed when one passes; and "no scheduled browser test
+# has started for 6 hours". See e2e/run_alarm.py.
+#
+# This is a separate workflow on its own cron so that it does not depend on the
+# `schedule` of e2e.yml, which is what stopped for 26 hours in #33 (the daily
+# crons of other fpgas-online repositories fired in that time). It runs at
+# minute 41, away from the top of the hour, where GitHub drops most slots.
+# What it cannot catch: GitHub stopping every schedule in this repository,
+# this one included. Only a check from outside the repository would; that
+# needs a credential with write access here, which this repository does not have.
+
+on:
+  schedule:
+    - cron: "41 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  # Two runs at once could each open the same issue.
+  group: alarm
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Open, update or close the alarm issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run python -m e2e.run_alarm
