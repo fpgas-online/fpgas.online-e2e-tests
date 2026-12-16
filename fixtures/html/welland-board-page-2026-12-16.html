@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>acorn-sycamore &middot; welland.fpgas.online</title>
+
+  <link rel="icon" href="/fpga.png">
+
+  <link href="https://vjs.zencdn.net/8.4.0/video-js.min.css" rel="stylesheet">
+  <script src="https://vjs.zencdn.net/8.4.0/video.min.js"></script>
+  <script defer src="/js/no-picture.js"></script>
+  <script defer src="/js/mediamtx-reader.js"></script>
+  <script defer src="/js/whep-live.js"></script>
+
+  <script src="/dcws.js"></script>
+
+  <script defer src="/js/copy-command.js"></script>
+
+  <style>
+  p {
+    margin: 1px;
+  }
+
+  h1 {
+    padding: 5px;
+    margin: 0px;
+  }
+  h2 {
+    padding: 1px;
+    margin: 0px;
+  }
+
+  ul {
+    margin: 0px;
+  }
+
+  table.buttons {
+    width: fit-content;
+    float: left;
+    height: 100%;
+  }
+  table.buttons td {
+    width: fit-content;
+  }
+
+  table td {
+    padding: 5px;
+    border: 1px solid black;
+    width: 30%;
+    text-align: center;
+  }
+  table {
+    width: 100%;
+    height: 90%;
+    text-align: center;
+  }
+  video {
+    width: 100%;
+    height: 100%;
+  }
+  /* The camera and the terminal, side by side: each has a height of its own, because a percentage in a table cell has
+     nothing to be a part of. 480 px is the terminal's 24 lines. What is inside .camera (the live view, the player that
+     takes over, the words when there is no picture) fills it. */
+  .camera, #wssh_if {
+    width: 100%;
+    height: max(55vh, 480px);
+  }
+  .camera > .whep-active {  /* only while it shows: whep-live.js */
+    height: 100%;
+  }
+  pre.copy {
+    display: inline-block;
+    max-width: 100%;
+    margin: 4px;
+    overflow-x: auto;
+    vertical-align: middle;
+  }
+
+  /* a phone: one column, and the picture and the terminal each a size of their own */
+  @media (max-width: 800px) {
+    table, tbody, tr, td { display: block; width: auto !important; height: auto; }
+    table.buttons { float: none; }
+    .camera { height: 56vw; }
+    #wssh_if { height: 60vh; }
+    h1 { font-size: 1.4em; overflow-wrap: anywhere; }
+  }
+  </style>
+
+</head>
+
+<body>
+<div id="fo-uc" role="status">
+  <span>&#9888; <strong>Under construction!</strong>
+    Something broken? <a href="https://github.com/fpgas-online/fpgas.online-site/issues/new" target="_blank" rel="noopener">Tell us on GitHub</a></span>
+  <button type="button" id="fo-uc-dismiss" aria-label="Dismiss this notice">&#10005;</button>
+</div>
+<style>
+#fo-uc {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em 0.75em;
+  width: 100%;
+  margin: 0;
+  padding: 0.6em 1em;
+  background: #fff3cd;
+  color: #4a3b00;
+  border-bottom: 1px solid #e0c86a;
+  font: 400 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  text-align: center;
+}
+#fo-uc a { color: inherit; font-weight: 600; }
+#fo-uc-dismiss {
+  flex: none;
+  padding: 0.2em 0.4em;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+#fo-uc-dismiss:hover, #fo-uc-dismiss:focus { opacity: 1; }
+</style>
+<script>
+(function () {
+  var bar = document.getElementById('fo-uc');
+  if (!bar) return;
+  // Clients that send Sec-Fetch-Dest never get here in a frame; this covers
+  // the ones that do not send it (Safari before 16.4), which the middleware
+  // has to treat as a top-level navigation.
+  if (window.top !== window.self) { bar.parentNode.removeChild(bar); return; }
+  document.getElementById('fo-uc-dismiss').addEventListener('click', function () {
+    document.cookie = 'fo_uc_dismissed=1; max-age=604800; path=/; SameSite=Lax';
+    bar.parentNode.removeChild(bar);
+  });
+})();
+</script>
+
+
+  <a href="/">Home</a>
+
+<div style="float: right;"> <a href="https://github.com/fpgas-online/fpgas.online-site/blob/main/pibfpgas/src/pibfpgas/templates/fpga.html">Edit this page</a> on <a href="https://github.com/fpgas-online/fpgas.online-site">GitHub</a>.</div>
+
+<table>
+  <tr>
+    <td colspan=2>
+      <h1 data-hostname="pi-sw2-p43">acorn-sycamore &mdash; Acorn CLE-215+</h1>
+      <p>Board 0x0058cc8664b04854, on host pi-sw2-p43</p>
+      <p id="boot-check"><a href="https://docs.fpgas.online/en/latest/verify/checks.html#boot-check">Boot check</a> passed <time datetime="2026-12-12T06:18:24.543411+00:00" title="2026-12-12 06:18:24 UTC">3 d ago</time>, when its host last tested it.
+        What it tested: <a href="https://docs.fpgas.online/en/latest/verify/checks.html#pcie-link">pcie-link</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#pcie-bar0">pcie-bar0</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#rp1-pio">rp1-pio</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#jtag">jtag</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#flash">flash</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#ddr">ddr</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#p2-uart">p2-uart</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#p2-serial">p2-serial</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#scratch">scratch</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#p2-gpio">p2-gpio</a>, <a href="https://docs.fpgas.online/en/latest/verify/checks.html#wiring">wiring</a>.
+        <a href="/fleet/a01e40441f959c20/">The full results</a></p>
+    </td>
+    <td>
+
+<form id="upform" method="post" enctype="multipart/form-data" action="/pibup/upload?host=pi-sw2-p43">
+  <input type="hidden" name="csrfmiddlewaretoken" value="5N4kT9Lm8IX1XH6OTC9yJatjt3dAAkyzTcRjW9F6bS8I2Ehz5sG7wtvtyjOU5MvV">
+  <div>
+    <label for="id_file">File:</label>
+
+
+
+<input type="file" name="file" required id="id_file">
+    
+      
+    
+</div>
+  <input type=submit value="upload">
+</form>
+
+    </td>
+  </tr><tr>
+  <td colspan=3>
+
+  <table class="buttons">
+	 <tr>
+     <td>
+       Turn it off and on again: <input id="reset43" type="submit" value="Reset" >
+        <input id="reconnect43" type="submit" value="reconnect" >
+        <input id="refresh-video-player43" type="submit" value="reset video player" >
+        <input id="wssh-connect" type="submit" value="reset ssh" >
+        <input id="pi-ping" type="submit" value="ping" >
+     </td>
+	 </tr>
+	</table>
+
+
+
+  <p class="load"><a href="https://docs.fpgas.online/en/latest/user/boards/acorn/load.html">How to load your own design onto this Acorn</a></p>
+
+
+    </td>
+  </tr><tr>
+    <td>
+      <div class="camera">
+      <div class="whep-live" data-whep-url="/cam/pi-sw2-p43/whep" data-hls-id="video-player43"></div>
+      <video
+        id="video-player43"
+        class="video-js"
+        width=320 height=200
+        controls
+        autoplay
+        muted
+        preload="auto"
+        data-setup='{"liveui": true, "sources": [{"src": "https://welland.fpgas.online/live/pi-sw2-p43.m3u8", "type": "application/x-mpegURL"}]}'
+	style="width: 100%; height: 100%;"
+      >
+      </video>
+      </div>
+    </td><td colspan=2>
+      <iframe id="wssh_if" src="https://welland.fpgas.online/wssh/?hostname=10.21.2.43&username=pi&title=pi-sw2-p43&password=cGFlS2F1azQ=">
+      SSH TERMINAL GOES HERE.
+      </iframe>
+    </td>
+  </tr><tr>
+    <td colspan=3>
+      <div>
+        <textarea id="log43" cols="85" rows="4" placeholder="status log" readonly style="width:100%; box-sizing: border-box;"></textarea><br>
+        Every clock on this page is UTC: this log's, the camera's and the terminal's.<br>
+        <input id="log-text43" type="text" size="36" placeholder="say something to everyone on this page">
+        <input id="log-submit43" type="button" value="Send">
+	      <input id="status43" type="submit" value="Check PoE" >
+      </div>
+
+    </td>
+  </tr><tr>
+    <td colspan=3><h1>Accessing directly</h1></td>
+  </tr><tr>
+    <td>
+
+      <pre class="copy">vlc https://welland.fpgas.online/live/pi-sw2-p43.m3u8</pre>
+
+    </td><td colspan=2>
+      Use your own ssh client. user: pi, host: welland.fpgas.online, port 24322,
+      password: <code id="ssh-password">paeKauk4</code><br>
+      <pre class="copy">ssh -p 24322 pi@welland.fpgas.online</pre>
+      <pre class="copy">scp -P 24322 * pi@welland.fpgas.online:Uploads</pre>
+
+
+      <br>
+    </td>
+  </tr>
+</table>
+
+<script>PiStatus("43", 2, "pi-sw2-p43")</script>
+
+
+
+<h1>Useful links</h1>
+<ul>
+
+  <li>
+    <h2>SQRL Acorn</h2>
+    <ul>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/boards/acorn/about.html">The Acorn here, and what its page offers</a></li>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/boards/acorn/load.html">How to load a design onto it from this page</a></li>
+
+      <li><a href="https://github.com/openXC7">openXC7, an open source toolchain for its Artix-7 FPGA</a></li>
+
+    </ul>
+  </li>
+
+  <li>
+    <h2>This page</h2>
+    <ul>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/boards/board-page.html">What each part of this page does</a></li>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/boards/camera.html">What the camera shows</a></li>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/boards/reset.html">How to reset the board, and what a reset clears</a></li>
+
+      <li><a href="https://docs.fpgas.online/en/latest/user/own-ssh-client.html">How to reach the board with your own ssh client</a></li>
+
+    </ul>
+  </li>
+
+</ul>
+
+</body>
+</html>

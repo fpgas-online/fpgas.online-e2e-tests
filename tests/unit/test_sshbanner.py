@@ -1,6 +1,9 @@
+from html.parser import HTMLParser
+from pathlib import Path
+
 import pytest
 
-from e2e.sshbanner import parse_instructions, password_from_banner
+from e2e.sshbanner import command_from_blocks, parse_instructions, password_from_banner
 
 PAGE = """
       Use your own ssh client. user: pi, host: welland.fpgas.online, port 21622,
@@ -82,3 +85,66 @@ def test_a_bare_word_banner_is_not_mistaken_for_a_password_when_it_is_a_sentence
 @pytest.mark.parametrize("prompt", ["Password:", "Password: ", "(pi@ps1.fpgas.online) Password:"])
 def test_a_password_prompt_holds_no_password(prompt):
     assert password_from_banner(prompt) is None
+
+
+# -- the command block, not the page text (#34) ---------------------------------
+
+# The welland board page of pi-sw2-p43 as served on 16 Dec 2026. Its commands
+# are <pre class="copy"> blocks; /js/copy-command.js puts a "copy" button right
+# after each, so the rendered body text reads "pi@welland.fpgas.onlinecopy".
+BOARD_PAGE = Path(__file__).resolve().parents[2] / "fixtures" / "html" / "welland-board-page-2026-12-16.html"
+
+
+class _Blocks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.blocks, self._open = [], None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "pre":
+            self._open = []
+
+    def handle_data(self, data):
+        if self._open is not None:
+            self._open.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "pre" and self._open is not None:
+            self.blocks.append("".join(self._open))
+            self._open = None
+
+
+def _page_blocks():
+    parser = _Blocks()
+    parser.feed(BOARD_PAGE.read_text())
+    return parser.blocks
+
+
+# What Chrome rendered as the body text of that page (run 49708453340).
+RENDERED = """Use your own ssh client. user: pi, host: welland.fpgas.online, port 24322, password: paeKauk4
+ssh -p 24322 pi@welland.fpgas.onlinecopy scp -P 24322 * pi@welland.fpgas.online:Uploadscopy
+"""
+
+
+def test_the_real_page_holds_its_commands_in_blocks():
+    assert "ssh -p 24322 pi@welland.fpgas.online" in _page_blocks()
+
+
+def test_the_command_comes_from_its_block_not_from_the_text_with_the_copy_button():
+    got = parse_instructions(RENDERED, _page_blocks())
+    assert got.ssh_command == "ssh -p 24322 pi@welland.fpgas.online"
+    assert (got.user, got.host, got.port) == ("pi", "welland.fpgas.online", 24322)
+
+
+def test_without_blocks_the_text_is_searched_as_before():
+    assert parse_instructions(PAGE).ssh_command == "ssh -p 21622 pi@welland.fpgas.online"
+    assert parse_instructions(PAGE, ["vlc https://welland.fpgas.online/live/x.m3u8"]).ssh_command == (
+        "ssh -p 21622 pi@welland.fpgas.online"
+    )
+
+
+def test_a_block_counts_only_when_all_of_it_is_an_ssh_command():
+    assert command_from_blocks(["scp -P 1 * pi@h:Uploads", "  ssh -p 24322 pi@welland.fpgas.online\n"]) == (
+        "ssh -p 24322 pi@welland.fpgas.online"
+    )
+    assert command_from_blocks(["run ssh -p 1 pi@h now"]) == ""

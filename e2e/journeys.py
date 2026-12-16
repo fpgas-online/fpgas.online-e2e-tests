@@ -214,9 +214,14 @@ class SshBannerHasNoPassword(AssertionError):
     """
 
 
+def command_blocks(page) -> list[str]:
+    """The text of every command block (<pre>) on the page, without the copy buttons beside them."""
+    return page.locator("pre").all_inner_texts()
+
+
 def direct_ssh_works(session: BoardSession, evidence: EvidenceLog, known_hosts: Path, timeout: float = 30.0) -> None:
     """The ssh command the page prints, run in a real ssh client, reaches the board."""
-    instructions = parse_instructions(session.page.inner_text("body"))
+    instructions = parse_instructions(session.page.inner_text("body"), command_blocks(session.page))
     evidence.claim(
         "the page prints an ssh command to copy",
         bool(instructions.ssh_command),
@@ -245,7 +250,7 @@ def direct_ssh_works_over_ipv6(
     IPv6 uses it without knowing. Ask e2e.ipv6.why_not before opening a board
     for this: it says whether IPv6 can be tried from here.
     """
-    printed = parse_instructions(session.page.inner_text("body")).ssh_command
+    printed = parse_instructions(session.page.inner_text("body"), command_blocks(session.page)).ssh_command
     try:
         command = ipv6.over_ipv6(printed)
     except ValueError as exc:
