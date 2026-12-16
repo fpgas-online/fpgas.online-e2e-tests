@@ -153,14 +153,23 @@ three issues in this repository true (`e2e/run_alarm.py`, #33):
 |---|---|---|
 | `welland: the browser test failed` | the newest run that tested welland failed there | a run passes at welland |
 | `ps1: the browser test failed` | the same for ps1 | a run passes at ps1 |
-| `no scheduled browser test has started for 6 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
+| `no scheduled browser test has started for 24 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
 
-Each site's result comes from its own job, so one site failing does not hide
-a failure at the other or keep its issue open. Failed unit tests count as a
-failure at every site. A scheduled run that skips its tests (within five hours
-of the last tested one) counts as a start, not as a pass. An open issue gets a
-comment when a new run fails, not every hour. ps1 is run by its own operator;
-its issue records what the test sees there.
+Only runs of `main` count. Each site's result is its own job in the newest
+run that tested the site, so one site failing does not hide a failure at the
+other or keep its issue open. A hand-dispatched run counts like a scheduled
+one: a run on one chosen board that passes closes that site's issue. A run
+that broke before testing (failed unit tests, a failed plan job, a workflow
+that did not start) counts as a failure at every site. A scheduled run that
+skips its tests (within five hours of the last tested one) counts as a start,
+not as a pass. An open issue gets at most one comment a day per reason, and
+an alarm that fires again reopens its old issue. ps1 is run by its own
+operator; its issue records what the test sees there.
+
+24 hours, not less, because GitHub starts the two-hourly schedule far less
+often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
+were over 6 hours, 18 over 12 and 2 over 24. The alarm is for a schedule
+that has died, not for one that is late.
 
 To see what it would do without changing any issue:
 

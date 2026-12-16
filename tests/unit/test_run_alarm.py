@@ -84,6 +84,35 @@ def test_skipped_cancelled_and_unfinished_runs_are_passed_over():
     assert site_result("welland", runs, jobs_of).run_id == 2
 
 
+@pytest.mark.parametrize(
+    "jobs, conclusion",
+    [
+        ([("plan", "failure"), ("unit", "skipped"), ("shared", "skipped"), ("audit", "skipped")], "failure"),
+        ([], "startup_failure"),  # e2e.yml did not parse: a run with no jobs
+    ],
+)
+def test_a_run_that_broke_before_testing_fails_every_site(jobs, conclusion):
+    broken = _run(2, jobs)
+    broken["conclusion"] = conclusion
+    good = _run(1, [("unit", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    good["conclusion"] = "success"
+    runs, jobs_of = _runs([broken, good])
+    for site in SITES:
+        result = site_result(site, runs, jobs_of)
+        assert not result.passed and result.run_id == 2
+        assert "before any test ran" in result.why
+
+
+def test_a_one_site_run_does_not_fail_the_other_site():
+    # a ps1-only dispatch that failed: the run's conclusion is failure, but welland was not in it
+    ps1_only = _run(2, [("plan", "success"), ("unit", "success"), ("shared (ps1)", "failure")])
+    ps1_only["conclusion"] = "failure"
+    good = _run(1, [("unit", "success"), ("shared (welland)", "success")])
+    good["conclusion"] = "success"
+    runs, jobs_of = _runs([ps1_only, good])
+    assert site_result("welland", runs, jobs_of).run_id == 1
+
+
 def test_failed_unit_tests_fail_every_site():
     runs, jobs_of = _runs([
         _run(2, [("plan", "success"), ("unit", "failure"), ("shared", "skipped")]),
@@ -112,7 +141,7 @@ def test_no_run_that_tested_the_site_means_no_result():
 def test_titles_name_the_site_and_the_fault():
     assert site_title("welland") == "welland: the browser test failed"
     assert site_title("ps1") == "ps1: the browser test failed"
-    assert STALE_TITLE == "no scheduled browser test has started for 6 hours"
+    assert STALE_TITLE == "no scheduled browser test has started for 24 hours"
 
 
 def test_the_ps1_issue_says_it_has_its_own_operator():
@@ -125,13 +154,19 @@ def test_the_ps1_issue_says_it_has_its_own_operator():
 # --- the schedule ---
 
 
-def test_the_11_hour_gap_of_16_dec_fires_and_a_fresh_start_does_not():
+def test_an_ordinary_late_schedule_is_not_an_alarm_but_a_dead_one_is():
+    # 16 Dec: scheduled runs at 05:33Z and 16:42Z, 11 hours apart, as most gaps are.
     newest = _run(49727454103, [], created="2026-12-16T05:33:49Z")
-    assert stale_alarm(newest, datetime(2026, 12, 16, 16, 0, tzinfo=UTC)).firing is True
-    assert stale_alarm(newest, datetime(2026, 12, 16, 8, 0, tzinfo=UTC)).firing is False
+    assert stale_alarm(newest, datetime(2026, 12, 16, 16, 30, tzinfo=UTC)).firing is False
+    # the 34.8-hour gap, the longest from 5 Nov to 16 Dec, fires
+    assert stale_alarm(newest, newest_plus(newest, hours=34.8)).firing is True
 
 
-def test_stale_is_strictly_older_than_six_hours():
+def newest_plus(run, hours):
+    return datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) + timedelta(hours=hours)
+
+
+def test_stale_is_strictly_older_than_24_hours():
     newest = _run(1, [], created="2026-12-16T00:00:00Z")
     start = datetime(2026, 12, 16, tzinfo=UTC)
     assert stale_alarm(newest, start + STALE_AFTER).firing is False
@@ -147,7 +182,8 @@ def test_no_scheduled_run_at_all_fires():
 FIRING = Alarm("t", True, "7", "body", "clear")
 QUIET = Alarm("t", False, "8", "body", "passed in run 8")
 UNKNOWN = Alarm("t", None, "", "", "")
-ISSUE = {"number": 40, "body": "x"}
+ISSUE = {"number": 40, "body": "x", "state": "open"}
+CLOSED = {"number": 40, "body": "x", "state": "closed"}
 
 
 def test_a_firing_alarm_opens_one_issue():
@@ -166,10 +202,30 @@ def test_a_quiet_alarm_closes_the_open_issue_with_the_passing_run():
     assert steps[0][1].startswith("passed in run 8")
 
 
-def test_nothing_is_done_when_quiet_without_an_issue_or_when_nothing_is_known():
+def test_an_alarm_that_fires_again_reopens_its_issue():
+    steps = plan(FIRING, CLOSED, "6")
+    assert [s for s, _ in steps] == ["reopen", "comment"]
+    assert MARK.format(key="7") in steps[1][1]
+
+
+def test_nothing_is_done_when_quiet_without_an_open_issue_or_when_nothing_is_known():
     assert plan(QUIET, None, None) == []
+    assert plan(QUIET, CLOSED, "7") == []
     assert plan(UNKNOWN, ISSUE, "7") == []
     assert plan(UNKNOWN, None, None) == []
+
+
+def test_a_site_failing_for_the_same_reason_gets_one_comment_a_day():
+    def alarm(run_id, created, jobs=(("shared (ps1)", "failure"),)):
+        return site_alarm("ps1", site_result("ps1", *_runs([_run(run_id, list(jobs), created=created)])))
+
+    morning, evening = alarm(1, "2026-12-16T05:33:49Z"), alarm(2, "2026-12-16T16:42:11Z")
+    assert morning.key == evening.key
+    assert plan(evening, ISSUE, morning.key) == []
+    next_day = alarm(3, "2026-12-17T05:00:00Z")
+    assert [s for s, _ in plan(next_day, ISSUE, evening.key)] == ["comment"]
+    other_reason = alarm(4, "2026-12-16T20:00:00Z", jobs=[("unit", "failure")])
+    assert [s for s, _ in plan(other_reason, ISSUE, evening.key)] == ["comment"]
 
 
 def test_the_newest_mark_is_read_back():
@@ -185,9 +241,12 @@ def test_the_newest_mark_is_read_back():
 def fake_gh(monkeypatch):
     calls = []
     issues = [
-        {"number": 1, "title": "welland: the browser test failed", "body": "old\n" + MARK.format(key="1")},
-        {"number": 2, "title": "a pull request", "pull_request": {}},
-        {"number": 3, "title": "Old: welland: the browser test failed (before #33)", "body": ""},
+        {"number": 1, "title": "welland: the browser test failed", "state": "open", "body": MARK.format(key="1")},
+        {"number": 2, "title": "a pull request", "state": "open", "pull_request": {}},
+        {"number": 3, "title": "Old: welland: the browser test failed (before #33)", "state": "open", "body": ""},
+        {"number": 4, "title": "ps1: the browser test failed", "state": "closed", "body": ""},
+        {"number": 9, "title": "ps1: the browser test failed", "state": "closed", "body": ""},
+        {"number": 5, "title": "ps1: the browser test failed", "state": "closed", "body": ""},
     ]
 
     def gh(*args, payload=None):
@@ -205,29 +264,32 @@ def fake_gh(monkeypatch):
     return calls
 
 
-def test_open_issue_matches_the_exact_title_and_skips_pull_requests(fake_gh):
+def test_the_issue_is_found_by_exact_title_open_first_else_the_newest_closed(fake_gh):
     gh = run_alarm.GitHub("o/r")
-    assert gh.open_issue("welland: the browser test failed")["number"] == 1
-    assert gh.open_issue("a pull request") is None
-    assert gh.open_issue("ps1: the browser test failed") is None
-    assert gh.open_issue("the browser test failed") is None
+    assert gh.issue("welland: the browser test failed")["number"] == 1
+    assert gh.issue("a pull request") is None
+    assert gh.issue("ps1: the browser test failed")["number"] == 9
+    assert gh.issue("the browser test failed") is None
+    assert fake_gh[0][0] == ("--paginate", "repos/o/r/issues?state=all&per_page=100")
 
 
 def test_apply_creates_comments_and_closes(fake_gh):
     gh = run_alarm.GitHub("o/r")
     assert gh.apply("t", None, [("create", "b")]) == "opened #99"
     assert gh.apply("t", {"number": 1}, [("comment", "c"), ("close", "")]) == "commented on #1, closed #1"
+    assert gh.apply("t", {"number": 1}, [("reopen", "")]) == "reopened #1"
     posted = [(a, p) for a, p in fake_gh if a[:1] == ("-X",)]
     assert posted[0] == (("-X", "POST", "repos/o/r/issues"), {"title": "t", "body": "b"})
     assert posted[1] == (("-X", "POST", "repos/o/r/issues/1/comments"), {"body": "c"})
     assert posted[2] == (("-X", "PATCH", "repos/o/r/issues/1"), {"state": "closed", "state_reason": "completed"})
+    assert posted[3] == (("-X", "PATCH", "repos/o/r/issues/1"), {"state": "open"})
 
 
 def test_two_open_issues_with_one_title_fail_loud(fake_gh, monkeypatch):
-    twins = [{"number": n, "title": "t", "body": ""} for n in (1, 2)]
+    twins = [{"number": n, "title": "t", "state": "open", "body": ""} for n in (1, 2)]
     monkeypatch.setattr(run_alarm, "_gh", lambda *a, payload=None: twins)
     with pytest.raises(SystemExit, match="2 open issues"):
-        run_alarm.GitHub("o/r").open_issue("t")
+        run_alarm.GitHub("o/r").issue("t")
 
 
 # --- the workflow ---
@@ -254,7 +316,8 @@ def test_the_alarm_watches_the_sites_e2e_yml_tests():
 # --- the whole run, with gh faked ---
 
 
-def _fake_api(monkeypatch, writes):
+def _fake_api(monkeypatch, writes, queries=None):
+    queries = [] if queries is None else queries
     by_id = {r["id"]: r for r in FIXTURE["runs"]}
     newest_schedule = next(r for r in FIXTURE["runs"] if r["event"] == "schedule")
 
@@ -264,6 +327,7 @@ def _fake_api(monkeypatch, writes):
             writes.append((args, payload))
             return {"number": 50} if path.endswith("/issues") else None
         if "/actions/workflows/e2e.yml/runs" in path:
+            queries.append(path)
             return {"workflow_runs": [newest_schedule] if "event=schedule" in path else FIXTURE["runs"]}
         if "/jobs" in path:
             return {"jobs": by_id[int(path.split("/runs/")[1].split("/")[0])]["jobs"]}
@@ -283,7 +347,14 @@ def test_a_dry_run_writes_nothing(monkeypatch, capsys):
     _fake_api(monkeypatch, writes)
     assert run_alarm.main(["--dry-run"]) == 0
     assert writes == []
-    assert "ps1: the browser test failed: FIRING; would: create" in capsys.readouterr().out
+    assert "ps1: the browser test failed: FIRING; would: create (issue none)" in capsys.readouterr().out
+
+
+def test_only_runs_of_main_are_read(monkeypatch):
+    writes, queries = [], []
+    _fake_api(monkeypatch, writes, queries)
+    run_alarm.main(["--dry-run"])
+    assert queries and all("branch=main" in q for q in queries)
 
 
 def test_a_real_run_opens_only_the_ps1_issue(monkeypatch):
@@ -294,10 +365,10 @@ def test_a_real_run_opens_only_the_ps1_issue(monkeypatch):
     assert opened == [(("-X", "POST", "repos/o/r/issues"), "ps1: the browser test failed")]
 
 
-def test_a_real_run_also_opens_the_schedule_issue_after_six_hours(monkeypatch):
+def test_a_real_run_also_opens_the_schedule_issue_after_24_hours(monkeypatch):
     writes = []
     _fake_api(monkeypatch, writes)
-    monkeypatch.setattr(run_alarm, "_now", lambda: datetime(2026, 12, 17, 0, 0, tzinfo=UTC))
+    monkeypatch.setattr(run_alarm, "_now", lambda: datetime(2026, 12, 17, 16, 43, tzinfo=UTC))
     run_alarm.main([])
     assert sorted(p["title"] for _, p in writes) == [STALE_TITLE, "ps1: the browser test failed"]
 

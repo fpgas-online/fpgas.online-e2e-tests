@@ -1,8 +1,8 @@
 """Alarm issues for the browser test: one per site, and one for a schedule that stopped (#33).
 
 The browser test was silent twice in one week and nobody knew: four days of
-failed runs, then 26 hours in which GitHub started none of the two-hourly
-`schedule` slots (#33). This module runs from its own workflow
+failed runs, then 18 hours (15 Dec 11:10Z to 16 Dec 05:33Z) in which GitHub
+started none of the two-hourly `schedule` slots (#33). This module runs from its own workflow
 (`.github/workflows/alarm.yml`) on its own cron, so it does not depend on the
 `schedule` of `e2e.yml` that it watches. Each hour it reads the runs of
 `e2e.yml` from the Actions API and keeps three issues true:
@@ -11,14 +11,14 @@ failed runs, then 26 hours in which GitHub started none of the two-hourly
   that tested the site failed there; closed when a run passes there again.
   A site's result is that site's own job, so one site failing neither hides
   a failure at the other nor keeps the other's issue open.
-* "no scheduled browser test has started for 6 hours": open while the newest
+* "no scheduled browser test has started for 24 hours": open while the newest
   `schedule` run of `e2e.yml` was created more than STALE_AFTER ago (a run that
   `schedule_due` lets skip its tests still counts as a start); closed when a
   scheduled run starts again.
 
-An open issue gets a comment when the evidence changes (a new failing run),
-not every hour. The issues are found by their exact title among the open
-issues of this repository.
+Only runs of `main` count. An open issue gets a comment when there is something
+new to say: for a site, at most one a day per reason. Each alarm has one issue,
+found by its exact title, and reopened when the alarm fires again.
 
 What it cannot see: if GitHub stops every schedule in this repository, this
 workflow stops with them and raises nothing. Only a check from outside the
@@ -40,16 +40,26 @@ from datetime import datetime, timedelta, timezone
 from e2e.site import SITES
 
 WORKFLOW = "e2e.yml"
-STALE_AFTER = timedelta(hours=6)
+# GitHub starts this repository's two-hourly schedule far less often: of the 99
+# gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82 were over 6 hours,
+# 18 over 12, 7 over 18 and 2 over 24 (25.3 h and 34.8 h). An alarm that is
+# nearly always open is noise, so the alarm is for a schedule that has died,
+# not for one that is late: 24 hours.
+STALE_AFTER = timedelta(hours=24)
+# Only runs of the default branch count: a dispatch on a work branch tests that
+# branch's code, not the sites.
+BRANCH = "main"
 # How far back to look for the newest run that tested each site.
 RUNS_TO_READ = 40
 # Job names per site in e2e.yml: the suite's matrix job and the audit's.
 SITE_JOBS = ("shared ({site})", "audit ({site})")
 UNIT_JOB = "unit"
+PLAN_JOB = "plan"
 FAILED = {"failure", "timed_out", "startup_failure"}
 PASSED = {"success"}
-# Marks the run an issue or comment speaks about, so a later hour can tell
-# whether the evidence changed.
+# Marks what an issue or comment reported, so a later hour can tell whether
+# there is anything new to say. For a site, the key is the day and the reason:
+# a site that keeps failing for the same reason gets at most one comment a day.
 MARK = "<!-- e2e-alarm key={key} -->"
 
 STALE_TITLE = f"no scheduled browser test has started for {int(STALE_AFTER.total_seconds() // 3600)} hours"
@@ -92,8 +102,9 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
 
     `runs` are e2e.yml runs, newest first. `jobs_of(run_id)` gives that run's jobs.
     A run tested the site if the site's job finished as passed or failed. A run
-    whose unit tests failed tested no site, but the suite was broken: that is a
-    failure at every site, since nothing could pass there either.
+    whose unit tests failed, or that failed before any job tested (its plan job
+    failed, or it did not start), tested no site, but the suite was broken:
+    that is a failure at every site, since nothing could pass there either.
     """
     names = {pattern.format(site=site) for pattern in SITE_JOBS}
     for run in runs:
@@ -108,6 +119,13 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         unit = next((j for j in jobs if j["name"] == UNIT_JOB), None)
         if unit is not None and unit["conclusion"] in FAILED:
             why = f"the unit tests {unit['conclusion']}, so no site was tested"
+            return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
+        # A run that failed before anything tested: the plan job failed (every
+        # other job needs it), or the workflow did not start (startup_failure,
+        # no jobs). Nothing could pass, at any site.
+        tested = any(j["conclusion"] in PASSED | FAILED for j in jobs if j["name"] != PLAN_JOB)
+        if run.get("conclusion") in FAILED and not tested:
+            why = f"the run {run['conclusion']} before any test ran"
             return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
     return None
 
@@ -126,7 +144,8 @@ def site_alarm(site: str, result: SiteResult | None) -> Alarm:
     if note:
         body += f"\n\n{note}"
     clear = f"The browser test passed at {site} in run {result.run_id} (created {result.created_at}): {result.run_url}"
-    return Alarm(title, not result.passed, str(result.run_id), body, clear)
+    key = f"{result.created_at[:10]} {result.why}"
+    return Alarm(title, not result.passed, key, body, clear)
 
 
 def stale_alarm(newest_schedule: dict | None, now: datetime) -> Alarm:
@@ -162,17 +181,24 @@ def _stale_footer() -> str:
 
 
 def plan(alarm: Alarm, issue: dict | None, last_key: str | None) -> list[tuple[str, str]]:
-    """What to do to the issue: [("create", body)], [("comment", body)], [("comment", body), ("close", "")] or []."""
+    """What to do to the issue with this title: the newest one, open or closed, or None if there is none.
+
+    Steps are ("create", body), ("reopen", ""), ("comment", body) and ("close", ""). A firing
+    alarm reopens the issue it closed before, so each alarm has one issue and its history.
+    """
     marked = f"{alarm.body}\n\n{MARK.format(key=alarm.key)}"
     if alarm.firing is None:
         return []
+    is_open = issue is not None and issue["state"] == "open"
     if alarm.firing:
         if issue is None:
             return [("create", marked)]
+        if not is_open:
+            return [("reopen", ""), ("comment", f"Firing again.\n\n{marked}")]
         if last_key != alarm.key:
             return [("comment", f"Still failing.\n\n{marked}")]
         return []
-    if issue is None:
+    if not is_open:
         return []
     return [("comment", f"{alarm.all_clear}\n\n{MARK.format(key=alarm.key)}"), ("close", "")]
 
@@ -208,19 +234,23 @@ class GitHub:
         self.repo = repo
 
     def runs(self, event: str | None = None, per_page: int = RUNS_TO_READ) -> list[dict]:
-        query = f"per_page={per_page}" + (f"&event={event}" if event else "")
+        query = f"branch={BRANCH}&per_page={per_page}" + (f"&event={event}" if event else "")
         data = _gh(f"repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}")
         return sorted(data["workflow_runs"], key=lambda r: r["created_at"], reverse=True)
 
     def jobs(self, run_id: int) -> list[dict]:
         return _gh(f"repos/{self.repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
 
-    def open_issue(self, title: str) -> dict | None:
-        issues = _gh("--paginate", f"repos/{self.repo}/issues?state=open&per_page=100")
+    def issue(self, title: str) -> dict | None:
+        """The open issue with exactly this title, else the newest closed one, else None."""
+        issues = _gh("--paginate", f"repos/{self.repo}/issues?state=all&per_page=100")
         found = [i for i in issues if "pull_request" not in i and i["title"] == title]
-        if len(found) > 1:
-            raise SystemExit(f"{len(found)} open issues are titled {title!r}: close all but one")
-        return found[0] if found else None
+        opened = [i for i in found if i["state"] == "open"]
+        if len(opened) > 1:
+            raise SystemExit(f"{len(opened)} open issues are titled {title!r}: close all but one")
+        if opened:
+            return opened[0]
+        return max(found, key=lambda i: i["number"]) if found else None
 
     def texts(self, issue: dict) -> list[str]:
         comments = _gh("--paginate", f"repos/{self.repo}/issues/{issue['number']}/comments?per_page=100")
@@ -235,6 +265,9 @@ class GitHub:
             elif step == "comment":
                 _gh("-X", "POST", f"repos/{self.repo}/issues/{issue['number']}/comments", payload={"body": body})
                 done.append(f"commented on #{issue['number']}")
+            elif step == "reopen":
+                _gh("-X", "PATCH", f"repos/{self.repo}/issues/{issue['number']}", payload={"state": "open"})
+                done.append(f"reopened #{issue['number']}")
             elif step == "close":
                 _gh("-X", "PATCH", f"repos/{self.repo}/issues/{issue['number']}",
                     payload={"state": "closed", "state_reason": "completed"})
@@ -265,13 +298,13 @@ def main(argv: list[str]) -> int:
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
     lines = []
     for alarm in alarms:
-        issue = gh.open_issue(alarm.title)
+        issue = gh.issue(alarm.title)
         key = last_key(gh.texts(issue)) if issue else None
         state = {True: "FIRING", False: "quiet", None: "no result found"}[alarm.firing]
         steps = plan(alarm, issue, key)
         if dry_run:
             done = ", ".join(step for step, _ in steps) or "no change"
-            done = f"would: {done} (issue {'#' + str(issue['number']) if issue else 'none open'})"
+            done = f"would: {done} (issue {'#' + str(issue['number']) + ' ' + issue['state'] if issue else 'none'})"
         else:
             done = gh.apply(alarm.title, issue, steps)
         lines.append(f"- {alarm.title}: {state}; {done}")

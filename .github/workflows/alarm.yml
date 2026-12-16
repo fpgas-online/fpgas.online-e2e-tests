@@ -3,10 +3,10 @@ name: alarm
 # Keeps the browser test's alarm issues true (#33): one per site ("welland: the
 # browser test failed", "ps1: ..."), opened while the newest run that tested the
 # site failed there and closed when one passes; and "no scheduled browser test
-# has started for 6 hours". See e2e/run_alarm.py.
+# has started for 24 hours". Only runs of main count. See e2e/run_alarm.py.
 #
 # This is a separate workflow on its own cron so that it does not depend on the
-# `schedule` of e2e.yml, which is what stopped for 26 hours in #33 (the daily
+# `schedule` of e2e.yml, which is what stopped for 18 hours in #33 (the daily
 # crons of other fpgas-online repositories fired in that time). It runs at
 # minute 41, away from the top of the hour, where GitHub drops most slots.
 # What it cannot catch: GitHub stopping every schedule in this repository,
