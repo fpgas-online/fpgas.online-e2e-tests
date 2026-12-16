@@ -144,6 +144,42 @@ The read can be fooled in both directions by OCR; the design accepts a
 spurious skip or failure but not a typed command. A visitor who starts typing
 in the few milliseconds between the look and the keystrokes is not detected.
 
+## Alarm issues
+
+A second workflow, `alarm.yml`, runs every hour on its own cron and keeps
+three issues in this repository true (`e2e/run_alarm.py`, #33):
+
+| Issue title | Open while | Closed when |
+|---|---|---|
+| `welland: the browser test failed` | the newest run that tested welland failed there | a run passes at welland |
+| `ps1: the browser test failed` | the same for ps1 | a run passes at ps1 |
+| `no scheduled browser test has started for 24 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
+
+Only runs of `main` count. Each site's result is its own job in the newest
+run that tested the site, so one site failing does not hide a failure at the
+other or keep its issue open. A hand-dispatched run counts like a scheduled
+one: a run on one chosen board that passes closes that site's issue. A run
+that broke before testing (failed unit tests, a failed plan job, a workflow
+that did not start) counts as a failure at every site. A scheduled run that
+skips its tests (within five hours of the last tested one) counts as a start,
+not as a pass. An open issue gets at most one comment a day per reason, and
+an alarm that fires again reopens its old issue. ps1 is run by its own
+operator; its issue records what the test sees there.
+
+24 hours, not less, because GitHub starts the two-hourly schedule far less
+often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
+were over 6 hours, 18 over 12 and 2 over 24. The alarm is for a schedule
+that has died, not for one that is late.
+
+To see what it would do without changing any issue:
+
+    GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run
+
+What it cannot catch: GitHub stopping every schedule in this repository,
+the alarm's own included (the 60-day rule above turns both off). Only a check
+from outside this repository would, and that needs a credential that can
+write issues here.
+
 ## Auditing a whole site
 
     xvfb-run -a uv run pytest tests/audit --site ps1 -s               # changes nothing on the boards

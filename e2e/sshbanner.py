@@ -50,13 +50,17 @@ def parse_instructions(page_text: str, blocks: Iterable[str] = ()) -> SshInstruc
     The command is taken from the block that holds it, not from the page's
     text: the board pages put a "copy" button right after each command, and
     in the rendered text its label runs into the host name
-    ("pi@welland.fpgas.onlinecopy", #34). The text is searched only when no
-    block holds an ssh command.
+    ("pi@welland.fpgas.onlinecopy", #34). The text is searched only when the
+    page has no blocks at all. A page with blocks but no ssh command among them
+    is an error: its text would give a host with the button's label glued on (#36).
     """
     match = _DETAILS.search(page_text)
     if match is None:
         raise ValueError("the page does not state a user, host and port for direct ssh")
+    blocks = list(blocks)
     command = command_from_blocks(blocks)
+    if not command and blocks:
+        raise ValueError(f"none of the page's {len(blocks)} command blocks is an ssh command: {blocks!r}")
     if not command:
         found = _SSH_COMMAND.search(page_text)
         command = found.group(0) if found else ""
