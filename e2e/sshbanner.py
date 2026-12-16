@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections.abc import Iterable
 
 _DETAILS = re.compile(
     r"user:\s*(?P<user>\S+?),\s*host:\s*(?P<host>[\w.-]+),\s*port\s*(?P<port>\d+)",
@@ -34,16 +35,36 @@ class SshInstructions:
     ssh_command: str
 
 
-def parse_instructions(page_text: str) -> SshInstructions:
+def command_from_blocks(blocks: Iterable[str]) -> str:
+    """The ssh command among the page's command blocks (<pre>): the first whose whole text is one; "" if none is."""
+    for block in blocks:
+        text = block.strip()
+        if _SSH_COMMAND.fullmatch(text):
+            return text
+    return ""
+
+
+def parse_instructions(page_text: str, blocks: Iterable[str] = ()) -> SshInstructions:
+    """What the page says about direct ssh: user, host and port from its text, the command from its blocks.
+
+    The command is taken from the block that holds it, not from the page's
+    text: the board pages put a "copy" button right after each command, and
+    in the rendered text its label runs into the host name
+    ("pi@welland.fpgas.onlinecopy", #34). The text is searched only when no
+    block holds an ssh command.
+    """
     match = _DETAILS.search(page_text)
     if match is None:
         raise ValueError("the page does not state a user, host and port for direct ssh")
-    command = _SSH_COMMAND.search(page_text)
+    command = command_from_blocks(blocks)
+    if not command:
+        found = _SSH_COMMAND.search(page_text)
+        command = found.group(0) if found else ""
     return SshInstructions(
         user=match.group("user"),
         host=match.group("host"),
         port=int(match.group("port")),
-        ssh_command=command.group(0) if command else "",
+        ssh_command=command,
     )
 
 

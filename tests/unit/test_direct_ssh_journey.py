@@ -15,15 +15,23 @@ from tests.unit.test_sshbanner import PAGE_DASH4
 
 
 class _Page:
-    def __init__(self, text):
+    def __init__(self, text, blocks=()):
         self.text = text
+        self.blocks = list(blocks)
 
     def inner_text(self, selector):
         assert selector == "body"
         return self.text
 
+    def locator(self, selector):
+        assert selector == "pre"
+        return self
 
-def _run(monkeypatch, page_text, hostname="pi-sw2-p44"):
+    def all_inner_texts(self):
+        return self.blocks
+
+
+def _run(monkeypatch, page_text, hostname="pi-sw2-p44", blocks=()):
     handed = []
 
     def fake_login(command, commands, known_hosts, timeout):
@@ -31,7 +39,7 @@ def _run(monkeypatch, page_text, hostname="pi-sw2-p44"):
         return SimpleNamespace(banner="example1\n", outputs={"hostname": hostname + "\n"})
 
     monkeypatch.setattr(journeys, "log_in_with_the_printed_command", fake_login)
-    session = SimpleNamespace(board=Board(hostname, 44, "Arty"), page=_Page(page_text))
+    session = SimpleNamespace(board=Board(hostname, 44, "Arty"), page=_Page(page_text, blocks))
     log = EvidenceLog()
     journeys.direct_ssh_works(session, log, known_hosts=None)
     return log, handed
@@ -54,4 +62,16 @@ def test_the_port_check_reads_the_command_as_ssh_does(monkeypatch):
     page = PAGE_DASH4.replace("ssh -4 -p 24422 pi@", "ssh -4 -p24422  pi@")
     log, handed = _run(monkeypatch, page)
     assert handed == ["ssh -4 -p24422  pi@welland.fpgas.online"]
+    assert log.failures == []
+
+
+def test_the_command_is_read_from_its_block_not_with_the_copy_buttons_label(monkeypatch):
+    """The board pages put a "copy" button after each command; the text then reads "...onlinecopy" (#34)."""
+    rendered = (
+        "Use your own ssh client. user: pi, host: welland.fpgas.online, port 24422, password: x\n"
+        "ssh -p 24422 pi@welland.fpgas.onlinecopy scp -P 24422 * pi@welland.fpgas.online:Uploadscopy\n"
+    )
+    blocks = ["ssh -p 24422 pi@welland.fpgas.online", "scp -P 24422 * pi@welland.fpgas.online:Uploads"]
+    log, handed = _run(monkeypatch, rendered, blocks=blocks)
+    assert handed == ["ssh -p 24422 pi@welland.fpgas.online"]
     assert log.failures == []

@@ -59,6 +59,15 @@ class Page:
     def inner_text(self, selector):
         return "user: pi, host: welland.fpgas.online, port 23722\\nssh -p 23722 pi@welland.fpgas.online"
 
+    def locator(self, selector):
+        assert selector == "pre"
+        return _NoBlocks()
+
+
+class _NoBlocks:
+    def all_inner_texts(self):
+        return []
+
 
 class Session:
     board = Board()
