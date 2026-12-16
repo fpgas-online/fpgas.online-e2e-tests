@@ -144,6 +144,33 @@ The read can be fooled in both directions by OCR; the design accepts a
 spurious skip or failure but not a typed command. A visitor who starts typing
 in the few milliseconds between the look and the keystrokes is not detected.
 
+## Alarm issues
+
+A second workflow, `alarm.yml`, runs every hour on its own cron and keeps
+three issues in this repository true (`e2e/run_alarm.py`, #33):
+
+| Issue title | Open while | Closed when |
+|---|---|---|
+| `welland: the browser test failed` | the newest run that tested welland failed there | a run passes at welland |
+| `ps1: the browser test failed` | the same for ps1 | a run passes at ps1 |
+| `no scheduled browser test has started for 6 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
+
+Each site's result comes from its own job, so one site failing does not hide
+a failure at the other or keep its issue open. Failed unit tests count as a
+failure at every site. A scheduled run that skips its tests (within five hours
+of the last tested one) counts as a start, not as a pass. An open issue gets a
+comment when a new run fails, not every hour. ps1 is run by its own operator;
+its issue records what the test sees there.
+
+To see what it would do without changing any issue:
+
+    GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run
+
+What it cannot catch: GitHub stopping every schedule in this repository,
+the alarm's own included (the 60-day rule above turns both off). Only a check
+from outside this repository would, and that needs a credential that can
+write issues here.
+
 ## Auditing a whole site
 
     xvfb-run -a uv run pytest tests/audit --site ps1 -s               # changes nothing on the boards
