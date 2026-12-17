@@ -1,16 +1,23 @@
+import base64
+import json
+from pathlib import Path
+
 import pytest
 
+from e2e.screen import ScreenMirror, replay
 from e2e.terminal import (
     DEFAULT_PROMPT,
     TerminalBusy,
     TerminalLost,
     TerminalOutput,
     WebTerminal,
-    at_a_prompt,
+    current_window,
     decode_wssh_frames,
-    read_shell_line,
+    lists_window,
+    read_text_screen,
     strip_prompt_and_echo,
-    without_cursor,
+    text_status_row,
+    window_closed,
 )
 
 # Captured off wss://ps1.fpgas.online/wssh/ws on 2026-09-12. WebSSH sends the
@@ -121,38 +128,52 @@ class _FakePage:
         pass
 
 
-def _terminal(page, frames, screen):
+def _mirror(screen: str, bar: str | None = None, cols: int = 80, rows: int = 24, paint: str = "30;42") -> ScreenMirror:
+    """A terminal showing `screen`, the cursor where its text ends, and tmux's bar on the last row.
+
+    The bar is drawn the way tmux draws it: the cursor saved, moved to the
+    last row, the whole row painted in the status style (setup-pi's black on
+    green; a message is black on yellow, paint="30;43"), the cursor restored.
+    paint="" writes the same text unpainted.
+    """
+    mirror = ScreenMirror(cols, rows)
+    mirror.received(screen.replace("\n", "\r\n"))
+    if bar is not None:
+        style = f"\x1b[{paint}m" if paint else ""
+        mirror.received(f"\x1b7\x1b[{rows};1H{style}{bar.ljust(cols)[:cols]}\x1b[0m\x1b8")
+    return mirror
+
+
+def _terminal(page, frames, screen, bar=None):
     term = WebTerminal.__new__(WebTerminal)
     term.frame_selector = "#wssh_if"
     term.prompt = DEFAULT_PROMPT
     term._frames = list(frames)
-    term._last_screen = ""
     term.page = page
-    term._ocr_visible = lambda **_: screen
+    term._mirror = _mirror(screen, bar)
+    term._logins = 1
     return term
 
 
-def test_wait_for_prompt_believes_the_screen_when_the_socket_is_silent():
+PROMPT = "03:26:04 pi@pi7:~ $ "
+# setup-pi's bar for a login's session: status-left "[default-10] " cut to 10 columns, the windows, host and clock.
+BAR = "[default-10:h- 1:bash*                                pi-sw2-p46 10:50PM"
+
+
+def test_wait_for_prompt_reads_the_whole_screen_not_only_new_bytes():
     """A shell already at a prompt has nothing left to say.
 
     After reset(), or after navigating back, the prompt was printed before
-    this buffer started and the only new bytes are tmux repainting its status
-    bar -- but the prompt is plainly there on screen, which is what a person
-    judges by.
+    the byte buffer started and the only new bytes are tmux repainting its
+    status bar; the mirrored screen still has the prompt, as the page does.
     """
-    page = _FakePage()
-    status_bar_only = [b"\x1b[30m\x1b[42m\x1b[24;1H[default-20:bash*    pi7 01:43am\x1b(B\x1b[m"]
-    term = _terminal(page, status_bar_only, screen="07:04:46 pi@pi7:~ $ \n")
+    term = _terminal(_FakePage(), frames=[], screen=PROMPT, bar=BAR)
 
     term.wait_for_prompt(timeout=2.0)
 
 
 def test_wait_for_prompt_never_types_into_a_shared_session():
-    """The terminal is a shared tmux session.
-
-    Pressing Enter to make an idle shell print a prompt would submit whatever
-    another person has half-typed on that line. Looking costs nothing.
-    """
+    """Pressing Enter to make an idle shell print a prompt would submit whatever another person has half-typed."""
     page = _FakePage()
     term = _terminal(page, frames=[], screen="")
 
@@ -162,28 +183,12 @@ def test_wait_for_prompt_never_types_into_a_shared_session():
     assert page.keyboard.pressed == []
 
 
-def test_wait_for_prompt_timeout_quotes_the_screen_and_the_socket():
+def test_wait_for_prompt_timeout_quotes_the_screen():
     """A person reporting a dead terminal says what it showed them."""
-    page = _FakePage()
-    term = _terminal(page, frames=[b"Authentication failed."], screen="socket closed.")
+    term = _terminal(_FakePage(), frames=[], screen="socket closed.")
 
-    with pytest.raises(TimeoutError) as caught:
+    with pytest.raises(TimeoutError, match="socket closed."):
         term.wait_for_prompt(timeout=0.5)
-
-    assert "socket closed." in str(caught.value)
-    assert "Authentication failed." in str(caught.value)
-
-
-def test_a_prompt_is_still_a_prompt_with_the_cursor_drawn_after_it():
-    """Captured from ps1 pi7 on 2026-09-13.
-
-    xterm draws the cursor as a filled block and tesseract reads it as "[]".
-    Left in place it defeated the end-of-line anchor, and the suite called a
-    terminal dead while quoting a screen with a prompt plainly on it.
-    """
-    screen = "07:26:16 pi@pi7:~ $ cat /proc/uptime\n835.20 3061.42\n07:38:03 pi@pi7:~ $ []\n"
-    assert not at_a_prompt(screen)
-    assert at_a_prompt(without_cursor(screen))
 
 
 def test_reconnect_clicks_reset_ssh_again_while_webssh_shows_its_login_form():
@@ -291,21 +296,6 @@ def test_output_lines_are_the_websocket_reading_line_by_line():
     assert TerminalOutput("pi7\r\n", "pi7", "pi7").lines() == ["pi7"]
 
 
-def test_a_half_typed_command_on_the_prompt_line_is_named():
-    """Seen on ps1 pi7, 2026-09-14: a shared session with someone's command waiting."""
-    from e2e.terminal import describe_busy_shell
-
-    screen = "03:24:27 pi@pi7:~ $ echo $?\n0\n03:26:04 pi@pi7:~/Demos/counter_test $ sudo apt install pipx\n"
-    assert "'sudo apt install pipx'" in describe_busy_shell(screen)
-
-
-def test_a_free_prompt_is_not_described_as_busy():
-    from e2e.terminal import describe_busy_shell
-
-    assert describe_busy_shell("03:26:04 pi@pi7:~ $ []\n") == ""
-    assert describe_busy_shell("") == ""
-
-
 # -- refusing to type into a terminal someone is using ------------------------
 
 
@@ -322,18 +312,19 @@ class _RespondingKeyboard(_FakeKeyboard):
             self.term._frames.append(b"hostname\r\npi7\r\n03:30:00 pi@pi7:~ $ ")
 
 
-def _ready_terminal(screen):
+def _ready_terminal(screen, bar=BAR):
     page = _FakePage()
-    term = _terminal(page, frames=[], screen=screen)
+    term = _terminal(page, frames=[], screen=screen, bar=bar)
     page.keyboard = _RespondingKeyboard(term)
     term.wait_for_terminal = lambda timeout=60.0: None
     term._focus = lambda: None
     term._copy_visible = lambda: "pi7"
+    term._ocr_visible = lambda **_: "hostname\npi7\n03:30:00 pi@pi7:~ $"
     return page, term
 
 
 def test_run_types_and_presses_enter_when_the_prompt_line_is_empty():
-    page, term = _ready_terminal("03:26:04 pi@pi7:~ $ []\n[default-10:bash*  pi7 02:28pm\n")
+    page, term = _ready_terminal(PROMPT)
 
     out = term.run("hostname", settle=0)
 
@@ -341,9 +332,35 @@ def test_run_types_and_presses_enter_when_the_prompt_line_is_empty():
     assert out.websocket == "pi7"
 
 
+def test_run_reads_the_output_without_tmuxs_status_line():
+    """Run 50147217551: the bar under the prompt kept the prompt and the bar in the screen readings.
+
+    OCR read pi-sw1-p2 as pi-swi-p2, which looks like the WebSocket's pi-sw1-p2
+    only once the reading is the output alone.
+    """
+    page, term = _ready_terminal(PROMPT)
+    term._copy_visible = lambda: "hostname\npi-sw1-p2\n20:15:30 pi@pi-sw1-p2:~ $\n\n\n" + BAR
+    seen = "hostname\npi-swi-p2\n\n20:15:30 pi@pi-swi-p2:~ $\n\n[detault-20:h- 1:bash* pi-swi-p2 08:15pm"
+    term._ocr_visible = lambda **_: seen
+    page.keyboard = _RespondingKeyboard(term)
+    page.keyboard.press = lambda key: term._frames.append(b"hostname\r\npi-sw1-p2\r\n20:15:30 pi@pi-sw1-p2:~ $ ")
+
+    out = term.run("hostname", settle=0)
+
+    assert (out.clipboard, out.ocr_text) == ("pi-sw1-p2", "pi-swi-p2")
+    assert out.shows("pi-sw1-p2")[0]
+
+
+def test_without_tmux_the_last_row_of_a_reading_is_kept():
+    page, term = _ready_terminal(PROMPT, bar=None)
+    term._ocr_visible = lambda **_: "hostname\npi7\n03:30:00 pi@pi7:~ $"
+
+    assert term.run("hostname", settle=0).ocr_text == "pi7"
+
+
 def test_run_types_nothing_when_someone_has_a_half_typed_command_on_the_line():
     """Without the guard `type` appends to the line and Enter runs the visitor's command plus ours."""
-    page, term = _ready_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx\n")
+    page, term = _ready_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx")
 
     with pytest.raises(TerminalBusy) as caught:
         term.run("hostname", settle=0)
@@ -354,7 +371,7 @@ def test_run_types_nothing_when_someone_has_a_half_typed_command_on_the_line():
 
 def test_run_types_nothing_and_fails_when_no_prompt_line_is_visible():
     """No prompt at all is a dead terminal, not a visitor: a failure quoting the screen."""
-    page, term = _ready_terminal("Reading package lists...\nBuilding dependency tree...\n")
+    page, term = _ready_terminal("Reading package lists...\nBuilding dependency tree...")
 
     with pytest.raises(TerminalLost, match="Building dependency tree") as caught:
         term.run("hostname", settle=0)
@@ -364,10 +381,10 @@ def test_run_types_nothing_and_fails_when_no_prompt_line_is_visible():
 
 
 def test_a_prompt_seen_moments_ago_that_is_then_gone_is_a_failure_not_a_skip():
-    page, term = _ready_terminal("03:26:04 pi@pi7:~ $ []\n")
+    page, term = _ready_terminal(PROMPT)
     term.wait_for_prompt(timeout=2.0)  # the prompt is there
 
-    term._ocr_visible = lambda **_: "Authentication failed.\n"  # and then it is not
+    term._mirror = _mirror("Authentication failed.")  # and then it is not
 
     with pytest.raises(TerminalLost, match="Authentication failed"):
         term.run("hostname", settle=0)
@@ -375,10 +392,11 @@ def test_a_prompt_seen_moments_ago_that_is_then_gone_is_a_failure_not_a_skip():
 
 
 def test_run_focuses_the_terminal_before_looking_and_looks_before_typing():
-    page, term = _ready_terminal("03:26:04 pi@pi7:~ $ []\n")
+    page, term = _ready_terminal(PROMPT)
     order = []
+    look = term.text_screen
     term._focus = lambda: order.append("focus")
-    term._ocr_visible = lambda **_: order.append("look") or "03:26:04 pi@pi7:~ $ []\n"
+    term.text_screen = lambda: order.append("look") or look()
     page.keyboard.type = lambda text: order.append("type")
 
     term.run("hostname", settle=0)
@@ -388,7 +406,7 @@ def test_run_focuses_the_terminal_before_looking_and_looks_before_typing():
 
 def test_wait_for_prompt_says_busy_when_the_only_prompt_line_has_text_after_it():
     page = _FakePage()
-    term = _terminal(page, frames=[], screen="03:26:04 pi@pi7:~ $ sudo apt install pipx\n")
+    term = _terminal(page, frames=[], screen=PROMPT + "sudo apt install pipx", bar=BAR)
 
     with pytest.raises(TerminalBusy, match="a visitor is using the terminal: 'sudo apt install pipx'"):
         term.wait_for_prompt(timeout=0.5)
@@ -397,7 +415,7 @@ def test_wait_for_prompt_says_busy_when_the_only_prompt_line_has_text_after_it()
 
 def test_wait_for_prompt_with_no_prompt_line_at_all_is_still_a_timeout():
     """Dead stays a failure exactly as before."""
-    term = _terminal(_FakePage(), frames=[], screen="Authentication failed.\n")
+    term = _terminal(_FakePage(), frames=[], screen="Authentication failed.")
 
     with pytest.raises(TimeoutError) as caught:
         term.wait_for_prompt(timeout=0.5)
@@ -405,7 +423,7 @@ def test_wait_for_prompt_with_no_prompt_line_at_all_is_still_a_timeout():
 
 
 def test_exit_status_is_refused_too_when_the_line_is_not_empty():
-    page, term = _ready_terminal("03:26:04 pi@pi7:~ $ ls -l\n")
+    page, term = _ready_terminal(PROMPT + "ls -l")
 
     with pytest.raises(TerminalBusy):
         term.exit_status()
@@ -413,144 +431,83 @@ def test_exit_status_is_refused_too_when_the_line_is_not_empty():
     assert page.keyboard.pressed == []
 
 
-PROMPT = "03:26:04 pi@pi7:~ $ "
-# The real status line (fpgas.online-setup-pi onpi/tmux/tmux.conf): [session number] windows, hostname, %I:%M%p.
-STATUS = "[3] 0:h- 1:bash*                    pi-sw2-p46 10:50PM"
+# -- reading the shell's line from the terminal's text ------------------------
 
 
+@pytest.mark.parametrize("bar", [None, BAR], ids=["no tmux", "under tmux"])
 @pytest.mark.parametrize(
     ("screen", "state"),
     [
-        # free: nothing after the prompt, or exactly the cursor block OCR reads as "[]"
-        (PROMPT + "\n", "free"),
-        (PROMPT + "[]\n", "free"),
-        ("03:26:04 pi@pi7:~ $\n", "free"),
-        ("03:26:04 pi@pi7:~ # \n", "free"),
-        ("03:24:27 pi@pi7:~ $ echo hi\nhi\n" + PROMPT + "[]\n", "free"),
-        # a single stray character is a visitor's first keystroke, never a cursor
-        (PROMPT + "|\n", "busy"),
-        (PROMPT + "_\n", "busy"),
-        (PROMPT + "[\n", "busy"),
-        (PROMPT + "]\n", "busy"),
-        (PROMPT + "l\n", "busy"),
-        (PROMPT + "[][]\n", "busy"),
-        (PROMPT + "ls []\n", "busy"),
-        (PROMPT + "echo $HOME\n", "busy"),
-        ("03:24:27 pi@pi7:~ $ []\n03:26:04 pi@pi7:~ $ vi x\n", "busy"),
-        ("\x1b[32mpi@pi7\x1b[m:~ $ \x1b[Kls\n", "busy"),
+        # free: the cursor right after a prompt, nothing typed, nothing under it
+        (PROMPT, "free"),
+        ("03:26:04 pi@pi7:~ $", "free"),
+        ("03:26:04 pi@pi7:~ # ", "free"),
+        ("03:24:27 pi@pi7:~ $ echo hi\nhi\n" + PROMPT, "free"),
+        # anything typed is a visitor's, one character or a bracket pair alike: the text is exact
+        (PROMPT + "|", "busy"),
+        (PROMPT + "l", "busy"),
+        (PROMPT + "[]", "busy"),
+        (PROMPT + "echo $HOME", "busy"),
+        (PROMPT + "abc\x1b[3D", "busy"),  # typed, then the cursor moved back to the start of it
+        ("03:24:27 pi@pi7:~ $\n03:26:04 pi@pi7:~ $ vi x", "busy"),
+        ("\x1b[32mpi@pi7\x1b[m:~ $ \x1b[Kls", "busy"),
         # a command typed on the line that is running: its output is under it
-        (PROMPT + "sleep 99\nstill going\n", "busy"),
-        (PROMPT + "sudo apt install pipx\nReading package lists...\n", "busy"),
-        # a broken board never reads as a visitor: text under the prompt that is a closed session,
-        # an error or a system message fails, whether or not the line above has text
-        (PROMPT + "[]\nConnection to pi7 closed.\n", "broken"),
-        (PROMPT + "ls\nbash: /usr/bin/ls: Stale file handle\n", "broken"),
-        (PROMPT + "[]\nbash: /usr/bin/ls: Stale file handle\n", "broken"),
-        (PROMPT + "[]\nBroadcast message from root@pi7 (Sun 2026-10-04 22:00):\nThe system is going down\n", "broken"),
-        (PROMPT + "[]\n[  123.456789] mmc0: error -110 whilst initialising SD card\n", "broken"),
-        (PROMPT + "[]\nls: reading directory '.': Input/output error\n", "broken"),
-        (PROMPT + "[]\ntouch: cannot touch 'x': Read-only file system\n", "broken"),
-        (PROMPT + "apt install x\nE: Failed to fetch http://x  Read-only file system\n", "broken"),
+        (PROMPT + "sleep 99\nstill going", "busy"),
+        (PROMPT + "sudo apt install pipx\nReading package lists...", "busy"),
+        # a broken board never reads as a visitor
+        (PROMPT + "\nConnection to pi7 closed.", "broken"),
+        (PROMPT + "ls\nbash: /usr/bin/ls: Stale file handle", "broken"),
+        (PROMPT + "\nBroadcast message from root@pi7 (Sun 2026-10-04 22:00):\nThe system is going down", "broken"),
+        (PROMPT + "\n[  123.456789] mmc0: error -110 whilst initialising SD card", "broken"),
+        (PROMPT + "\ntouch: cannot touch 'x': Read-only file system", "broken"),
+        (PROMPT + "apt install x\nE: Failed to fetch http://x  Read-only file system", "broken"),
         # anything else under an empty prompt is unrecognised: when in doubt, not a visitor
-        (PROMPT + "[]\n>>> import os\n", "unknown"),
-        ("03:26:04 pi@pi7:~/a/very/long/path $ []\nsudo apt install pipx\n", "unknown"),
+        (PROMPT + "\n>>> import os", "unknown"),
+        (PROMPT + "\n", "unknown"),  # the cursor below an empty prompt
+        (PROMPT + "\x1b[4D", "unknown"),  # the cursor back inside the prompt: not where a shell waits
         # no prompt line at all
-        ("no prompt here\n", "none"),
-        (">>> import os\n", "none"),
+        ("no prompt here", "none"),
+        (">>> import os", "none"),
         ("", "none"),
+        ("\x1b[2;1H" + PROMPT + "\x1b[1;1H", "none"),  # a prompt drawn, the cursor above it
     ],
 )
-def test_read_shell_line_state(screen, state):
-    assert read_shell_line(screen).state == state
+def test_read_text_screen_state(screen, state, bar):
+    assert read_text_screen(_mirror(screen, bar).text()).state == state
 
 
-@pytest.mark.parametrize(
-    "status",
-    [
-        "[3] 0:h- 1:bash*                    pi-sw2-p46 10:50PM",  # the real one
-        "[12] 0:h 1:bash- 2:bash*     pi-sw2-p46 07:05AM",  # several windows, zero-padded hour
-        "[3] 0:h 1:bash*   pi7 22:50",  # 24-hour
-        "[default-10:bash*            pi2 02:28pm",  # the older capture
-        "3 0:h- 1:bash   pi-sw2-p46 10:50PM",  # OCR dropped the brackets and the star
-        "[3 0:h- 1:bash*   pi-sw2-p46 10:5OPM",  # OCR read a zero as a letter
-        "[3] 0:h- 1:bash*   pi-sw2-p46 10:50PM |",  # trailing OCR junk
-        "[3] 0:h- 1:bash*   pi-sw2-p46 10:S0PM",  # S for 5
-        "[3] 0:h- 1:bash*   pi-sw2-p46 l0:50PM",  # l for 1
-        "[3] 0:h- 1:bash*   pi-sw2-p46 IO:5OPM",  # I for 1, O for 0
-        "[3] 0:h- 1:bash*   pi-sw2-p46 O8:BZPM",  # O for 0, B for 8, Z for 2
-        "[3] 0:h- 1:bash*   pi-sw2-p46 |0:50PM",  # | for 1
-        "[3] 0:h   pi-sw2-p46 10:50PM",  # one window only
-        "[default-10] 0:h- 1:bash*   pi-sw2-p47 12:25pm",  # the shared session since deploy 52, read exactly
-        "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm",  # as OCR read it in run 50051855975
-        "[dcfau1t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # any other misread of the name: matched by place
-        "(default-3] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the bracket read as a parenthesis
-        "[main] 0:h 1:bash* pi7 10:50PM",  # a renamed session, as setup-pi tells people to do to keep one
-        "[defau|t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # | for l inside the name
-        "default-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the opening bracket dropped
-    ],
-)
-def test_the_last_row_is_recognised_as_a_status_line_by_shape(status):
-    assert read_shell_line(PROMPT + "[]\n" + status + "\n").state == "free"
+def test_the_read_quotes_what_it_judged():
+    line = read_text_screen(_mirror(PROMPT + "sudo apt install pipx", BAR).text())
+    assert line.state == "busy" and line.text == "sudo apt install pipx"
 
 
-def test_a_status_line_is_only_ignored_on_the_last_row():
-    """A clock anywhere else is text: the same line above the last row is not a status line."""
-    screen = PROMPT + "[]\n" + STATUS + "\nsomething else\n"
-    assert read_shell_line(screen).state == "unknown"
+def test_tmuxs_status_line_is_known_by_its_paint_not_its_text():
+    """The bar's very text, written on the last row without tmux's colours, is text under the prompt."""
+    assert read_text_screen(_mirror(PROMPT, BAR).text()).state == "free"
+    assert read_text_screen(_mirror(PROMPT, BAR, paint="").text()).state == "unknown"
 
 
-@pytest.mark.parametrize(
-    "row",
-    [
-        "[3] 0:h- 1:bash* pi-sw2-p46 garbled",  # tmux shape, no clock
-        "[3] pi-sw2-p46 10:50PM",  # no window entry
-        "[3] 0:h- 1:bash*",  # no host or clock
-        "pi-sw2-p46 10:50PM",  # host and clock only
-    ],
-)
-def test_a_last_row_that_is_not_the_whole_tmux_shape_is_not_a_status_row(row):
-    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "unknown"
+def test_a_message_in_the_bars_place_is_tmuxs_status_line_too():
+    """setup-pi shows its hint for 15 s after a login joins, in yellow where the bar is."""
+    hint = "Shared session: everybody on this board sees this window. Leave: Ctrl-b d."
+    screen = _mirror(PROMPT, hint, paint="30;43").text()
+    assert read_text_screen(screen).state == "free"
+    assert text_status_row(screen) is not None and current_window(text_status_row(screen)) is None
 
 
-@pytest.mark.parametrize(
-    "row",
-    [
-        "[exited] 0:x pi7 10:50",  # tmux-shaped, but "[exited]" is tmux ending, never a session
-        "Next 0:30 pi7 10:50PM",  # no session number; "30" is a time, not a window name
-        "[3] 0:30 pi7 10:50PM",  # a window name has a letter in it
-        "Boss 0:h pi7 10:50PM",  # a word made only of letters OCR reads as digits is not a number
-        "Isis 0:h pi7 10:50PM",
-    ],
-)
-def test_a_row_with_only_the_look_of_a_status_line_is_not_dropped_as_one(row):
-    """The line above it must not read as free: these are unrecognised text, so a failure."""
-    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "unknown"
+def test_a_painted_row_that_is_not_the_last_is_not_tmuxs_status_line():
+    mirror = _mirror(PROMPT)
+    mirror.received(f"\x1b7\x1b[23;1H\x1b[30;42m{BAR.ljust(80)}\x1b[0m\x1b8")
+    assert read_text_screen(mirror.text()).state == "unknown"
 
 
-@pytest.mark.parametrize(
-    "row",
-    [
-        # a clock at the end is not what makes a status row: none of these may be dropped as one
-        "Connection to pi closed at 10:50",
-        "Connection to pi7 closed by remote host at 10:50PM",
-        "Broadcast message from root@pi7 (Sun 2026-10-04 22:00): the system is going down at 22:50",
-        "[  123.456789] eth0: link is down 10:50",
-        "Remote side unexpectedly dropped the session at 10:50",
-        "bash: /usr/bin/ls: Stale file handle 10:50",
-    ],
-)
-def test_a_fault_ending_in_a_time_is_never_swallowed_as_the_status_row(row):
-    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state in ("broken", "unknown")
+def test_a_status_line_with_no_prompt_above_it_is_not_a_shell():
+    page, term = _ready_terminal("")
 
-
-def test_a_fault_matching_a_broken_pattern_is_checked_before_the_status_shape():
-    """Even a row with the whole tmux shape is not discarded if a fault pattern matches it.
-
-    Here a window happens to be named "error": the broken check comes first, so the row
-    stays in the screen and the result is a failure, not a silent drop.
-    """
-    row = "[3] 0:h- 1:error* pi7 10:50PM"
-    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "broken"
+    assert read_text_screen(term.text_screen()).state == "none"
+    with pytest.raises(TerminalLost):
+        term.run("hostname", settle=0)
+    assert page.keyboard.pressed == []
 
 
 @pytest.mark.parametrize(
@@ -561,8 +518,8 @@ def test_a_fault_matching_a_broken_pattern_is_checked_before_the_status_shape():
         "[  123.456789] eth0: link is down 10:50",
     ],
 )
-def test_run_types_nothing_and_fails_for_a_fault_ending_in_a_time(row):
-    page, term = _ready_terminal(PROMPT + "[]\n" + row + "\n")
+def test_run_types_nothing_and_fails_for_a_fault_under_the_prompt(row):
+    page, term = _ready_terminal(PROMPT + "\n" + row)
 
     with pytest.raises(TerminalLost) as caught:
         term.run("hostname", settle=0)
@@ -571,30 +528,183 @@ def test_run_types_nothing_and_fails_for_a_fault_ending_in_a_time(row):
     assert page.keyboard.pressed == []
 
 
-def test_the_read_quotes_what_it_judged():
-    line = read_shell_line(PROMPT + "sudo apt install pipx\n" + STATUS + "\n")
-    assert line.state == "busy" and line.text == "sudo apt install pipx"
-
-
-def test_run_fails_and_types_nothing_for_a_closed_session_under_the_prompt():
-    """The stale-NFS breakage and a dropped session look like text under the prompt; they are not a visitor."""
-    page, term = _ready_terminal(PROMPT + "[]\nbash: /usr/bin/ls: Stale file handle\n" + STATUS + "\n")
-
-    with pytest.raises(TerminalLost, match="Stale file handle") as caught:
-        term.run("hostname", settle=0)
-
-    assert not isinstance(caught.value, TerminalBusy)
-    assert page.keyboard.pressed == []
-
-
 def test_the_busy_reason_quotes_the_screen_it_was_judged_from():
-    page, term = _ready_terminal(PROMPT + "sudo apt install pipx\n" + STATUS + "\n")
+    page, term = _ready_terminal(PROMPT + "sudo apt install pipx")
 
     with pytest.raises(TerminalBusy) as caught:
         term.run("hostname", settle=0)
 
     assert "the screen reads" in str(caught.value) and "pi-sw2-p46" in str(caught.value)
     assert page.keyboard.pressed == []
+
+
+CROPPED_AT_3 = (
+    "[default-10:h  1:sleep# 2:sleep# 3:sleep* 4:sleep# 5:sleep#"
+    " 6:sleep# 7:sleep# 8:sleep# 9:sleep# 10:sle>desktop 06:57AM"
+)
+CROPPED_AT_15 = (
+    "[default-1< 11:sleep# 12:sleep# 13:sleep# 14:sleep# 15:sleep*"
+    " 16:sleep# 17:sleep# 18:sleep# 19:sleep# >desktop 06:57AM"
+)
+CROPPED_AT_29 = (
+    "[default-1<p# 21:sleep# 22:sleep# 23:sleep# 24:sleep# 25:sleep#"
+    " 26:sleep# 27:sleep# 28:sleep# 29:sleep*desktop 06:57AM"
+)
+AFTER_CLOSING_29 = (
+    "[default-10:h* 1:sleep# 2:sleep# 3:sleep# 4:sleep# 5:sleep#"
+    " 6:sleep# 7:sleep# 8:sleep# 9:sleep# 10:sle>desktop 06:57AM"
+)
+
+
+@pytest.mark.parametrize(
+    ("bar", "current", "listed", "not_listed"),
+    [
+        # status-left "[default-10] " cut to 10 columns runs into the window list: "[default-1" + "0:h-"
+        ("[default-10:h- 1:bash*      pi-sw2-p46 10:50PM", "1", ["0", "1"], ["10", "2"]),
+        ("[default-30:h- 1:bash# 2:bash# 3:bash*      pi-sw2-p46 07:54pm", "3", ["0", "1", "2", "3"], ["30"]),
+        ("[default-30:h* 1:bash# 2:bash#      pi-sw2-p46 07:54pm", "0", ["0", "1", "2"], ["3", "30"]),
+        ("[3] 0:h- 1:bash*      pi7 10:50PM", "1", ["0", "1"], ["3"]),
+        ("[main] 0:h 1:bash*      pi7 10:50PM", "1", ["0", "1"], ["2"]),
+        ("[default] 0:h* 1:bash      pi7 10:50PM", "0", ["0", "1"], ["2"]),
+        ("Shared session: everybody on this board sees this window.", None, [], ["0", "1"]),
+        # tmux next-3.8's own bars with setup-pi's tmux.conf, 30 windows at 119 columns, read through the mirror:
+        # a window with no flag leaves two spaces; a list too long is cropped, marked "<" and ">"
+        (CROPPED_AT_3, "3", [str(i) for i in range(11)], ["11", "06"]),
+        (CROPPED_AT_15, "15", [str(i) for i in range(11, 20)], ["10", "20"]),
+        (CROPPED_AT_29, "29", [str(i) for i in range(21, 30)], ["20", "2"]),
+        # a visitor's window named with a "*": the flags tell; when they cannot, no answer
+        ("[default-10:h- 1:x*y 3:bash*      pi7 10:50PM", "3", ["0", "1", "3"], ["10"]),
+        ("[default-10:h- 1:x* 3:bash*      pi7 10:50PM", None, ["0", "1", "3"], []),
+    ],
+)
+def test_the_bars_windows(bar, current, listed, not_listed):
+    assert current_window(bar) == current
+    assert all(lists_window(bar, index) for index in listed)
+    assert not any(lists_window(bar, index) for index in not_listed)
+
+
+@pytest.mark.parametrize(
+    ("after", "window", "closed"),
+    [
+        # window 29 closed: the bar is cropped again around window 0, which tmux shows the login
+        (AFTER_CLOSING_29, "29", True),
+        ("[default-30:h* 1:bash# 2:bash#      pi-sw2-p46 07:54pm", "3", True),
+        # still current: not closed, whatever the list
+        (CROPPED_AT_29, "29", False),
+        # another window current, ours still listed (or its index already a new login's): not certain
+        ("[default-30:h* 1:bash# 2:bash# 3:bash#      pi-sw2-p46 07:54pm", "3", False),
+        # cropped out of view with ours still current is impossible; out of view and not current is gone
+        (CROPPED_AT_15, "29", True),
+        # setup-pi's hint in the bar's place: no current window, so nothing is known
+        ("Shared session: everybody on this board sees this window.", "3", False),
+    ],
+)
+def test_a_window_is_closed_when_the_session_left_it_and_the_bar_does_not_list_it(after, window, closed):
+    assert window_closed(after, window) is closed
+
+
+# -- a real session: acorn-willow's web terminal, recorded on 18 Dec 2026 --------
+#
+# Both directions of the board page's WebSocket, recorded in real Chrome on
+# the board labelled acorn-willow at welland (a Pi 5, pi-sw2-p46 at the time),
+# while the page logged in, `hostname` was typed, then the guarded exit. The
+# bytes before tmux took the screen (the login banner, with the previous
+# login's address and the NFS mounts) are cut off; tmux redraws everything.
+
+RECORDING = Path(__file__).parent / "data" / "web-terminal-tmux-acorn-willow.jsonl"
+EVENTS = [json.loads(line) for line in RECORDING.read_text().splitlines()]
+
+
+def _keystroke(data, after=0):
+    """The index of the first keystroke `data` the page sent, from event `after` on."""
+    return next(
+        i
+        for i, event in enumerate(EVENTS)
+        if i >= after and event["dir"] == "sent" and json.loads(event["text"]).get("data") == data
+    )
+
+
+BEFORE_HOSTNAME = _keystroke("h")
+BEFORE_LEAVE = _keystroke("i", BEFORE_HOSTNAME)
+
+
+def _first_screen(upto, check):
+    """The first screen, replaying events one at a time up to `upto`, for which `check` holds."""
+    for n in range(1, upto + 1):
+        screen = replay(EVENTS[:n]).text()
+        if check(screen):
+            return screen
+    raise AssertionError("no such screen in the recording")
+
+
+def test_the_recording_holds_only_tmuxs_session():
+    received = [base64.b64decode(e["b64"]) for e in EVENTS if e["dir"] == "recv"]
+    assert received[0].startswith(b"\x1b[?1049h")  # tmux taking the screen is the first byte
+    assert not any(b"Last login" in data for data in received)
+
+
+def test_the_recorded_login_is_free_with_its_own_window_current():
+    screen = replay(EVENTS[:BEFORE_HOSTNAME]).text()
+
+    assert len(screen.rows) == 32 and len(screen.rows[0]) <= 119  # the size the page asked for
+    assert read_text_screen(screen).state == "free"
+    assert current_window(text_status_row(screen)) == "3"
+
+
+def _hint_and_prompt(screen):
+    """setup-pi's hint in the bar's place, and the login's prompt drawn above it (tmux draws the hint first)."""
+    status = text_status_row(screen)
+    return status is not None and status.startswith("Shared session:") and any("pi@" in row for row in screen.rows)
+
+
+def test_while_setup_pis_hint_shows_the_line_is_free_but_no_window_is_named():
+    screen = _first_screen(BEFORE_HOSTNAME, _hint_and_prompt)
+
+    assert text_status_row(screen).startswith("Shared session:")
+    assert current_window(text_status_row(screen)) is None
+    assert read_text_screen(screen).state == "free"
+
+
+def test_a_half_typed_command_in_the_recording_is_busy():
+    screen = _first_screen(BEFORE_LEAVE, lambda s: read_text_screen(s).text == "host")
+
+    assert read_text_screen(screen).state == "busy"
+
+
+def test_the_recorded_hostname_came_back_to_a_free_line():
+    screen = replay(EVENTS[:BEFORE_LEAVE]).text()
+
+    assert "pi-sw2-p46" in [row.strip() for row in screen.rows]
+    assert read_text_screen(screen).state == "free"
+
+
+def test_after_the_recorded_leave_its_window_is_gone_from_the_bar():
+    screen = replay(EVENTS).text()
+    bar = text_status_row(screen)
+
+    assert current_window(bar) == "0"  # tmux shows the login the help window
+    assert not lists_window(bar, "3")
+    assert lists_window(bar, "1") and lists_window(bar, "2")  # other logins' windows are not touched
+
+
+def test_the_help_window_shown_after_leaving_is_no_shell_to_type_in():
+    """A status line and no prompt above it: nothing is typed."""
+    page, term = _ready_terminal("")
+    term._mirror = replay(EVENTS)
+
+    assert read_text_screen(term.text_screen()).state == "none"
+    with pytest.raises(TerminalLost):
+        term.run("hostname", settle=0)
+    assert page.keyboard.pressed == []
+
+
+def test_run_types_on_the_recorded_login():
+    page, term = _ready_terminal("")
+    term._mirror = replay(EVENTS[:BEFORE_HOSTNAME])
+
+    term.run("hostname", settle=0)
+
+    assert page.keyboard.pressed == ["hostname", "Enter"]
 
 
 # -- a closed connection ------------------------------------------------------
@@ -604,9 +714,10 @@ class _FakeSocket:
     def __init__(self, url="wss://welland.fpgas.online/wssh/ws?id=1", closed=False):
         self.url = url
         self.closed = closed
+        self.handlers = {}
 
-    def on(self, _event, _handler):
-        pass
+    def on(self, event, handler):
+        self.handlers[event] = handler
 
     def is_closed(self):
         return self.closed
@@ -622,32 +733,64 @@ def _attached_terminal(screen, *sockets):
     _page, term = _ready_terminal(screen)
     term.page = _PageWithSockets()
     term.page.keyboard = _page.keyboard
+    term._mirror, term._logins = None, 0
     term.attach()
     for socket in sockets:
         term.page.open_socket(socket)
+    term._mirror = _mirror(screen, BAR)  # what the newest connection shows
     return term
 
 
-@pytest.mark.parametrize("left_on_the_line", ["sudo apt install pipx", "[]"])
-def test_text_left_on_a_dead_terminal_is_a_failure_not_a_visitor(left_on_the_line):
-    term = _attached_terminal(f"03:26:04 pi@pi7:~ $ {left_on_the_line}\n", _FakeSocket(closed=True))
+def test_attach_mirrors_the_screen_at_the_size_the_page_sent():
+    page = _PageWithSockets()
+    term = WebTerminal(page)
+    term.attach()
+    socket = _FakeSocket()
+    page.open_socket(socket)
 
-    with pytest.raises(TerminalLost, match="connection is closed.*still reads '03:26:04"):
+    socket.handlers["framereceived"](b"03:26:04 pi@pi7:~ $ ")
+    socket.handlers["framesent"]('{"resize": [119, 32]}')
+    socket.handlers["framesent"]('{"data": "h"}')  # a keystroke changes nothing until it is echoed
+
+    screen = term.text_screen()
+    assert len(screen.rows) == 32
+    assert read_text_screen(screen).state == "free"
+    assert term._frames == [b"03:26:04 pi@pi7:~ $ "]
+
+
+def test_each_connection_gets_a_screen_of_its_own():
+    page = _PageWithSockets()
+    term = WebTerminal(page)
+    term.attach()
+    old, new = _FakeSocket(closed=True), _FakeSocket()
+    page.open_socket(old)
+    old.handlers["framereceived"](b"03:26:04 pi@pi7:~ $ sudo apt install pipx")
+    page.open_socket(new)
+    new.handlers["framereceived"](b"03:30:00 pi@pi7:~ $ ")
+
+    assert read_text_screen(term.text_screen()).state == "free"
+    assert term._logins == 2
+
+
+@pytest.mark.parametrize("left_on_the_line", ["sudo apt install pipx", ""])
+def test_text_left_on_a_dead_terminal_is_a_failure_not_a_visitor(left_on_the_line):
+    term = _attached_terminal(PROMPT + left_on_the_line, _FakeSocket(closed=True))
+
+    with pytest.raises(TerminalLost, match="connection is closed.*still shows '03:26:04"):
         term.run("hostname", settle=0)
     assert term.page.keyboard.pressed == []
 
 
 def test_only_the_newest_connection_counts():
     """"reset ssh" closes the old connection and opens a new one."""
-    screen = "03:26:04 pi@pi7:~ $ sudo apt install pipx\n"
-    term = _attached_terminal(screen, _FakeSocket(closed=True), _FakeSocket())
+    term = _attached_terminal(PROMPT + "sudo apt install pipx", _FakeSocket(closed=True), _FakeSocket())
 
     with pytest.raises(TerminalBusy):
         term.run("hostname", settle=0)
 
 
 def test_another_websocket_of_the_page_is_not_the_terminals():
-    screen = "03:26:04 pi@pi7:~ $ sudo apt install pipx\n"
+    screen = PROMPT + "sudo apt install pipx"
     term = _attached_terminal(screen, _FakeSocket(), _FakeSocket("wss://welland.fpgas.online/ws/poe", closed=True))
 
     with pytest.raises(TerminalBusy):
@@ -655,37 +798,37 @@ def test_another_websocket_of_the_page_is_not_the_terminals():
 
 
 def test_waiting_for_a_prompt_on_a_dead_terminal_is_a_timeout_not_a_visitor():
-    term = _attached_terminal("03:26:04 pi@pi7:~ $ sudo apt install pipx\n", _FakeSocket(closed=True))
+    term = _attached_terminal(PROMPT + "sudo apt install pipx", _FakeSocket(closed=True))
 
     with pytest.raises(TimeoutError, match="connection is closed"):
         term.wait_for_prompt(timeout=0.5)
 
 
-def test_reset_forgets_the_old_connection():
+def test_reset_forgets_the_old_connection_and_its_screen():
     """After navigating back, the old connection is closed but the terminal is not dead."""
-    term = _attached_terminal("03:26:04 pi@pi7:~ $ sudo apt install pipx\n", _FakeSocket(closed=True))
+    term = _attached_terminal(PROMPT + "sudo apt install pipx", _FakeSocket(closed=True))
 
     term.reset()
 
-    with pytest.raises(TerminalBusy):
-        term.run("hostname", settle=0)
+    assert term._socket is None and term._mirror is None
+    assert read_text_screen(term.text_screen()).state == "none"
 
 
-def test_reconnect_forgets_the_old_connection_before_clicking():
-    """'reset ssh' closes the old connection; only one opened by the click may count."""
-    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True))
+def test_reconnect_forgets_the_old_connection_and_its_screen_before_clicking():
+    """'reset ssh' closes the old connection; only one opened by the click may count, nor may its old screen."""
+    term = _attached_terminal(PROMPT, _FakeSocket(closed=True))
     term.wait_for_prompt = lambda timeout=60.0: None
     seen_at_click = []
-    term.page.click = lambda selector: seen_at_click.append(term._socket)
+    term.page.click = lambda selector: seen_at_click.append((term._socket, term._mirror))
 
     term.reconnect(timeout=10.0, attempt=1.0)
 
-    assert seen_at_click == [None]
+    assert seen_at_click == [(None, None)]
     assert not term._connection_closed()
 
 
 def test_a_connection_opened_by_the_click_is_kept():
-    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True))
+    term = _attached_terminal(PROMPT, _FakeSocket(closed=True))
     term.wait_for_prompt = lambda timeout=60.0: None
     new = _FakeSocket(closed=True)
     term.page.click = lambda selector: term.page.open_socket(new)
@@ -697,140 +840,132 @@ def test_a_connection_opened_by_the_click_is_kept():
 
 def test_reset_keeps_a_connection_the_page_already_opened_again():
     new = _FakeSocket()
-    term = _attached_terminal("03:26:04 pi@pi7:~ $ []\n", _FakeSocket(closed=True), new)
+    term = _attached_terminal(PROMPT, _FakeSocket(closed=True), new)
 
     term.reset()
 
     assert term._socket is new
 
 
-# The end of the screen in scheduled run 50051855975 (17 Dec 2026, pi-sw2-p47),
-# where the web terminal had joined the shared tmux session: the login banner,
-# the prompt, and tmux's status line as OCR read it ("default" as "detault",
-# "] " dropped). The old pattern did not know the status line, took it for
-# text under the prompt, and failed the test with "the shell's line is unknown".
-RUN_50051855975 = (
-    "Serial Number: 4af242d0\n"
-    "Linux pi-sw2-p47 6.12.119+rpt-rpi-v8 #1 SMP PREEMPT Debian 1:6.12.119-1+rpt1 (2026-11-27) aarch64 GNU/Linux\n"
-    "No LSB modules are available.\n"
-    "Description: | Raspbian GNU/Linux 12 (bookworm)\n"
-    "Codename: bookworm\n"
-    "12:25:18 pi@pi-sw2-p47:~ $\n"
-    "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
-)
-
-
-def test_the_screen_of_run_50051855975_is_a_free_shell_line():
-    assert read_shell_line(RUN_50051855975).state == "free"
-
-
-def test_typing_proceeds_on_the_screen_of_run_50051855975():
-    page, term = _ready_terminal(RUN_50051855975)
-
-    term.run("hostname", settle=0)
-
-    assert page.keyboard.pressed == ["hostname", "Enter"]
-
-
-def test_a_status_line_with_no_prompt_above_it_is_not_a_shell():
-    """Only tmux's status line on screen, no prompt: a dead terminal, typing nothing."""
-    screen = "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
-    assert read_shell_line(screen).state == "none"
-    page, term = _ready_terminal(screen)
-
-    with pytest.raises(TerminalLost):
-        term.run("hostname", settle=0)
-
-    assert page.keyboard.pressed == []
-
-
-@pytest.mark.parametrize(
-    "row",
-    [
-        "[exited]",  # tmux's goodbye: a bracketed word and nothing else
-        "[detault-10] pi-sw2-p47 12:25pm",  # no window list
-        "[detault-10] 0:h- 1:bash*",  # no host and clock
-        "default-10 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a word with no bracket is not a session
-        "[detault 10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a name with a space in it is not one tmux shows
-    ],
-)
-def test_a_last_row_without_the_whole_status_shape_is_text_under_the_prompt(row):
-    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "unknown"
-
-
 # -- leaving the terminal: the login's tmux window must not stay behind --
 
 
 class _AnsweringKeyboard(_FakeKeyboard):
-    """Records keystrokes; Enter makes the shell answer with the given bytes."""
+    """Records keystrokes; Enter makes the board answer: with `answer`, or with the recorded events."""
 
-    def __init__(self, term, answer):
+    def __init__(self, term, answer=b"", events=()):
         super().__init__()
-        self.term, self.answer = term, answer
+        self.term, self.answer, self.events = term, answer, events
 
     def press(self, key):
         super().press(key)
-        if key == "Enter" and self.answer:
-            self.term._frames.append(self.answer)
+        if key != "Enter":
+            return
+        received = [self.answer] if self.answer else []
+        received += [base64.b64decode(e["b64"]) for e in self.events if e["dir"] == "recv"]
+        for data in received:
+            self.term._frames.append(data)
+            self.term._mirror.received(data)
 
 
-def _leaving_terminal(screen, answer=b"", closed=False):
-    page, term = _ready_terminal(screen)
-    page.keyboard = _AnsweringKeyboard(term, answer)
+def _leaving_terminal(mirror, answer=b"", events=(), closed=False):
+    page, term = _ready_terminal("")
+    term._mirror = mirror
+    page.keyboard = _AnsweringKeyboard(term, answer, events)
     term._connection_closed = lambda: closed and bool(page.keyboard.pressed)
-    term._cursor_seen = True
-    term._glyph_against_cursor = False
     return page, term
 
 
-def test_leave_types_the_guarded_exit_on_a_free_line_and_reports_the_window_closed():
-    page, term = _leaving_terminal(RUN_50051855975)
+def test_leave_closes_the_logins_window_and_sees_it_gone():
+    """The recorded session: the guarded exit typed, and tmux's bar no longer lists window 3."""
+    page, term = _leaving_terminal(replay(EVENTS[:BEFORE_LEAVE]), events=EVENTS[BEFORE_LEAVE:])
 
-    said = term.leave(wait=0.3)
+    leaving = term.leave(wait=2)
 
     assert page.keyboard.pressed == [WebTerminal.LEAVE_COMMAND, "Enter"]
-    assert "window should be closed" in said
+    assert leaving.closed, leaving.said
+    assert leaving.said.startswith("closed window 3; tmux's bar now reads '[default-30:h* 1:bash# 2:bash#")
 
 
-def test_leave_keeps_a_shell_that_is_not_its_own_window():
+def test_leave_keeps_a_shell_that_is_not_its_own_window_and_says_so():
     """The command's own echo carries the marker split by quotes; only the printed line counts."""
     echo = (WebTerminal.LEAVE_COMMAND + "\r\n").encode()
-    page, term = _leaving_terminal(RUN_50051855975, answer=echo + b"e2e-kept-its-shell\r\n03:30:00 pi@pi7:~ $ ")
+    page, term = _leaving_terminal(_mirror(PROMPT, BAR), answer=echo + b"e2e-kept-its-shell\r\n03:30:00 pi@pi7:~ $ ")
 
-    said = term.leave(wait=2)
+    leaving = term.leave(wait=2)
 
-    assert said.startswith("kept its shell")
+    assert not leaving.closed
+    assert leaving.said.startswith("kept window 1")
     assert WebTerminal.LEAVE_KEPT not in WebTerminal.LEAVE_COMMAND
 
 
-def test_leave_does_not_mistake_the_echo_for_the_marker():
-    page, term = _leaving_terminal(RUN_50051855975, answer=(WebTerminal.LEAVE_COMMAND + "\r\n").encode())
+def test_leave_does_not_take_the_echo_for_a_window_closed():
+    page, term = _leaving_terminal(_mirror(PROMPT, BAR), answer=(WebTerminal.LEAVE_COMMAND + "\r\n").encode())
 
-    assert "window should be closed" in term.leave(wait=0.3)
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed
+    assert "window 1 is still there" in leaving.said
 
 
-def test_leave_reports_a_closed_connection_when_there_is_no_tmux():
-    page, term = _leaving_terminal("03:26:04 pi@pi7:~ $ []\n", closed=True)
+def test_leave_sees_the_connection_close_when_there_is_no_tmux():
+    page, term = _leaving_terminal(_mirror(PROMPT), closed=True)
 
-    assert "connection closed" in term.leave(wait=1)
+    leaving = term.leave(wait=1)
+
+    assert leaving == (True, "exited its shell (no tmux); the connection closed")
 
 
 def test_leave_types_nothing_when_a_visitor_is_on_the_line():
-    page, term = _leaving_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx\n")
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx", BAR))
 
-    said = term.leave(wait=0.3)
+    leaving = term.leave(wait=0.3)
 
     assert page.keyboard.pressed == []
-    assert said.startswith("typed nothing")
+    assert not leaving.closed and leaving.said.startswith("typed nothing, so window 1 stays")
+
+
+def test_leave_waits_for_the_bar_and_types_nothing_while_only_setup_pis_hint_shows():
+    hint_only = _first_screen(BEFORE_HOSTNAME, _hint_and_prompt)
+    mirror = ScreenMirror(119, 32)
+    page, term = _leaving_terminal(mirror)
+    term.text_screen = lambda: hint_only
+
+    leaving = term.leave(wait=0.3, bar_wait=0.3)
+
+    assert page.keyboard.pressed == []
+    assert not leaving.closed and "shows no current window" in leaving.said
+
+
+def test_leave_on_a_connection_already_closed_says_the_window_stays():
+    page, term = _leaving_terminal(_mirror(PROMPT, BAR))
+    term._connection_closed = lambda: True
+
+    leaving = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == []
+    assert not leaving.closed and "already closed" in leaving.said
+
+
+def test_leave_after_a_reconnect_says_an_earlier_logins_window_may_be_left():
+    page, term = _leaving_terminal(replay(EVENTS[:BEFORE_LEAVE]), events=EVENTS[BEFORE_LEAVE:])
+    term._logins = 2
+
+    leaving = term.leave(wait=2)
+
+    assert not leaving.closed
+    assert "this page made 2 logins" in leaving.said
 
 
 def test_leave_never_raises_when_the_page_is_gone():
-    page, term = _leaving_terminal(RUN_50051855975)
+    page, term = _leaving_terminal(_mirror(PROMPT, BAR))
 
     def gone(timeout=60.0):
         raise RuntimeError("Target page, context or browser has been closed")
 
     term.wait_for_terminal = gone
 
-    assert term.leave(wait=0.3).startswith("could not look")
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed and leaving.said.startswith("there is no terminal")
     assert page.keyboard.pressed == []

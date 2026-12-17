@@ -14,6 +14,12 @@ all three:
      gesture a person uses to grab terminal output;
   3. OCR of a screenshot, which is literally what is on the screen.
 
+Whether the shell's line is free to type on, and which tmux window is this
+login's, is read from the terminal's text instead (e2e.screen): the bytes the
+WebSocket carried, played into a terminal emulator at the page's size, give
+the rows and the cursor exactly. OCR misread tmux's status bar there ("bash™"
+for "bash*"), which typed nothing and left windows behind on the boards.
+
 Input is always real keystrokes.
 """
 
@@ -28,6 +34,7 @@ from typing import NamedTuple
 from PIL import Image
 
 from e2e import cursor, ocr
+from e2e.screen import ScreenMirror, TextScreen
 
 # A shell prompt as it really appears: "06:25:33 pi@pi2:~/Demos/counter_test $ ".
 # Deliberately NOT anchored to the end of the buffer. The board pages attach to
@@ -54,40 +61,6 @@ def decode_wssh_frames(frames: list[bytes | str]) -> str:
     return "".join(f.decode("utf-8", "replace") if isinstance(f, bytes) else f for f in frames)
 
 
-# xterm draws the cursor as a filled block, which tesseract reads as "[]" (or
-# a stray bracket) sitting immediately after the prompt. Captured from ps1
-# pi7 on 2026-09-13: "07:38:03 pi@pi7:~ $ []". Left in place it defeats any
-# end-of-line anchor, so the suite reports a terminal it can plainly see as
-# dead.
-_CURSOR = re.compile(r"[\[\]|_]+[ \t]*$", re.MULTILINE)
-
-
-def without_cursor(text: str) -> str:
-    """Drop the rendered cursor from the end of each line of OCR'd screen text."""
-    return _CURSOR.sub("", text)
-
-
-_PROMPT_THEN_TEXT = re.compile(r"[\w.-]+@[\w.-]+:[^\r\n]*?[$#][ \t]+(?P<typed>\S[^\r\n]*)$")
-
-
-def describe_busy_shell(screen: str) -> str:
-    """Why there is no prompt, when the last prompt on screen has text after it.
-
-    In a shared tmux session that is what another person's half-typed
-    command looks like, or a command still running. Either way the terminal
-    is not free, and a person who sees "$ sudo apt install pipx" sitting
-    there knows exactly why. The error should say so instead of dumping
-    escape codes.
-    """
-    lines = [line for line in without_cursor(ocr.strip_ansi(screen)).splitlines() if line.strip()]
-    if not lines:
-        return ""
-    match = _PROMPT_THEN_TEXT.search(lines[-1].strip())
-    if match is None:
-        return ""
-    return f"the last prompt has a command after it that has not returned: {match.group('typed')!r}; "
-
-
 class TerminalBusy(RuntimeError):
     """A visitor is using the shared terminal: their text is on the prompt line.
 
@@ -104,49 +77,6 @@ class TerminalLost(RuntimeError):
 
 
 _PROMPT_LINE = re.compile(r"[\w.-]+@[\w.-]+:[^\r\n]*?[$#](?:[ \t]+(?P<typed>\S.*?))?[ \t]*$")
-# The one form the cursor takes after a prompt as OCR reads it: xterm's filled
-# block comes out as "[]" (captured from ps1 pi7 on 2026-09-13, "$ []"). It is
-# the only thing allowed after the prompt on a line counted as free. A lone
-# "|", "_", "[" or "l" is just as likely a visitor's first keystroke, and
-# a command typed over theirs is worse than a skipped test.
-CURSOR_TOKEN = "[]"
-# How many times to look for a cursor that blinks before deciding there is none.
-CURSOR_LOOKS = 4
-
-# tmux's status line is the last row of the screen. What it looks like comes
-# from fpgas.online-setup-pi (onpi/tmux/tmux.conf): "[<session number>] ", a
-# window list with one window per login ("0:h- 1:bash*"), then status-right
-# `#(hostname -s) #(date +"%I:%M%p")`: "pi-sw2-p46 10:50PM". A row is a status
-# row only if it has that whole shape, session, at least one `<digit>:<name>`
-# window, host, clock at the end; a bare clock at the end of a line proves
-# nothing (a closed-connection or kernel message can end in one). OCR drops
-# or mangles the brackets and flags, and reads digits as lookalikes (O for 0,
-# l I | for 1, S for 5, B for 8, Z for 2), all tolerated here.
-_DIGIT = r"[\dOoIl|SsBZz]"
-_CLOCK = rf"{_DIGIT}{{1,2}}\s*[:.;]\s*{_DIGIT}{{2}}\s*(?:[APap][MmNn])?[\s|\]_]*"
-# The session is matched by its place, not its spelling: a bracketed name at
-# the start of the row, whatever OCR made of its letters. tmux names it after
-# the session (a number, or "default-<number>" for a login's grouped session
-# on tmux 3.x, as on every Pi since deploy 52 on 17 Dec 2026), and OCR has
-# read "default" as "detault" (run 50051855975); the next misread will be
-# another letter. What makes the row a status line is the whole shape after
-# it: the window list, host and clock, on the last row. A row with a
-# bracketed word and no window list is not one, and "[exited]" (what tmux
-# prints when it ends) never is. A renamed session ("[main]") is: setup-pi
-# tells people to rename a session to keep it. A window name
-# has a letter in it ("h", "bash"): "0:30" is a time, not a window.
-# Inside the name a "|" is OCR's l or 1. OCR also drops the opening bracket:
-# a name with only its closing bracket is still a session. With no bracket at
-# all the session must be a number with
-# a real digit in it, because a word made only of lookalike letters ("Boss",
-# "Isis") is not a number.
-_SESSION = (
-    r"(?:[\[(|](?!exited\b)[^\s\[\]()|][^\s\[\]()]{0,23}[\])|]?"
-    r"|(?!exited\b)[^\s\[\]()|][^\s\[\]()]{0,23}[\])]"
-    rf"|(?=[\dOoIl|SsBZz]{{0,3}}\d){_DIGIT}{{1,4}}[\])|]?)"
-)
-_WINDOW = r"[\dOoIl|]\s*:\s*(?=[\w.-]*[A-Za-z])[\w.-]+[*#!~MZ-]?"
-_STATUS_ROW = re.compile(rf"^{_SESSION}\s*(?:{_WINDOW}\s*)+\s[\w.-]+\s+{_CLOCK}$")
 
 # Text under the prompt that is a closed session, an error or a system message.
 # A visitor's running command can print any of it, so on a line with typed text
@@ -163,7 +93,7 @@ class ShellLine(NamedTuple):
     """What the screen says about the shell's current line.
 
     state:
-      free     nothing after the last prompt, or exactly the cursor token
+      free     the cursor on a prompt row with nothing typed, nothing under it
       busy     text on the prompt line itself (a half-typed or running command),
                with at most unremarkable output under it: a visitor
       broken   text under the prompt that is a closed session, an error or a
@@ -178,33 +108,130 @@ class ShellLine(NamedTuple):
     text: str
 
 
-def _is_status_row(line: str) -> bool:
-    """The whole tmux shape, and never a line that reads as a fault: a broken line is not discarded
-    whatever its shape."""
-    return _BROKEN.search(line) is None and _PROMPT_LINE.search(line) is None and _STATUS_ROW.match(line) is not None
+# tmux's status bar as it really is, read as text (see e2e.screen), not OCR.
+# setup-pi's tmux.conf keeps tmux's default status-left, "[#S] " cut to
+# status-left-length, 10 columns; then the window list, "<index>:<name><flags>"
+# ("*" the current window, "-" the last); then status-right, host and clock.
+# A login's session is "default-<n>", so its status-left is cut inside the
+# name and the window list follows at once: "[default-10:h- 1:bash*  ...
+# pi-sw2-p46 06:53AM" is "[default-1" + "0:h- 1:bash*". (OCR read exactly that
+# as "[detault-10:h- 1:bash*" in run 50051855975: the missing "] " was never a
+# misread.) A short name ends in "] " inside the 10 columns: "[3] 0:bash*".
+#
+# The list is not always one space between windows: a window with no flag
+# leaves two ("0:h  1:sleep#"). When the windows do not fit, tmux crops the
+# list around the current window and marks it: "<" (which can stand against
+# the cut tail of a window, "<p# 21:sleep#"), ">" ("10:sle>"), and the last
+# window can run into status-right ("29:sleep*desktop 06:57AM"). Those are
+# tmux next-3.8's bars with setup-pi's tmux.conf, read through the mirror.
+# So the list is read as the "<index>:<name><flags>" words after status-left,
+# up to the first word that is not one: status-right, setup-pi's host and
+# clock. The clock looks like a window ("10:50PM"), so it is dropped first.
+# A word against the "<" is cut, so it is not a window.
+_STATUS_LEFT_COLUMNS = 10
+_WINDOW_WORD = re.compile(r"(\d+):(\S+)")
+_CLOCK = re.compile(r"\s\d{1,2}:\d{2}[AaPp][Mm]\s*$")  # status-right's "%I:%M%p"
+_CURRENT_FLAGS = re.compile(r"\*[-#!~MZ]*$")  # "*" among the flags that end the word
 
 
-def read_shell_line(screen: str) -> ShellLine:
-    """Classify the screen: is the shell's line free, a visitor's, or a fault? See ShellLine."""
-    lines = [line.strip() for line in ocr.strip_ansi(screen).splitlines() if line.strip()]
-    if lines and _is_status_row(lines[-1]):
-        lines.pop()
-    below: list[str] = []
-    for line in reversed(lines):
-        match = _PROMPT_LINE.search(line)
+def _status_windows(row: str) -> list[tuple[str, str]] | None:
+    """The windows of a status bar row, (index, name and flags), or None when the row is not tmux's bar."""
+    if not row.startswith("["):
+        return None
+    close = row.find("] ")
+    rest = row[close + 2 :] if 0 < close < _STATUS_LEFT_COLUMNS else row[_STATUS_LEFT_COLUMNS:]
+    if not re.match(r"\d+:\S|<", rest):
+        return None
+    words = _CLOCK.sub("", rest).split()
+    if words and words[0].startswith("<"):
+        words = words[1:]
+    windows = []
+    for word in words:
+        match = _WINDOW_WORD.fullmatch(word)
         if match is None:
-            below.append(line)
+            break
+        windows.append((match.group(1), match.group(2)))
+    return windows or None
+
+
+def text_status_row(screen: TextScreen) -> str | None:
+    """tmux's status line, the bar or a message in its place: the last row, painted as tmux paints it
+    (TextScreen.status_line), with the cursor above it. None when there is none: no tmux."""
+    if not screen.status_line or not screen.rows or screen.cursor[1] >= len(screen.rows) - 1:
+        return None
+    return screen.rows[-1]
+
+
+def current_window(status_row: str) -> str | None:
+    """The index of the window the status bar marks current ("1" in "0:h- 1:bash*").
+
+    The window whose flags hold "*"; else, when the last window runs into
+    status-right ("29:sleep*desktop"), the one window with a "*" in it. None
+    for a status line that is a message, not the bar, and when it is not
+    certain which window is current (a window named with a "*").
+    """
+    windows = _status_windows(status_row) or []
+    for found in (
+        [index for index, word in windows if _CURRENT_FLAGS.search(word)],
+        [index for index, word in windows if "*" in word],
+    ):
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
+
+
+def lists_window(status_row: str, index: str) -> bool:
+    """Does the status bar still list window `index`? In a cropped list, only the windows in view."""
+    return any(shown == index for shown, _word in _status_windows(status_row) or [])
+
+
+def window_closed(status_row: str, window: str) -> bool:
+    """Does the bar show that this login's window `window` is gone?
+
+    The row is the bar (it marks a current window: not setup-pi's hint in its
+    place) and does not list `window`. A list too long is cropped, but tmux
+    keeps the current window in view; so a window out of view is not the
+    session's current one, and only this login's client is on its session,
+    whose current window moves off ours only when ours closes. A new login
+    given the same index at once reads as not closed: a false alarm, never a
+    false all-clear.
+    """
+    return current_window(status_row) is not None and not lists_window(status_row, window)
+
+
+def read_text_screen(screen: TextScreen) -> ShellLine:
+    """Classify the shell's line from the terminal's exact text and cursor; see ShellLine.
+
+    The text is exact, so nothing is forgiven: free means the cursor is on a
+    prompt row, after the prompt, with nothing typed on that row and nothing
+    under it but blank rows and tmux's status bar. Text before or after the
+    cursor on the prompt row is a visitor's (busy). A prompt above the cursor
+    with the command still on screen is a command running (busy); with no
+    command, what is under it is unknown. A broken-looking row under the
+    prompt is broken.
+    """
+    cx, cy = screen.cursor
+    rows = list(screen.rows)
+    if text_status_row(screen) is not None:
+        rows = rows[:-1]
+    if cy >= len(rows):
+        return ShellLine("none", "")
+    under = [row.strip() for row in rows[cy + 1 :] if row.strip()]
+    # The prompt row: the cursor's own, or the nearest above it (a long command wraps, a running one prints).
+    for y in range(cy, -1, -1):
+        match = _PROMPT_LINE.search(rows[y])
+        if match is None:
             continue
-        below.reverse()
-        typed = match.group("typed") or ""
-        if typed == CURSOR_TOKEN:
-            typed = ""
-        text = " ".join([typed, *below]).strip()
-        if any(_BROKEN.search(under) for under in below):
+        between = [row.strip() for row in rows[y + 1 : cy + 1] if row.strip()]
+        typed = (match.group("typed") or "").strip()
+        text = " ".join([typed, *between, *under]).strip()
+        if any(_BROKEN.search(row) for row in [*between, *under]):
             return ShellLine("broken", text)
         if typed:
             return ShellLine("busy", text)
-        return ShellLine("unknown" if below else "free", text)
+        if y != cy or between or under or cx < len(rows[cy].rstrip()):
+            return ShellLine("unknown", text)
+        return ShellLine("free", "")
     return ShellLine("none", "")
 
 
@@ -252,6 +279,12 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     while lines and re.search(prompt, lines[-1], re.MULTILINE):
         lines = lines[:-1]
     return "\n".join(lines).strip()
+
+
+def without_last_row(text: str) -> str:
+    """A screen reading without its last row that holds text (tmux's status line, when the screen has one)."""
+    rows = text.rstrip().split("\n")
+    return "\n".join(rows[:-1]).rstrip()
 
 
 class TerminalOutput:
@@ -303,33 +336,59 @@ class TerminalOutput:
         return (not missing), detail
 
 
+class Leaving(NamedTuple):
+    """What leaving a terminal did: closed, whether this login's window is certainly gone, and what was seen."""
+
+    closed: bool
+    said: str
+
+
+class WindowLeftBehind(AssertionError):
+    """A test's login is over and its window is still in the board's shared tmux session.
+
+    A failure: a window nobody uses stays on a board visitors use, until the
+    board restarts. The message says which window, and why it was not closed.
+    """
+
+
 class WebTerminal:
     """The wssh iframe on a board page."""
 
-    # Whether the last screen read found the cursor in the picture (and so
-    # blanked it before OCR); None until a screen has been read.
-    _cursor_seen: bool | None = None
-    # Whether the last screen read had ink in the cell just left of a cursor it found.
-    _glyph_against_cursor: bool = False
     # The terminal's newest WebSocket; None until the page has opened one.
     _socket = None
+    # The screen of the newest connection, rebuilt from its bytes (e2e.screen); None until one opens.
+    _mirror: ScreenMirror | None = None
+    # How many connections the page has opened: every one is a login, with its own tmux window.
+    _logins = 0
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
         self.page = page
         self.frame_selector = frame_selector
         self.prompt = prompt
         self._frames: list[bytes | str] = []
-        self._last_screen = ""
 
     # -- lifecycle --
 
     def attach(self) -> None:
-        """Start recording the terminal's WebSocket. Call before navigating."""
+        """Start recording the terminal's WebSocket, and mirroring its screen. Call before navigating.
+
+        Every connection is a new login with a new screen, so each gets a
+        mirror of its own; the newest one is the terminal's.
+        """
 
         def on_websocket(ws):
-            if _WSSH_WS in ws.url:
-                self._socket = ws
-                ws.on("framereceived", lambda payload: self._frames.append(payload))
+            if _WSSH_WS not in ws.url:
+                return
+            mirror = ScreenMirror()
+            self._socket, self._mirror = ws, mirror
+            self._logins += 1
+
+            def received(payload):
+                self._frames.append(payload)
+                mirror.received(payload)
+
+            ws.on("framereceived", received)
+            ws.on("framesent", mirror.sent)
 
         self.page.on("websocket", on_websocket)
 
@@ -352,17 +411,14 @@ class WebTerminal:
         """
         self._frames.clear()
         if self._connection_closed():
-            self._socket = None
+            self._socket = self._mirror = None
 
-    def wait_for_prompt(self, timeout: float = 60.0, look_every: float = 3.0) -> None:
-        """Block until a prompt is on screen.
+    def wait_for_prompt(self, timeout: float = 60.0) -> None:
+        """Block until the shell's line is free: a prompt with the cursor after it and nothing typed.
 
-        Two ways of telling, because neither is sufficient alone. The
-        WebSocket is cheap and exact but is transport, not screen. The screen
-        is what a person judges by -- and it is the only one that can see a
-        prompt printed before this buffer started, which is the case after a
-        reset() or after navigating back to the page, when the only new bytes
-        are tmux repainting its status bar.
+        Read from the terminal's text (text_screen), which holds what the
+        page shows exactly, also a prompt printed before a reset() emptied
+        the byte buffer: the mirror keeps the whole screen of the connection.
 
         Deliberately no keystrokes. Asking an idle shell to print a fresh
         prompt by pressing Enter works, but this is a shared tmux session: if
@@ -370,42 +426,40 @@ class WebTerminal:
         it. Looking costs nothing and risks nothing.
         """
         deadline = time.monotonic() + timeout
-        next_look = time.monotonic()
-        while time.monotonic() < deadline:
-            # The bytes say when to look; the screen says whether it is there.
-            # Returning on the bytes alone would call a terminal usable that
-            # a person cannot see a prompt on.
-            if at_a_prompt(decode_wssh_frames(self._frames), self.prompt) or time.monotonic() >= next_look:
-                if self._screen_shows_prompt():
-                    return
-                next_look = time.monotonic() + look_every
-            self.page.wait_for_timeout(500)
-        line = read_shell_line(self._last_screen)
-        closed = self._connection_closed()
-        if line.state == "busy" and self._cursor_seen is not False and not closed:
-            raise TerminalBusy(self.busy_reason(line.text, self._last_screen))
-        why = "the terminal's connection is closed; " if closed else describe_busy_shell(self._last_screen)
+        while True:
+            screen = self.text_screen()
+            line = read_text_screen(screen)
+            closed = self._connection_closed()
+            if line.state == "free" and not closed:
+                return
+            if time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(250)
+        if line.state == "busy" and not closed:
+            raise TerminalBusy(self.busy_reason(line.text, screen.describe()))
+        why = "the terminal's connection is closed" if closed else f"the shell's line is {line.state} ({line.text!r})"
         raise TimeoutError(
-            f"no shell prompt within {timeout}s; {why}"
-            f"the screen reads {ocr.normalise(self._last_screen)[-600:]!r} "
-            f"and the socket sent {ocr.normalise(decode_wssh_frames(self._frames))[-600:]!r}"
+            f"no free shell prompt within {timeout}s; {why}; the terminal shows {self._shows(screen)!r}"
         )
 
-    def _screen_shows_prompt(self) -> bool:
-        """Is there a prompt on the terminal as rendered? What a person checks.
+    def text_screen(self) -> TextScreen:
+        """What the terminal shows, as text and cursor, rebuilt from the newest connection's bytes."""
+        return self._mirror.text() if self._mirror is not None else TextScreen([], (0, 0))
 
-        A glance, so it must not wait long for a terminal surface that is not
-        there: on a board whose login fails there is no xterm at all, and a
-        60s wait per look turned a 45s timeout into 91s. What the iframe
-        shows instead -- "Authentication failed." -- is kept as the screen
-        reading, because that is what the person sees.
+    def _shows(self, screen: TextScreen) -> str:
+        """What a person sees, for a message: the terminal's text, or what the iframe says when there is none.
+
+        On a board whose login fails there is no terminal at all, and WebSSH
+        puts "Authentication failed." in the iframe instead, which is the
+        whole diagnosis.
         """
+        if any(screen.rows):
+            return screen.describe()
         try:
-            self._last_screen = self._ocr_visible(timeout=1.0, retry_wait=1.0)
-        except Exception as exc:  # noqa: BLE001 - nothing to screenshot yet is a reason to keep waiting
-            self._last_screen = f"(no terminal surface: {exc})"
-            return False
-        return at_a_prompt(without_cursor(self._last_screen), self.prompt)
+            said = self.page.frame_locator(self.frame_selector).locator("body").inner_text(timeout=2000)
+        except Exception as exc:  # noqa: BLE001 - nothing to read is itself the answer
+            return f"nothing: no terminal bytes, and no iframe text ({exc.__class__.__name__})"
+        return f"nothing; the iframe reads {said.strip()[:200]!r}"
 
     def wait_until_usable(self, timeout: float = 300.0, settle: float = 5.0) -> None:
         """Keep reconnecting until the terminal both comes back and stays up.
@@ -451,10 +505,9 @@ class WebTerminal:
         last = ""
         while True:
             self._frames.clear()
-            self._last_screen = ""
-            # Forget the old connection before the click, which closes it and
-            # may open the new one before click() returns.
-            self._socket = None
+            # Forget the old connection and its screen before the click, which
+            # closes it and may open the new one before click() returns.
+            self._socket = self._mirror = None
             self.page.click("#wssh-connect")
             remaining = deadline - time.monotonic()
             try:
@@ -509,58 +562,36 @@ class WebTerminal:
     def refuse_if_busy(self) -> None:
         """Type nothing unless the shell's line is free: raise TerminalBusy or TerminalLost.
 
-        The terminal may be a tmux session shared with other visitors. Typing
+        The terminal may be a tmux window others can see and type in. Typing
         appends to whatever is on the line and Enter runs the lot, so a
         visitor's half-typed `sudo apt install x` would be executed with our
-        text glued onto it. Looking at the screen costs nothing.
+        text glued onto it.
 
-        Only text on the prompt line itself (see read_shell_line) is a
-        visitor: TerminalBusy. Everything else that is not a free line, no
-        prompt, a closed session, an error or system message under the
-        prompt, or text not recognised, is TerminalLost, a failure quoting
-        the screen. (A visitor who starts typing in the few milliseconds
-        between this look and the keystrokes cannot be detected.)
+        Read from the terminal's text (read_text_screen), which is exact: the
+        cursor's place and every character on its row. Only text on the
+        prompt row (or a command still running under it) is a visitor:
+        TerminalBusy. Everything else that is not a free line, no prompt, a
+        closed session, an error or system message under the prompt, or text
+        not recognised, is TerminalLost, a failure quoting the screen. (A
+        visitor who starts typing in the few milliseconds between this look
+        and the keystrokes cannot be detected.)
 
         A closed connection is TerminalLost whatever the screen shows: text
         left on a dead terminal looks just like a visitor's.
         """
-        # The cursor is blanked out of the picture before OCR (see e2e.cursor),
-        # so text after the prompt is glyphs. xterm blinks it, though, and a
-        # shot taken in the off phase shows none: look again a few times for
-        # one. With no cursor found in any look, what follows the prompt is
-        # glyph ink (a painted-out cursor leaves none): a visitor typing right
-        # up against the cursor merges with it, so no separate block is found.
-        # That is a visitor only if every look read the same text on the last
-        # prompt row with nothing under it that reads as a fault; text that
-        # changes from look to look is not trusted either way.
-        looks = []
-        for look in range(CURSOR_LOOKS):
-            screen = self._ocr_visible()
-            line = read_shell_line(screen)
-            looks.append((line.state, line.text))
-            if self._cursor_seen is not False or look == CURSOR_LOOKS - 1:
-                break
-            self.page.wait_for_timeout(400)
+        screen = self.text_screen()
+        line = read_text_screen(screen)
         if self._connection_closed():
             raise TerminalLost(
-                f"nothing was typed: the terminal's connection is closed; "
-                f"the screen still reads {ocr.normalise(screen)[-300:]!r}"
-            )
-        if line.state == "busy" and self._cursor_seen is False and len(set(looks)) != 1:
-            raise TerminalLost(
-                f"nothing was typed: {line.text!r} follows the prompt, no cursor was found in {CURSOR_LOOKS} "
-                f"looks and the reading changed between them ({looks!r}), so it cannot be told from a misread; "
-                f"the screen reads {ocr.normalise(screen)[-300:]!r}"
+                "nothing was typed: the terminal's connection is closed; "
+                f"the terminal still shows {self._shows(screen)!r}"
             )
         if line.state == "busy":
-            raise TerminalBusy(self.busy_reason(line.text, screen))
-        if line.state == "free" and self._glyph_against_cursor:
-            # OCR dropped a lone typed character (an "l", a "1") against the cursor; the picture has it.
-            raise TerminalBusy(self.busy_reason("a character OCR could not read, against the cursor", screen))
+            raise TerminalBusy(self.busy_reason(line.text, screen.describe()))
         if line.state != "free":
             raise TerminalLost(
                 f"nothing was typed: the shell's line is {line.state} ({line.text!r}); "
-                f"the screen reads {ocr.normalise(screen)[-300:]!r}"
+                f"the terminal shows {self._shows(screen)!r}"
             )
 
     def run(self, command: str, timeout: float = 30.0, settle: float = 1.5) -> TerminalOutput:
@@ -596,10 +627,19 @@ class WebTerminal:
             raise TimeoutError(
                 f"`{command}` did not return to a prompt within {timeout}s; it printed {ocr.normalise(raw)[-400:]!r}"
             )
+        # The two screen readings are the whole viewport. Under tmux its last
+        # row is the status line, under the prompt that ends the output, so the
+        # prompt would not be cut and the bar would be read as output too (run
+        # 50147217551: OCR's "pi-swi-p2" then no longer looked like "pi-sw1-p2").
+        # The text says whether there is one, so it is dropped by its place.
+        under_tmux = text_status_row(self.text_screen()) is not None
+        clipboard, seen = self._copy_visible(), self._ocr_visible()
+        if under_tmux:
+            clipboard, seen = without_last_row(clipboard), without_last_row(seen)
         return TerminalOutput(
             websocket=strip_prompt_and_echo(raw, command, self.prompt),
-            clipboard=strip_prompt_and_echo(self._copy_visible(), command, self.prompt),
-            ocr_text=strip_prompt_and_echo(self._ocr_visible(), command, self.prompt),
+            clipboard=strip_prompt_and_echo(clipboard, command, self.prompt),
+            ocr_text=strip_prompt_and_echo(seen, command, self.prompt),
         )
 
     # Typed when a test is done with the terminal, so that this login's tmux
@@ -621,35 +661,71 @@ class WebTerminal:
     )
     LEAVE_KEPT = "e2e-kept-its-shell"
 
-    def leave(self, wait: float = 5.0) -> str:
-        """End this login's shell so that its tmux window closes (see LEAVE_COMMAND).
+    def leave(self, wait: float = 10.0, bar_wait: float = 20.0) -> Leaving:
+        """End this login's shell so that its tmux window closes (see LEAVE_COMMAND), and check that it did.
 
-        Types nothing on a line that is not free, exactly like `run`. Returns
-        what happened, for the log, and never raises: it runs as a test ends,
-        and a terminal that cannot be left is reported, not failed on.
+        The window is the one tmux's bar marks current, read before typing;
+        it is closed when the bar no longer lists it (tmux then shows the
+        login another window of its session, normally the help window), or
+        when the connection ends (no tmux: the shell was the login). Nothing
+        is typed on a line that is not free, exactly like `run`. Never
+        raises: it runs as a test ends; the caller fails the test on a window
+        left behind (Leaving.closed False).
         """
         try:
             self.wait_for_terminal(timeout=15)
+        except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
+            return Leaving(False, f"there is no terminal to type into, so its window stays: {exc}")
+        earlier = (
+            f" (this page made {self._logins} logins; a window of an earlier one cannot be reached from here)"
+            if self._logins > 1
+            else ""
+        )
+        if self._connection_closed():
+            return Leaving(False, f"its connection had already closed, so its window stays{earlier}")
+        # setup-pi shows a hint in the bar's place for 15 s after a login joins: wait for the bar itself.
+        deadline = time.monotonic() + bar_wait
+        while True:
+            bar = text_status_row(self.text_screen())
+            if bar is None or current_window(bar) is not None or time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(250)
+        window = current_window(bar) if bar is not None else None
+        if bar is not None and window is None:
+            return Leaving(False, f"typed nothing: tmux's status line shows no current window ({bar.strip()!r})")
+        which = f"window {window}" if window is not None else "its shell (no tmux)"
+        try:
             self._focus()
             self.refuse_if_busy()
         except (TerminalBusy, TerminalLost) as exc:
-            return f"typed nothing, so its shell stays: {exc}"
+            return Leaving(False, f"typed nothing, so {which} stays: {exc}{earlier}")
         except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
-            return f"could not look at the terminal, so its shell stays: {exc!r}"
+            return Leaving(False, f"could not look at the terminal, so {which} stays: {exc!r}{earlier}")
         mark = len(self._frames)
         self.page.keyboard.type(self.LEAVE_COMMAND)
         self.page.keyboard.press("Enter")
         deadline = time.monotonic() + wait
-        while time.monotonic() < deadline:
+        while True:
             out = ocr.strip_ansi(decode_wssh_frames(self._frames[mark:]))
             if re.search(rf"^{self.LEAVE_KEPT}\s*$", out, re.MULTILINE):
-                return "kept its shell: not a tmux window of this login's own (window 0, shared, or several panes)"
+                return Leaving(
+                    False,
+                    f"kept {which}: the guard found it is not this login's own "
+                    f"(window 0, current in another session, another client on it, or several panes){earlier}",
+                )
             if self._connection_closed():
-                return "exited its shell; the connection closed"
+                return Leaving(not earlier, f"exited {which}; the connection closed{earlier}")
+            if window is not None:
+                now = text_status_row(self.text_screen())
+                if now is not None and window_closed(now, window):
+                    return Leaving(not earlier, f"closed {which}; tmux's bar now reads {now.strip()!r}{earlier}")
+            if time.monotonic() >= deadline:
+                break
             self.page.wait_for_timeout(250)
-        return (
-            f"typed the guarded exit and saw no {self.LEAVE_KEPT!r} within {wait:.0f} s, "
-            "so its window should be closed"
+        return Leaving(
+            False,
+            f"typed the guarded exit, but after {wait:.0f} s {which} is still there; "
+            f"the terminal shows {self.text_screen().describe()!r}{earlier}",
         )
 
     def exit_status(self) -> tuple[int | None, str]:
@@ -706,8 +782,6 @@ class WebTerminal:
             .screenshot(timeout=timeout * 1000),
             wait=retry_wait,
         )
-        original = Image.open(io.BytesIO(shot))
-        picture, cursors = cursor.blank_cursors(original)
-        self._cursor_seen = bool(cursors)
-        self._glyph_against_cursor = any(cursor.glyph_before(original, box) for box in cursors)
+        # The cursor is blanked out first: tesseract reads xterm's block as "[]".
+        picture, _cursors = cursor.blank_cursors(Image.open(io.BytesIO(shot)))
         return ocr.read_text(picture, psm=6)
