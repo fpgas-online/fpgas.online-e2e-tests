@@ -235,6 +235,12 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     return "\n".join(lines).strip()
 
 
+def without_last_row(text: str) -> str:
+    """A screen reading without its last row that holds text (tmux's status line, when the screen has one)."""
+    rows = text.rstrip().split("\n")
+    return "\n".join(rows[:-1]).rstrip()
+
+
 class TerminalOutput:
     """One command's output as read three ways."""
 
@@ -575,10 +581,19 @@ class WebTerminal:
             raise TimeoutError(
                 f"`{command}` did not return to a prompt within {timeout}s; it printed {ocr.normalise(raw)[-400:]!r}"
             )
+        # The two screen readings are the whole viewport. Under tmux its last
+        # row is the status line, under the prompt that ends the output, so the
+        # prompt would not be cut and the bar would be read as output too (run
+        # 50147217551: OCR's "pi-swi-p2" then no longer looked like "pi-sw1-p2").
+        # The text says whether there is one, so it is dropped by its place.
+        under_tmux = text_status_row(self.text_screen()) is not None
+        clipboard, seen = self._copy_visible(), self._ocr_visible()
+        if under_tmux:
+            clipboard, seen = without_last_row(clipboard), without_last_row(seen)
         return TerminalOutput(
             websocket=strip_prompt_and_echo(raw, command, self.prompt),
-            clipboard=strip_prompt_and_echo(self._copy_visible(), command, self.prompt),
-            ocr_text=strip_prompt_and_echo(self._ocr_visible(), command, self.prompt),
+            clipboard=strip_prompt_and_echo(clipboard, command, self.prompt),
+            ocr_text=strip_prompt_and_echo(seen, command, self.prompt),
         )
 
     # Typed when a test is done with the terminal, so that this login's tmux

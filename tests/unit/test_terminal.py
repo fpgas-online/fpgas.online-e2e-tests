@@ -331,6 +331,32 @@ def test_run_types_and_presses_enter_when_the_prompt_line_is_empty():
     assert out.websocket == "pi7"
 
 
+def test_run_reads_the_output_without_tmuxs_status_line():
+    """Run 50147217551: the bar under the prompt kept the prompt and the bar in the screen readings.
+
+    OCR read pi-sw1-p2 as pi-swi-p2, which looks like the WebSocket's pi-sw1-p2
+    only once the reading is the output alone.
+    """
+    page, term = _ready_terminal(PROMPT)
+    term._copy_visible = lambda: "hostname\npi-sw1-p2\n20:15:30 pi@pi-sw1-p2:~ $\n\n\n" + BAR
+    seen = "hostname\npi-swi-p2\n\n20:15:30 pi@pi-swi-p2:~ $\n\n[detault-20:h- 1:bash* pi-swi-p2 08:15pm"
+    term._ocr_visible = lambda **_: seen
+    page.keyboard = _RespondingKeyboard(term)
+    page.keyboard.press = lambda key: term._frames.append(b"hostname\r\npi-sw1-p2\r\n20:15:30 pi@pi-sw1-p2:~ $ ")
+
+    out = term.run("hostname", settle=0)
+
+    assert (out.clipboard, out.ocr_text) == ("pi-sw1-p2", "pi-swi-p2")
+    assert out.shows("pi-sw1-p2")[0]
+
+
+def test_without_tmux_the_last_row_of_a_reading_is_kept():
+    page, term = _ready_terminal(PROMPT, bar=None)
+    term._ocr_visible = lambda **_: "hostname\npi7\n03:30:00 pi@pi7:~ $"
+
+    assert term.run("hostname", settle=0).ocr_text == "pi7"
+
+
 def test_run_types_nothing_when_someone_has_a_half_typed_command_on_the_line():
     """Without the guard `type` appends to the line and Enter runs the visitor's command plus ours."""
     page, term = _ready_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx")
