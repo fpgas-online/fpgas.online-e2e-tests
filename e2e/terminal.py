@@ -117,19 +117,41 @@ class ShellLine(NamedTuple):
 # pi-sw2-p46 06:53AM" is "[default-1" + "0:h- 1:bash*". (OCR read exactly that
 # as "[detault-10:h- 1:bash*" in run 50051855975: the missing "] " was never a
 # misread.) A short name ends in "] " inside the 10 columns: "[3] 0:bash*".
+#
+# The list is not always one space between windows: a window with no flag
+# leaves two ("0:h  1:sleep#"). When the windows do not fit, tmux crops the
+# list around the current window and marks it: "<" (which can stand against
+# the cut tail of a window, "<p# 21:sleep#"), ">" ("10:sle>"), and the last
+# window can run into status-right ("29:sleep*desktop 06:57AM"). Those are
+# tmux next-3.8's bars with setup-pi's tmux.conf, read through the mirror.
+# So the list is read as the "<index>:<name><flags>" words after status-left,
+# up to the first word that is not one: status-right, setup-pi's host and
+# clock. The clock looks like a window ("10:50PM"), so it is dropped first.
+# A word against the "<" is cut, so it is not a window.
 _STATUS_LEFT_COLUMNS = 10
-_TEXT_WINDOWS = re.compile(r"^(?P<windows>\d+:\S+(?:\s\d+:\S+)*)(?:\s+\S.*)?$")
-_CURRENT_WINDOW = re.compile(r"(?<!\S)(\d+):\S*?\*\S*(?!\S)")
+_WINDOW_WORD = re.compile(r"(\d+):(\S+)")
+_CLOCK = re.compile(r"\s\d{1,2}:\d{2}[AaPp][Mm]\s*$")  # status-right's "%I:%M%p"
+_CURRENT_FLAGS = re.compile(r"\*[-#!~MZ]*$")  # "*" among the flags that end the word
 
 
-def _status_windows(row: str) -> str | None:
-    """The window list of a status bar row, or None when the row is not tmux's bar."""
+def _status_windows(row: str) -> list[tuple[str, str]] | None:
+    """The windows of a status bar row, (index, name and flags), or None when the row is not tmux's bar."""
     if not row.startswith("["):
         return None
     close = row.find("] ")
     rest = row[close + 2 :] if 0 < close < _STATUS_LEFT_COLUMNS else row[_STATUS_LEFT_COLUMNS:]
-    match = _TEXT_WINDOWS.match(rest)
-    return match.group("windows") if match else None
+    if not re.match(r"\d+:\S|<", rest):
+        return None
+    words = _CLOCK.sub("", rest).split()
+    if words and words[0].startswith("<"):
+        words = words[1:]
+    windows = []
+    for word in words:
+        match = _WINDOW_WORD.fullmatch(word)
+        if match is None:
+            break
+        windows.append((match.group(1), match.group(2)))
+    return windows or None
 
 
 def text_status_row(screen: TextScreen) -> str | None:
@@ -143,14 +165,38 @@ def text_status_row(screen: TextScreen) -> str | None:
 def current_window(status_row: str) -> str | None:
     """The index of the window the status bar marks current ("1" in "0:h- 1:bash*").
 
-    None for a status line that is a message, not the bar."""
-    match = _CURRENT_WINDOW.search(_status_windows(status_row) or "")
-    return match.group(1) if match else None
+    The window whose flags hold "*"; else, when the last window runs into
+    status-right ("29:sleep*desktop"), the one window with a "*" in it. None
+    for a status line that is a message, not the bar, and when it is not
+    certain which window is current (a window named with a "*").
+    """
+    windows = _status_windows(status_row) or []
+    for found in (
+        [index for index, word in windows if _CURRENT_FLAGS.search(word)],
+        [index for index, word in windows if "*" in word],
+    ):
+        if found:
+            return found[0] if len(found) == 1 else None
+    return None
 
 
 def lists_window(status_row: str, index: str) -> bool:
-    """Does the status bar still list window `index`?"""
-    return re.search(rf"(?<!\S){re.escape(index)}:\S", _status_windows(status_row) or "") is not None
+    """Does the status bar still list window `index`? In a cropped list, only the windows in view."""
+    return any(shown == index for shown, _word in _status_windows(status_row) or [])
+
+
+def window_closed(status_row: str, window: str) -> bool:
+    """Does the bar show that this login's window `window` is gone?
+
+    The row is the bar (it marks a current window: not setup-pi's hint in its
+    place) and does not list `window`. A list too long is cropped, but tmux
+    keeps the current window in view; so a window out of view is not the
+    session's current one, and only this login's client is on its session,
+    whose current window moves off ours only when ours closes. A new login
+    given the same index at once reads as not closed: a false alarm, never a
+    false all-clear.
+    """
+    return current_window(status_row) is not None and not lists_window(status_row, window)
 
 
 def read_text_screen(screen: TextScreen) -> ShellLine:
@@ -671,7 +717,7 @@ class WebTerminal:
                 return Leaving(not earlier, f"exited {which}; the connection closed{earlier}")
             if window is not None:
                 now = text_status_row(self.text_screen())
-                if now is not None and current_window(now) is not None and not lists_window(now, window):
+                if now is not None and window_closed(now, window):
                     return Leaving(not earlier, f"closed {which}; tmux's bar now reads {now.strip()!r}{earlier}")
             if time.monotonic() >= deadline:
                 break

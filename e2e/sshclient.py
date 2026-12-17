@@ -30,10 +30,10 @@ from e2e.terminal import (
     WebTerminal,
     WindowLeftBehind,
     current_window,
-    lists_window,
     read_text_screen,
     strip_prompt_and_echo,
     text_status_row,
+    window_closed,
 )
 
 # The pty the login runs in, (rows, columns): the screen is rebuilt at this size.
@@ -142,7 +142,7 @@ def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float =
                 return Leaving(False, f"kept {which}: the guard found it is not this login's own")
             if window is not None:
                 now = text_status_row(screen_of(transcript))
-                if now is not None and current_window(now) is not None and not lists_window(now, window):
+                if now is not None and window_closed(now, window):
                     return Leaving(True, f"closed {which}; tmux's bar now reads {now.strip()!r}")
         if not child.isalive():
             return Leaving(True, f"exited {which}; the connection closed")

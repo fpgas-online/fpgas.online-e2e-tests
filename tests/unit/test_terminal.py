@@ -17,6 +17,7 @@ from e2e.terminal import (
     read_text_screen,
     strip_prompt_and_echo,
     text_status_row,
+    window_closed,
 )
 
 # Captured off wss://ps1.fpgas.online/wssh/ws on 2026-09-12. WebSSH sends the
@@ -463,10 +464,12 @@ def test_exit_status_is_refused_too_when_the_line_is_not_empty():
         # anything else under an empty prompt is unrecognised: when in doubt, not a visitor
         (PROMPT + "\n>>> import os", "unknown"),
         (PROMPT + "\n", "unknown"),  # the cursor below an empty prompt
+        (PROMPT + "\x1b[4D", "unknown"),  # the cursor back inside the prompt: not where a shell waits
         # no prompt line at all
         ("no prompt here", "none"),
         (">>> import os", "none"),
         ("", "none"),
+        ("\x1b[2;1H" + PROMPT + "\x1b[1;1H", "none"),  # a prompt drawn, the cursor above it
     ],
 )
 def test_read_text_screen_state(screen, state, bar):
@@ -535,6 +538,24 @@ def test_the_busy_reason_quotes_the_screen_it_was_judged_from():
     assert page.keyboard.pressed == []
 
 
+CROPPED_AT_3 = (
+    "[default-10:h  1:sleep# 2:sleep# 3:sleep* 4:sleep# 5:sleep#"
+    " 6:sleep# 7:sleep# 8:sleep# 9:sleep# 10:sle>desktop 06:57AM"
+)
+CROPPED_AT_15 = (
+    "[default-1< 11:sleep# 12:sleep# 13:sleep# 14:sleep# 15:sleep*"
+    " 16:sleep# 17:sleep# 18:sleep# 19:sleep# >desktop 06:57AM"
+)
+CROPPED_AT_29 = (
+    "[default-1<p# 21:sleep# 22:sleep# 23:sleep# 24:sleep# 25:sleep#"
+    " 26:sleep# 27:sleep# 28:sleep# 29:sleep*desktop 06:57AM"
+)
+AFTER_CLOSING_29 = (
+    "[default-10:h* 1:sleep# 2:sleep# 3:sleep# 4:sleep# 5:sleep#"
+    " 6:sleep# 7:sleep# 8:sleep# 9:sleep# 10:sle>desktop 06:57AM"
+)
+
+
 @pytest.mark.parametrize(
     ("bar", "current", "listed", "not_listed"),
     [
@@ -546,12 +567,40 @@ def test_the_busy_reason_quotes_the_screen_it_was_judged_from():
         ("[main] 0:h 1:bash*      pi7 10:50PM", "1", ["0", "1"], ["2"]),
         ("[default] 0:h* 1:bash      pi7 10:50PM", "0", ["0", "1"], ["2"]),
         ("Shared session: everybody on this board sees this window.", None, [], ["0", "1"]),
+        # tmux next-3.8's own bars with setup-pi's tmux.conf, 30 windows at 119 columns, read through the mirror:
+        # a window with no flag leaves two spaces; a list too long is cropped, marked "<" and ">"
+        (CROPPED_AT_3, "3", [str(i) for i in range(11)], ["11", "06"]),
+        (CROPPED_AT_15, "15", [str(i) for i in range(11, 20)], ["10", "20"]),
+        (CROPPED_AT_29, "29", [str(i) for i in range(21, 30)], ["20", "2"]),
+        # a visitor's window named with a "*": the flags tell; when they cannot, no answer
+        ("[default-10:h- 1:x*y 3:bash*      pi7 10:50PM", "3", ["0", "1", "3"], ["10"]),
+        ("[default-10:h- 1:x* 3:bash*      pi7 10:50PM", None, ["0", "1", "3"], []),
     ],
 )
 def test_the_bars_windows(bar, current, listed, not_listed):
     assert current_window(bar) == current
     assert all(lists_window(bar, index) for index in listed)
     assert not any(lists_window(bar, index) for index in not_listed)
+
+
+@pytest.mark.parametrize(
+    ("after", "window", "closed"),
+    [
+        # window 29 closed: the bar is cropped again around window 0, which tmux shows the login
+        (AFTER_CLOSING_29, "29", True),
+        ("[default-30:h* 1:bash# 2:bash#      pi-sw2-p46 07:54pm", "3", True),
+        # still current: not closed, whatever the list
+        (CROPPED_AT_29, "29", False),
+        # another window current, ours still listed (or its index already a new login's): not certain
+        ("[default-30:h* 1:bash# 2:bash# 3:bash#      pi-sw2-p46 07:54pm", "3", False),
+        # cropped out of view with ours still current is impossible; out of view and not current is gone
+        (CROPPED_AT_15, "29", True),
+        # setup-pi's hint in the bar's place: no current window, so nothing is known
+        ("Shared session: everybody on this board sees this window.", "3", False),
+    ],
+)
+def test_a_window_is_closed_when_the_session_left_it_and_the_bar_does_not_list_it(after, window, closed):
+    assert window_closed(after, window) is closed
 
 
 # -- a real session: acorn-willow's web terminal, recorded on 18 Dec 2026 --------
