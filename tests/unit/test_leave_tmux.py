@@ -7,6 +7,7 @@ and the test looks at whether that pane's window survived. Skipped where tmux
 is not installed.
 """
 
+import os
 import shutil
 import subprocess
 import time
@@ -36,7 +37,9 @@ class Server:
         )
 
     def attach(self, session):
-        client = pexpect.spawn("tmux", ["-S", self.sock, "attach", "-t", session], dimensions=(24, 80))
+        # tmux refuses to attach without a terminal type, and CI runners have no TERM
+        env = {**os.environ, "TERM": "xterm-256color"}
+        client = pexpect.spawn("tmux", ["-S", self.sock, "attach", "-t", session], dimensions=(24, 80), env=env)
         self.clients.append(client)
         self.wait(lambda: session in self.tmux("list-clients", "-F", "#{client_session}").stdout.split())
 
@@ -98,6 +101,13 @@ def test_window_0_is_never_closed(server):
 def test_a_window_another_session_is_on_is_kept(server):
     _login(server, "default-1")
     server.tmux("select-window", "-t", "default:1")  # session "default" has window 1 current too
+    assert server.leave("default-1:1") is True
+
+
+def test_a_shell_started_inside_the_logins_window_is_kept(server):
+    """A shell started inside the window is not the pane's own process: it must not exit, or its parent is left."""
+    _login(server, "default-1")
+    server.tmux("send-keys", "-t", "default-1:1", BASH, "Enter")
     assert server.leave("default-1:1") is True
 
 
