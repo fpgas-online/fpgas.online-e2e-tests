@@ -482,6 +482,9 @@ def test_read_shell_line_state(screen, state):
         "[3] 0:h   pi-sw2-p46 10:50PM",  # one window only
         "[default-10] 0:h- 1:bash*   pi-sw2-p47 12:25pm",  # the shared session since deploy 52, read exactly
         "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm",  # as OCR read it in run 50051855975
+        "[dcfau1t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # any other misread of the name: matched by place
+        "(default-3] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the bracket read as a parenthesis
+        "[main] 0:h 1:bash* pi7 10:50PM",  # a renamed session, as setup-pi tells people to do to keep one
     ],
 )
 def test_the_last_row_is_recognised_as_a_status_line_by_shape(status):
@@ -510,10 +513,9 @@ def test_a_last_row_that_is_not_the_whole_tmux_shape_is_not_a_status_row(row):
 @pytest.mark.parametrize(
     "row",
     [
-        "[exited] 0:x pi7 10:50",  # tmux-shaped, but the session is not a number
+        "[exited] 0:x pi7 10:50",  # tmux-shaped, but "[exited]" is tmux ending, never a session
         "Next 0:30 pi7 10:50PM",  # no session number; "30" is a time, not a window name
         "[3] 0:30 pi7 10:50PM",  # a window name has a letter in it
-        "[main] 0:h 1:bash* pi7 10:50PM",  # a named session is not the one tmux.conf creates
         "Boss 0:h pi7 10:50PM",  # a word made only of letters OCR reads as digits is not a number
         "Isis 0:h pi7 10:50PM",
     ],
@@ -740,10 +742,18 @@ def test_a_status_line_with_no_prompt_above_it_is_not_a_shell():
     assert page.keyboard.pressed == []
 
 
-def test_a_word_like_default_that_is_not_it_is_not_a_session():
-    """Only the one f-for-t misread is forgiven: another word with a number is text under the prompt."""
-    screen = PROMPT + "[]\n[detail-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
-    assert read_shell_line(screen).state == "unknown"
+@pytest.mark.parametrize(
+    "row",
+    [
+        "[exited]",  # tmux's goodbye: a bracketed word and nothing else
+        "[detault-10] pi-sw2-p47 12:25pm",  # no window list
+        "[detault-10] 0:h- 1:bash*",  # no host and clock
+        "default-10 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a word with no bracket is not a session
+        "[detault 10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a name with a space in it is not one tmux shows
+    ],
+)
+def test_a_last_row_without_the_whole_status_shape_is_text_under_the_prompt(row):
+    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "unknown"
 
 
 # -- leaving the terminal: the login's tmux window must not stay behind --
