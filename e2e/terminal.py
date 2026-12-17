@@ -135,11 +135,14 @@ _CLOCK = rf"{_DIGIT}{{1,2}}\s*[:.;]\s*{_DIGIT}{{2}}\s*(?:[APap][MmNn])?[\s|\]_]*
 # prints when it ends) never is. A renamed session ("[main]") is: setup-pi
 # tells people to rename a session to keep it. A window name
 # has a letter in it ("h", "bash"): "0:30" is a time, not a window.
-# OCR also drops the brackets; without one the session must be a number with
+# Inside the name a "|" is OCR's l or 1. OCR also drops the opening bracket:
+# a name with only its closing bracket is still a session. With no bracket at
+# all the session must be a number with
 # a real digit in it, because a word made only of lookalike letters ("Boss",
 # "Isis") is not a number.
 _SESSION = (
-    r"(?:[\[(|](?!exited\b)[^\s\[\]()|]{1,24}[\])|]?"
+    r"(?:[\[(|](?!exited\b)[^\s\[\]()|][^\s\[\]()]{0,23}[\])|]?"
+    r"|(?!exited\b)[^\s\[\]()|][^\s\[\]()]{0,23}[\])]"
     rf"|(?=[\dOoIl|SsBZz]{{0,3}}\d){_DIGIT}{{1,4}}[\])|]?)"
 )
 _WINDOW = r"[\dOoIl|]\s*:\s*(?=[\w.-]*[A-Za-z])[\w.-]+[*#!~MZ-]?"
@@ -604,14 +607,17 @@ class WebTerminal:
     # next visitor to find (fpgas.online-setup-pi gives every login a window of
     # its own, and window 0 is the help window). It ends only a shell that is
     # certainly this login's: one not in tmux at all, or one whose tmux window
-    # is not window 0, has a single pane running this very shell, and is the
-    # current window of no other session. Any other shell prints LEAVE_KEPT
+    # is not window 0, has a single pane running this very shell, is the
+    # current window of no other session, and has no other client looking at
+    # it (logins that all attach to one session share its current window: the
+    # session count alone would call a shared shell ours). Any other shell prints LEAVE_KEPT
     # and stays: a shell someone else may be using is never ended. The marker
     # is split by quotes so that the echo of the command does not contain it.
     LEAVE_COMMAND = (
         'if [ -z "$TMUX" ]; then exit; fi; '
-        "case \"$(tmux display -p '#{window_index} #{window_active_sessions} #{window_panes} #{pane_pid}')\" in "
-        '"0 "*) ;; *" 1 1 $$") exit ;; esac; echo e2e-kept-' "''its-shell"
+        "case \"$(tmux display -p '#{window_index} #{window_active_sessions} #{window_active_clients} "
+        "#{window_panes} #{pane_pid}')\" in "
+        '"0 "*) ;; *" 1 1 1 $$") exit ;; esac; echo e2e-kept-' "''its-shell"
     )
     LEAVE_KEPT = "e2e-kept-its-shell"
 
@@ -641,7 +647,10 @@ class WebTerminal:
             if self._connection_closed():
                 return "exited its shell; the connection closed"
             self.page.wait_for_timeout(250)
-        return f"exited its shell, so its window closed (no {self.LEAVE_KEPT!r} within {wait:.0f} s)"
+        return (
+            f"typed the guarded exit and saw no {self.LEAVE_KEPT!r} within {wait:.0f} s, "
+            "so its window should be closed"
+        )
 
     def exit_status(self) -> tuple[int | None, str]:
         """Ask the shell what the last command returned, the way the site's own demos do.

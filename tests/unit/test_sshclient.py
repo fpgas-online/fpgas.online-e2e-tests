@@ -108,7 +108,7 @@ def test_login_sends_the_command_when_the_line_is_free(monkeypatch, tmp_path):
     child, result = _login(monkeypatch, tmp_path, "Last login: Sat\r\n03:29:00 pi@pi7:~ $ \r\n")
     assert child.sent == ["ship7ohT", "hostname", sshclient.WebTerminal.LEAVE_COMMAND]
     assert result.outputs["hostname"] == "pi7"
-    assert result.left.startswith("exited its shell, so its window closed")
+    assert result.left.startswith("typed the guarded exit")
 
 
 def test_a_login_that_is_not_its_own_tmux_window_keeps_its_shell(monkeypatch, tmp_path):

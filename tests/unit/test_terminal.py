@@ -485,6 +485,8 @@ def test_read_shell_line_state(screen, state):
         "[dcfau1t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # any other misread of the name: matched by place
         "(default-3] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the bracket read as a parenthesis
         "[main] 0:h 1:bash* pi7 10:50PM",  # a renamed session, as setup-pi tells people to do to keep one
+        "[defau|t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # | for l inside the name
+        "default-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the opening bracket dropped
     ],
 )
 def test_the_last_row_is_recognised_as_a_status_line_by_shape(status):
@@ -787,7 +789,7 @@ def test_leave_types_the_guarded_exit_on_a_free_line_and_reports_the_window_clos
     said = term.leave(wait=0.3)
 
     assert page.keyboard.pressed == [WebTerminal.LEAVE_COMMAND, "Enter"]
-    assert "window closed" in said
+    assert "window should be closed" in said
 
 
 def test_leave_keeps_a_shell_that_is_not_its_own_window():
@@ -804,7 +806,7 @@ def test_leave_keeps_a_shell_that_is_not_its_own_window():
 def test_leave_does_not_mistake_the_echo_for_the_marker():
     page, term = _leaving_terminal(RUN_50051855975, answer=(WebTerminal.LEAVE_COMMAND + "\r\n").encode())
 
-    assert "window closed" in term.leave(wait=0.3)
+    assert "window should be closed" in term.leave(wait=0.3)
 
 
 def test_leave_reports_a_closed_connection_when_there_is_no_tmux():

@@ -106,7 +106,10 @@ def leave_shell(child, timeout: float = 5.0) -> str:
             return "exited its shell; the connection closed"
     except Exception as exc:  # noqa: BLE001 - leaving is reported, never failed on
         return f"could not leave the shell: {exc!r}"
-    return f"exited its shell, so its window closed (no {WebTerminal.LEAVE_KEPT!r} within {timeout:.0f} s)"
+    return (
+        f"typed the guarded exit and saw no {WebTerminal.LEAVE_KEPT!r} within {timeout:.0f} s, "
+        "so its window should be closed"
+    )
 
 
 def printed_command_argv(command: str) -> list[str]:
