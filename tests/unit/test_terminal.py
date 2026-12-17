@@ -480,6 +480,13 @@ def test_read_shell_line_state(screen, state):
         "[3] 0:h- 1:bash*   pi-sw2-p46 O8:BZPM",  # O for 0, B for 8, Z for 2
         "[3] 0:h- 1:bash*   pi-sw2-p46 |0:50PM",  # | for 1
         "[3] 0:h   pi-sw2-p46 10:50PM",  # one window only
+        "[default-10] 0:h- 1:bash*   pi-sw2-p47 12:25pm",  # the shared session since deploy 52, read exactly
+        "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm",  # as OCR read it in run 50051855975
+        "[dcfau1t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # any other misread of the name: matched by place
+        "(default-3] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the bracket read as a parenthesis
+        "[main] 0:h 1:bash* pi7 10:50PM",  # a renamed session, as setup-pi tells people to do to keep one
+        "[defau|t-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # | for l inside the name
+        "default-10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # the opening bracket dropped
     ],
 )
 def test_the_last_row_is_recognised_as_a_status_line_by_shape(status):
@@ -508,10 +515,9 @@ def test_a_last_row_that_is_not_the_whole_tmux_shape_is_not_a_status_row(row):
 @pytest.mark.parametrize(
     "row",
     [
-        "[exited] 0:x pi7 10:50",  # tmux-shaped, but the session is not a number
+        "[exited] 0:x pi7 10:50",  # tmux-shaped, but "[exited]" is tmux ending, never a session
         "Next 0:30 pi7 10:50PM",  # no session number; "30" is a time, not a window name
         "[3] 0:30 pi7 10:50PM",  # a window name has a letter in it
-        "[main] 0:h 1:bash* pi7 10:50PM",  # a named session is not the one tmux.conf creates
         "Boss 0:h pi7 10:50PM",  # a word made only of letters OCR reads as digits is not a number
         "Isis 0:h pi7 10:50PM",
     ],
@@ -696,3 +702,135 @@ def test_reset_keeps_a_connection_the_page_already_opened_again():
     term.reset()
 
     assert term._socket is new
+
+
+# The end of the screen in scheduled run 50051855975 (17 Dec 2026, pi-sw2-p47),
+# where the web terminal had joined the shared tmux session: the login banner,
+# the prompt, and tmux's status line as OCR read it ("default" as "detault",
+# "] " dropped). The old pattern did not know the status line, took it for
+# text under the prompt, and failed the test with "the shell's line is unknown".
+RUN_50051855975 = (
+    "Serial Number: 4af242d0\n"
+    "Linux pi-sw2-p47 6.12.119+rpt-rpi-v8 #1 SMP PREEMPT Debian 1:6.12.119-1+rpt1 (2026-11-27) aarch64 GNU/Linux\n"
+    "No LSB modules are available.\n"
+    "Description: | Raspbian GNU/Linux 12 (bookworm)\n"
+    "Codename: bookworm\n"
+    "12:25:18 pi@pi-sw2-p47:~ $\n"
+    "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
+)
+
+
+def test_the_screen_of_run_50051855975_is_a_free_shell_line():
+    assert read_shell_line(RUN_50051855975).state == "free"
+
+
+def test_typing_proceeds_on_the_screen_of_run_50051855975():
+    page, term = _ready_terminal(RUN_50051855975)
+
+    term.run("hostname", settle=0)
+
+    assert page.keyboard.pressed == ["hostname", "Enter"]
+
+
+def test_a_status_line_with_no_prompt_above_it_is_not_a_shell():
+    """Only tmux's status line on screen, no prompt: a dead terminal, typing nothing."""
+    screen = "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
+    assert read_shell_line(screen).state == "none"
+    page, term = _ready_terminal(screen)
+
+    with pytest.raises(TerminalLost):
+        term.run("hostname", settle=0)
+
+    assert page.keyboard.pressed == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "[exited]",  # tmux's goodbye: a bracketed word and nothing else
+        "[detault-10] pi-sw2-p47 12:25pm",  # no window list
+        "[detault-10] 0:h- 1:bash*",  # no host and clock
+        "default-10 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a word with no bracket is not a session
+        "[detault 10] 0:h- 1:bash* pi-sw2-p47 12:25pm",  # a name with a space in it is not one tmux shows
+    ],
+)
+def test_a_last_row_without_the_whole_status_shape_is_text_under_the_prompt(row):
+    assert read_shell_line(PROMPT + "[]\n" + row + "\n").state == "unknown"
+
+
+# -- leaving the terminal: the login's tmux window must not stay behind --
+
+
+class _AnsweringKeyboard(_FakeKeyboard):
+    """Records keystrokes; Enter makes the shell answer with the given bytes."""
+
+    def __init__(self, term, answer):
+        super().__init__()
+        self.term, self.answer = term, answer
+
+    def press(self, key):
+        super().press(key)
+        if key == "Enter" and self.answer:
+            self.term._frames.append(self.answer)
+
+
+def _leaving_terminal(screen, answer=b"", closed=False):
+    page, term = _ready_terminal(screen)
+    page.keyboard = _AnsweringKeyboard(term, answer)
+    term._connection_closed = lambda: closed and bool(page.keyboard.pressed)
+    term._cursor_seen = True
+    term._glyph_against_cursor = False
+    return page, term
+
+
+def test_leave_types_the_guarded_exit_on_a_free_line_and_reports_the_window_closed():
+    page, term = _leaving_terminal(RUN_50051855975)
+
+    said = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [WebTerminal.LEAVE_COMMAND, "Enter"]
+    assert "window should be closed" in said
+
+
+def test_leave_keeps_a_shell_that_is_not_its_own_window():
+    """The command's own echo carries the marker split by quotes; only the printed line counts."""
+    echo = (WebTerminal.LEAVE_COMMAND + "\r\n").encode()
+    page, term = _leaving_terminal(RUN_50051855975, answer=echo + b"e2e-kept-its-shell\r\n03:30:00 pi@pi7:~ $ ")
+
+    said = term.leave(wait=2)
+
+    assert said.startswith("kept its shell")
+    assert WebTerminal.LEAVE_KEPT not in WebTerminal.LEAVE_COMMAND
+
+
+def test_leave_does_not_mistake_the_echo_for_the_marker():
+    page, term = _leaving_terminal(RUN_50051855975, answer=(WebTerminal.LEAVE_COMMAND + "\r\n").encode())
+
+    assert "window should be closed" in term.leave(wait=0.3)
+
+
+def test_leave_reports_a_closed_connection_when_there_is_no_tmux():
+    page, term = _leaving_terminal("03:26:04 pi@pi7:~ $ []\n", closed=True)
+
+    assert "connection closed" in term.leave(wait=1)
+
+
+def test_leave_types_nothing_when_a_visitor_is_on_the_line():
+    page, term = _leaving_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx\n")
+
+    said = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == []
+    assert said.startswith("typed nothing")
+
+
+def test_leave_never_raises_when_the_page_is_gone():
+    page, term = _leaving_terminal(RUN_50051855975)
+
+    def gone(timeout=60.0):
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    term.wait_for_terminal = gone
+
+    assert term.leave(wait=0.3).startswith("could not look")
+    assert page.keyboard.pressed == []

@@ -46,10 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Install the OCR engine
+      - name: Install the OCR engine, and tmux for the leave tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core tmux
       - run: uv run pytest tests/unit -v
 
   plan:

@@ -63,8 +63,9 @@ def test_a_half_typed_command_after_login_is_refused_before_anything_is_sent():
 class _FakeChild:
     """A pexpect child that is a shell behind ssh: `login_screen` is what tmux paints after the password."""
 
-    def __init__(self, login_screen):
+    def __init__(self, login_screen, on_leave=None, alive=True):
         self.login_screen = login_screen
+        self.on_leave, self.alive = on_leave, alive
         self.sent = []
         self.pending = []
         self.before = "ship7ohT\r\npi@ps1.fpgas.online's "
@@ -79,6 +80,11 @@ class _FakeChild:
             self.pending.append(self.login_screen)
         elif line == "hostname":
             self.pending.append("hostname\r\npi7\r\n03:30:00 pi@pi7:~ $ ")
+        elif line == sshclient.WebTerminal.LEAVE_COMMAND and self.on_leave:
+            self.pending.append(line + "\r\n" + self.on_leave)
+
+    def isalive(self):
+        return self.alive
 
     def read_nonblocking(self, size=4096, timeout=0.5):
         if self.pending:
@@ -89,8 +95,8 @@ class _FakeChild:
         pass
 
 
-def _login(monkeypatch, tmp_path, login_screen):
-    child = _FakeChild(login_screen)
+def _login(monkeypatch, tmp_path, login_screen, **child_args):
+    child = _FakeChild(login_screen, **child_args)
     monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
     result = sshclient.log_in_with_the_printed_command(
         "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
@@ -100,8 +106,22 @@ def _login(monkeypatch, tmp_path, login_screen):
 
 def test_login_sends_the_command_when_the_line_is_free(monkeypatch, tmp_path):
     child, result = _login(monkeypatch, tmp_path, "Last login: Sat\r\n03:29:00 pi@pi7:~ $ \r\n")
-    assert child.sent == ["ship7ohT", "hostname"]
+    assert child.sent == ["ship7ohT", "hostname", sshclient.WebTerminal.LEAVE_COMMAND]
     assert result.outputs["hostname"] == "pi7"
+    assert result.left.startswith("typed the guarded exit")
+
+
+def test_a_login_that_is_not_its_own_tmux_window_keeps_its_shell(monkeypatch, tmp_path):
+    """The marker on a line of its own, not inside the echoed command, means the guard kept the shell."""
+    child, result = _login(
+        monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ \r\n", on_leave="e2e-kept-its-shell\r\n03:31:00 pi@pi7:~ $ "
+    )
+    assert result.left.startswith("kept its shell")
+
+
+def test_a_login_without_tmux_ends_with_the_connection(monkeypatch, tmp_path):
+    child, result = _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ \r\n", alive=False)
+    assert result.left == "exited its shell; the connection closed"
 
 
 def test_login_checks_the_line_before_its_first_sendline(monkeypatch, tmp_path):

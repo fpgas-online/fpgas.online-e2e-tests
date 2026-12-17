@@ -84,6 +84,32 @@ class SshLogin:
     password: str
     outputs: dict[str, str]
     transcript: str
+    left: str = ""  # what leaving the shell did (see leave_shell)
+
+
+def leave_shell(child, timeout: float = 5.0) -> str:
+    """End this login's shell so that its window in the shared tmux session closes.
+
+    The same guarded command as the web terminal's (WebTerminal.LEAVE_COMMAND):
+    it exits only a shell that is certainly this login's own, and prints
+    LEAVE_KEPT and stays otherwise. Sent only when the line is free, after our
+    own commands came back to a prompt. Never raises.
+    """
+    try:
+        child.sendline(WebTerminal.LEAVE_COMMAND)
+        text = _read_until(child, lambda t: re.search(rf"^{WebTerminal.LEAVE_KEPT}\s*$",
+                                                       ocr.strip_ansi(t), re.MULTILINE) is not None,
+                           timeout, quiet=0.2)
+        if re.search(rf"^{WebTerminal.LEAVE_KEPT}\s*$", ocr.strip_ansi(text), re.MULTILINE):
+            return "kept its shell: not a tmux window of this login's own"
+        if not child.isalive():
+            return "exited its shell; the connection closed"
+    except Exception as exc:  # noqa: BLE001 - leaving is reported, never failed on
+        return f"could not leave the shell: {exc!r}"
+    return (
+        f"typed the guarded exit and saw no {WebTerminal.LEAVE_KEPT!r} within {timeout:.0f} s, "
+        "so its window should be closed"
+    )
 
 
 def printed_command_argv(command: str) -> list[str]:
@@ -216,9 +242,14 @@ def log_in_with_the_printed_command(
             transcript += text
             after_echo = ocr.strip_ansi(text).split(cmd, 1)[-1]
             outputs[cmd] = strip_prompt_and_echo(after_echo, cmd, prompt)
-        return SshLogin(command=command, banner=banner, password=password, outputs=outputs, transcript=transcript)
+        # Our own commands are back at a prompt, so the line is ours and free.
+        left = leave_shell(child)
+        print(f"[e2e] the ssh login {left}")
+        return SshLogin(
+            command=command, banner=banner, password=password, outputs=outputs, transcript=transcript, left=left
+        )
     finally:
-        # Just hang up. The shell on the other end is a shared tmux session;
-        # typing `exit` into it would end everyone's shell, and a person who
-        # is done simply closes their terminal.
+        # Then hang up. A bare `exit` could end a shell others use (a single
+        # shared tmux window); leave_shell's guarded one ends only this
+        # login's own, so its window does not stay behind.
         child.close(force=True)
