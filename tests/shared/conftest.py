@@ -127,4 +127,10 @@ def board_page(
             session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
         except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
             print(f"[e2e] no screenshot of {session.board.hostname}: {exc}")
+        # After the screenshot, so the record shows the terminal as the test left it.
+        # A login that is not ended leaves its window in the board's shared tmux session.
+        try:
+            print(f"[e2e] {session.board.hostname}: the web terminal {session.terminal.leave()}")
+        except Exception as exc:  # noqa: BLE001 - the page still has to be closed
+            print(f"[e2e] {session.board.hostname}: the web terminal was not left: {exc!r}")
         session.close()

@@ -155,6 +155,9 @@ class Terminal:
     def wait_for_prompt(self, timeout=60):
         raise {raises}
 
+    def leave(self):
+        return "left its shell (fake)"
+
 
 class Camera:
     def __init__(self, board):

@@ -594,6 +594,50 @@ class WebTerminal:
             ocr_text=strip_prompt_and_echo(self._ocr_visible(), command, self.prompt),
         )
 
+    # Typed when a test is done with the terminal, so that this login's tmux
+    # window closes instead of staying in the board's shared session for the
+    # next visitor to find (fpgas.online-setup-pi gives every login a window of
+    # its own, and window 0 is the help window). It ends only a shell that is
+    # certainly this login's: one not in tmux at all, or one whose tmux window
+    # is not window 0, has a single pane running this very shell, and is the
+    # current window of no other session. Any other shell prints LEAVE_KEPT
+    # and stays: a shell someone else may be using is never ended. The marker
+    # is split by quotes so that the echo of the command does not contain it.
+    LEAVE_COMMAND = (
+        'if [ -z "$TMUX" ]; then exit; fi; '
+        "case \"$(tmux display -p '#{window_index} #{window_active_sessions} #{window_panes} #{pane_pid}')\" in "
+        '"0 "*) ;; *" 1 1 $$") exit ;; esac; echo e2e-kept-' "''its-shell"
+    )
+    LEAVE_KEPT = "e2e-kept-its-shell"
+
+    def leave(self, wait: float = 5.0) -> str:
+        """End this login's shell so that its tmux window closes (see LEAVE_COMMAND).
+
+        Types nothing on a line that is not free, exactly like `run`. Returns
+        what happened, for the log, and never raises: it runs as a test ends,
+        and a terminal that cannot be left is reported, not failed on.
+        """
+        try:
+            self.wait_for_terminal(timeout=15)
+            self._focus()
+            self.refuse_if_busy()
+        except (TerminalBusy, TerminalLost) as exc:
+            return f"typed nothing, so its shell stays: {exc}"
+        except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
+            return f"could not look at the terminal, so its shell stays: {exc!r}"
+        mark = len(self._frames)
+        self.page.keyboard.type(self.LEAVE_COMMAND)
+        self.page.keyboard.press("Enter")
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            out = ocr.strip_ansi(decode_wssh_frames(self._frames[mark:]))
+            if re.search(rf"^{self.LEAVE_KEPT}\s*$", out, re.MULTILINE):
+                return "kept its shell: not a tmux window of this login's own (window 0, shared, or several panes)"
+            if self._connection_closed():
+                return "exited its shell; the connection closed"
+            self.page.wait_for_timeout(250)
+        return f"exited its shell, so its window closed (no {self.LEAVE_KEPT!r} within {wait:.0f} s)"
+
     def exit_status(self) -> tuple[int | None, str]:
         """Ask the shell what the last command returned, the way the site's own demos do.
 

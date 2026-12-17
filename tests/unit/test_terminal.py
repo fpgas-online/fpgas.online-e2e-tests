@@ -744,3 +744,81 @@ def test_a_word_like_default_that_is_not_it_is_not_a_session():
     """Only the one f-for-t misread is forgiven: another word with a number is text under the prompt."""
     screen = PROMPT + "[]\n[detail-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
     assert read_shell_line(screen).state == "unknown"
+
+
+# -- leaving the terminal: the login's tmux window must not stay behind --
+
+
+class _AnsweringKeyboard(_FakeKeyboard):
+    """Records keystrokes; Enter makes the shell answer with the given bytes."""
+
+    def __init__(self, term, answer):
+        super().__init__()
+        self.term, self.answer = term, answer
+
+    def press(self, key):
+        super().press(key)
+        if key == "Enter" and self.answer:
+            self.term._frames.append(self.answer)
+
+
+def _leaving_terminal(screen, answer=b"", closed=False):
+    page, term = _ready_terminal(screen)
+    page.keyboard = _AnsweringKeyboard(term, answer)
+    term._connection_closed = lambda: closed and bool(page.keyboard.pressed)
+    term._cursor_seen = True
+    term._glyph_against_cursor = False
+    return page, term
+
+
+def test_leave_types_the_guarded_exit_on_a_free_line_and_reports_the_window_closed():
+    page, term = _leaving_terminal(RUN_50051855975)
+
+    said = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [WebTerminal.LEAVE_COMMAND, "Enter"]
+    assert "window closed" in said
+
+
+def test_leave_keeps_a_shell_that_is_not_its_own_window():
+    """The command's own echo carries the marker split by quotes; only the printed line counts."""
+    echo = (WebTerminal.LEAVE_COMMAND + "\r\n").encode()
+    page, term = _leaving_terminal(RUN_50051855975, answer=echo + b"e2e-kept-its-shell\r\n03:30:00 pi@pi7:~ $ ")
+
+    said = term.leave(wait=2)
+
+    assert said.startswith("kept its shell")
+    assert WebTerminal.LEAVE_KEPT not in WebTerminal.LEAVE_COMMAND
+
+
+def test_leave_does_not_mistake_the_echo_for_the_marker():
+    page, term = _leaving_terminal(RUN_50051855975, answer=(WebTerminal.LEAVE_COMMAND + "\r\n").encode())
+
+    assert "window closed" in term.leave(wait=0.3)
+
+
+def test_leave_reports_a_closed_connection_when_there_is_no_tmux():
+    page, term = _leaving_terminal("03:26:04 pi@pi7:~ $ []\n", closed=True)
+
+    assert "connection closed" in term.leave(wait=1)
+
+
+def test_leave_types_nothing_when_a_visitor_is_on_the_line():
+    page, term = _leaving_terminal("03:26:04 pi@pi7:~/Demos $ sudo apt install pipx\n")
+
+    said = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == []
+    assert said.startswith("typed nothing")
+
+
+def test_leave_never_raises_when_the_page_is_gone():
+    page, term = _leaving_terminal(RUN_50051855975)
+
+    def gone(timeout=60.0):
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    term.wait_for_terminal = gone
+
+    assert term.leave(wait=0.3).startswith("could not look")
+    assert page.keyboard.pressed == []
