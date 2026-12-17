@@ -153,10 +153,13 @@ class Page:
 
 class Terminal:
     def wait_for_prompt(self, timeout=60):
-        raise {raises}
+        if {raises!r} != "None":  # "None": a terminal that is ready
+            raise {raises}
 
     def leave(self):
-        return "left its shell (fake)"
+        from e2e.terminal import Leaving
+
+        return Leaving({left[0]!r}, {left[1]!r})
 
 
 class Camera:
@@ -221,7 +224,16 @@ def disruption_guard(): return None
 '''
 
 
-def _nested(pytester, raises, preload="pass", camera_live=True, cameras=None, on_dead="FAIL", wanted=()):
+def _nested(
+    pytester,
+    raises,
+    preload="pass",
+    camera_live=True,
+    cameras=None,
+    on_dead="FAIL",
+    wanted=(),
+    left=(True, "closed window 3; tmux's bar now reads '[default-30:h*'"),
+):
     pytester.makeconftest(
         CONFTEST.format(
             index=str(INDEX_HTML),
@@ -232,6 +244,7 @@ def _nested(pytester, raises, preload="pass", camera_live=True, cameras=None, on
             fleet_list=str(FLEET_LIST),
             on_dead=on_dead,
             wanted=set(wanted),
+            left=left,
         )
     )
     pytester.makepyfile("def test_it(board_page):\n    board_page()\n")
@@ -258,6 +271,20 @@ def test_a_visitor_typing_does_not_hide_evidence_that_already_failed_in_the_fixt
     )
     result.assert_outcomes(failed=1)
     result.stdout.fnmatch_lines(["*every board tried was working*"])
+
+
+def test_a_test_whose_terminal_window_closes_passes(pytester):
+    result = _nested(pytester, "None")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*the web terminal closed window 3*"])
+
+
+def test_a_window_left_behind_on_the_board_fails_the_test_and_says_which(pytester):
+    """Typing the exit and hoping is not enough: a window that stays is an error, naming the board and why."""
+    said = "typed the guarded exit, but after 10 s window 3 is still there"
+    result = _nested(pytester, "None", left=(False, said))
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*WindowLeftBehind*left its web terminal window behind*pi-sw2-p4*: " + said + "*"])
 
 
 @pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])

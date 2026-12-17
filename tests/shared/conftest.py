@@ -7,7 +7,7 @@ import pytest
 from e2e.picker import OnDead, choose, why_picked
 from e2e.session import BoardSession, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
-from e2e.terminal import TerminalBusy
+from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
 from tests.busy import skip_for_busy_terminal
 
 
@@ -122,15 +122,22 @@ def board_page(
 
     yield _open
 
+    left_behind = []
     for session in opened:
         try:
             session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
         except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
             print(f"[e2e] no screenshot of {session.board.hostname}: {exc}")
         # After the screenshot, so the record shows the terminal as the test left it.
-        # A login that is not ended leaves its window in the board's shared tmux session.
+        # A login that is not ended leaves its window in the board's shared tmux
+        # session, on a board visitors use, until the board restarts: a failure.
         try:
-            print(f"[e2e] {session.board.hostname}: the web terminal {session.terminal.leave()}")
+            leaving = session.terminal.leave()
         except Exception as exc:  # noqa: BLE001 - the page still has to be closed
-            print(f"[e2e] {session.board.hostname}: the web terminal was not left: {exc!r}")
+            leaving = Leaving(False, f"leaving raised {exc!r}")
+        print(f"[e2e] {session.board.hostname}: the web terminal {leaving.said}")
+        if not leaving.closed:
+            left_behind.append(f"{session.board.hostname}: {leaving.said}")
         session.close()
+    if left_behind:
+        raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))

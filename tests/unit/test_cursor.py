@@ -1,10 +1,12 @@
 """The terminal's cursor is found in the picture and blanked before OCR; OCR never reads it.
 
 tesseract read xterm's idle block cursor as "9}" on a live run (and as "[]" on
-another), which the busy guard took for a visitor's half-typed text, so
-scheduled runs skipped at random. The fixtures are crops of the terminal from
-that live run of 2026-10-04: one with the focused terminal's filled block
-cursor, one with the unfocused terminal's hollow cursor.
+another). Whether the shell's line is free is read from the terminal's text
+now (e2e.screen), but OCR still reads command output off the picture, and the
+cursor must not end up in that reading, nor take a typed character with it.
+The fixtures are crops of the terminal from that live run of 2026-10-04: one
+with the focused terminal's filled block cursor, one with the unfocused
+terminal's hollow cursor.
 """
 
 from pathlib import Path
@@ -13,7 +15,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from e2e import cursor, ocr
-from e2e.terminal import DEFAULT_PROMPT, TerminalBusy, TerminalLost, WebTerminal, read_shell_line
+from e2e.terminal import at_a_prompt
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "terminal"
 CELL = (244, 410, 253, 427)  # where the cursor is in both fixtures
@@ -26,12 +28,12 @@ def test_the_cursor_is_found_in_the_real_screenshots_and_only_it(name):
 
 
 @pytest.mark.parametrize("name", ["idle-block-cursor-a", "idle-block-cursor-b"])
-def test_an_idle_prompt_with_the_real_cursor_blanked_reads_free(name):
-    """The real screens, OCRed after blanking: the prompt has nothing after it."""
+def test_an_idle_prompt_with_the_real_cursor_blanked_reads_as_a_bare_prompt(name):
+    """The real screens, OCRed after blanking: the prompt ends its line, with no "[]" after it."""
     image = Image.open(FIXTURES / f"{name}-2026-10-04.png")
     blanked, boxes = cursor.blank_cursors(image)
     assert boxes == [CELL]
-    assert read_shell_line(ocr.read_text(blanked, psm=6)).state == "free"
+    assert at_a_prompt(ocr.read_text(blanked, psm=6))
 
 
 def test_blanking_leaves_the_text_it_was_not_asked_to_touch():
@@ -87,83 +89,12 @@ def test_a_wide_status_bar_is_not_a_cursor():
     assert cursor.find_cursors(image) == []
 
 
-def test_text_typed_after_the_prompt_survives_blanking_and_reads_busy():
-    """A visitor's half-typed command, cursor after it: the cursor goes, the command stays."""
+def test_text_typed_after_the_prompt_survives_blanking():
+    """A half-typed command, cursor after it: the cursor goes, the command stays."""
     image = _screen("12:00:00 pi@h:~ $ sudo apt", cursor_at=280)
     blanked, boxes = cursor.blank_cursors(image)
     assert len(boxes) == 1
-    assert read_shell_line(ocr.read_text(blanked, psm=6)).state == "busy"
-
-
-# --- the decision, with the screen reading and the cursor's presence stubbed ---
-
-
-class _Page:
-    def __init__(self):
-        self.waited = 0
-
-    def wait_for_timeout(self, _ms):
-        self.waited += 1
-
-
-def _terminal(readings):
-    """A terminal whose successive screen reads are (text, cursor_seen) pairs; the last repeats."""
-    term = WebTerminal.__new__(WebTerminal)
-    term.prompt = DEFAULT_PROMPT
-    term.page = _Page()
-    queue = list(readings)
-    term.reads = 0
-
-    def look(**_):
-        term.reads += 1
-        text, seen = queue.pop(0) if len(queue) > 1 else queue[0]
-        term._cursor_seen = seen
-        return text
-
-    term._ocr_visible = look
-    return term
-
-
-PROMPT = "13:47:56 pi@pi-sw2-p47:~ $ "
-
-
-def test_an_idle_prompt_is_free_whether_or_not_the_cursor_is_in_this_shot():
-    _terminal([(PROMPT, True)]).refuse_if_busy()
-    _terminal([(PROMPT, False)]).refuse_if_busy()  # the blink's off phase
-
-
-def test_text_after_the_prompt_with_a_cursor_found_is_a_visitor():
-    with pytest.raises(TerminalBusy):
-        _terminal([(PROMPT + "sudo apt", True)]).refuse_if_busy()
-
-
-def test_a_blinking_cursor_is_looked_for_again_and_the_shot_that_has_it_decides():
-    term = _terminal([(PROMPT + "9}", False), (PROMPT, True)])
-    term.refuse_if_busy()
-    assert term.reads == 2
-
-
-def test_text_that_stays_the_same_in_every_look_with_no_cursor_found_is_a_visitor_typing_against_it():
-    """Typed text merged with the cursor leaves no separate block; stable text on the last prompt row is busy."""
-    term = _terminal([(PROMPT + "l", False)])
-    with pytest.raises(TerminalBusy, match="a visitor is using the terminal") as caught:
-        term.refuse_if_busy()
-    assert "13:47:56 pi@pi-sw2-p47" in str(caught.value)  # the reason quotes the screen
-    assert term.reads == 4
-
-
-def test_text_that_changes_between_looks_with_no_cursor_found_is_a_failure_not_a_skip():
-    term = _terminal([(PROMPT + "9}", False), (PROMPT + "9)", False), (PROMPT + "l}", False), (PROMPT + "9}", False)])
-    with pytest.raises(TerminalLost, match="changed between") as caught:
-        term.refuse_if_busy()
-    assert not isinstance(caught.value, TerminalBusy)
-
-
-def test_a_fault_under_stable_text_with_no_cursor_found_is_never_a_visitor():
-    term = _terminal([(PROMPT + "ls\nbash: /usr/bin/ls: Stale file handle", False)])
-    with pytest.raises(TerminalLost) as caught:
-        term.refuse_if_busy()
-    assert not isinstance(caught.value, TerminalBusy)
+    assert "sudo apt" in ocr.read_text(blanked, psm=6)
 
 
 # --- a glyph abutting the cursor must survive the blanking ---
@@ -198,25 +129,3 @@ def test_a_typed_glyph_abutting_the_cursor_is_never_erased_with_it(glyph, gap):
         assert (before[outside] == after[outside]).all()  # every pixel but the cursor's own is untouched
     else:
         assert (before == after).all()  # merged with the glyph: nothing blanked, the ink is left to be read
-
-
-@pytest.mark.parametrize("glyph", ["l", "i", "|", "1"])
-@pytest.mark.parametrize("gap", [0, 1, 2])
-def test_a_typed_glyph_abutting_the_cursor_is_seen_in_the_picture_whatever_ocr_makes_of_it(glyph, gap):
-    """Either merged with the cursor (no block found: the stable-text path) or ink in the cell left of it."""
-    image, _ = _abutting(glyph, gap)
-    boxes = cursor.find_cursors(image)
-    assert not boxes or all(cursor.glyph_before(image, box) for box in boxes)
-
-
-@pytest.mark.parametrize("name", ["idle-block-cursor-a", "idle-block-cursor-b"])
-def test_nothing_is_left_of_the_idle_cursor_in_the_real_screens(name):
-    image = Image.open(FIXTURES / f"{name}-2026-10-04.png")
-    assert [cursor.glyph_before(image, box) for box in cursor.find_cursors(image)] == [False]
-
-
-def test_ocr_dropping_a_lone_glyph_against_the_cursor_is_a_visitor_not_a_free_line():
-    term = _terminal([(PROMPT, True)])
-    term._glyph_against_cursor = True
-    with pytest.raises(TerminalBusy, match="a character OCR could not read"):
-        term.refuse_if_busy()

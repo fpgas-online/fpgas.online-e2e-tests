@@ -20,16 +20,24 @@ from pathlib import Path
 import pexpect
 
 from e2e import ocr
+from e2e.screen import ScreenMirror, TextScreen
 from e2e.sshbanner import password_from_banner
 from e2e.terminal import (
     DEFAULT_PROMPT,
+    Leaving,
     TerminalBusy,
     TerminalLost,
     WebTerminal,
-    at_a_prompt,
-    read_shell_line,
+    WindowLeftBehind,
+    current_window,
+    lists_window,
+    read_text_screen,
     strip_prompt_and_echo,
+    text_status_row,
 )
+
+# The pty the login runs in, (rows, columns): the screen is rebuilt at this size.
+PTY_SIZE = (40, 120)
 
 _HOST_KEY_QUESTION = r"\(yes/no(?:/\[fingerprint\])?\)\?"
 _PASSWORD_PROMPT = r"[Pp]assword:"
@@ -84,32 +92,67 @@ class SshLogin:
     password: str
     outputs: dict[str, str]
     transcript: str
-    left: str = ""  # what leaving the shell did (see leave_shell)
+    left: Leaving = Leaving(False, "not left yet")  # what leaving the shell did (see leave_shell)
 
 
-def leave_shell(child, timeout: float = 5.0) -> str:
-    """End this login's shell so that its window in the shared tmux session closes.
+def screen_of(transcript: str) -> TextScreen:
+    """What the login's terminal shows: the whole transcript played into a terminal of the pty's size."""
+    mirror = ScreenMirror(cols=PTY_SIZE[1], rows=PTY_SIZE[0])
+    mirror.received(transcript)
+    return mirror.text()
 
-    The same guarded command as the web terminal's (WebTerminal.LEAVE_COMMAND):
-    it exits only a shell that is certainly this login's own, and prints
-    LEAVE_KEPT and stays otherwise. Sent only when the line is free, after our
-    own commands came back to a prompt. Never raises.
+
+def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float = 20.0) -> Leaving:
+    """End this login's shell so that its window in the shared tmux session closes, and check that it did.
+
+    The same guarded command as the web terminal's (WebTerminal.LEAVE_COMMAND),
+    and the same check (WebTerminal.leave): the window tmux's bar marks
+    current is gone from the bar, or the connection ended. Sent only when the
+    shell's line reads free. Never raises; Leaving.closed says whether the
+    window is certainly gone.
     """
     try:
+        bar = text_status_row(screen_of(transcript))
+        deadline = time.monotonic() + bar_wait
+        while bar is not None and current_window(bar) is None and time.monotonic() < deadline:
+            # setup-pi's hint stands in the bar's place for 15 s after a login joins.
+            transcript += _read_until(child, lambda _text: False, 1.0)
+            bar = text_status_row(screen_of(transcript))
+        window = current_window(bar) if bar is not None else None
+        if bar is not None and window is None:
+            return Leaving(False, f"sent nothing: tmux's status line shows no current window ({bar.strip()!r})")
+        which = f"window {window}" if window is not None else "its shell (no tmux)"
+        screen = screen_of(transcript)
+        line = read_text_screen(screen)
+        if line.state != "free":
+            return Leaving(
+                False, f"sent nothing, so {which} stays: the shell's line is {line.state} ({screen.describe()!r})"
+            )
+        mark = len(transcript)
         child.sendline(WebTerminal.LEAVE_COMMAND)
-        text = _read_until(child, lambda t: re.search(rf"^{WebTerminal.LEAVE_KEPT}\s*$",
-                                                       ocr.strip_ansi(t), re.MULTILINE) is not None,
-                           timeout, quiet=0.2)
-        if re.search(rf"^{WebTerminal.LEAVE_KEPT}\s*$", ocr.strip_ansi(text), re.MULTILINE):
-            return "kept its shell: not a tmux window of this login's own"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                transcript += child.read_nonblocking(size=4096, timeout=0.5)
+            except pexpect.TIMEOUT:
+                pass
+            except pexpect.EOF:
+                return Leaving(True, f"exited {which}; the connection closed")
+            if re.search(rf"^{WebTerminal.LEAVE_KEPT}\s*$", ocr.strip_ansi(transcript[mark:]), re.MULTILINE):
+                return Leaving(False, f"kept {which}: the guard found it is not this login's own")
+            if window is not None:
+                now = text_status_row(screen_of(transcript))
+                if now is not None and current_window(now) is not None and not lists_window(now, window):
+                    return Leaving(True, f"closed {which}; tmux's bar now reads {now.strip()!r}")
         if not child.isalive():
-            return "exited its shell; the connection closed"
-    except Exception as exc:  # noqa: BLE001 - leaving is reported, never failed on
-        return f"could not leave the shell: {exc!r}"
-    return (
-        f"typed the guarded exit and saw no {WebTerminal.LEAVE_KEPT!r} within {timeout:.0f} s, "
-        "so its window should be closed"
-    )
+            return Leaving(True, f"exited {which}; the connection closed")
+        return Leaving(
+            False,
+            f"sent the guarded exit, but after {timeout:.0f} s {which} is still there; "
+            f"the terminal shows {screen_of(transcript).describe()!r}",
+        )
+    except Exception as exc:  # noqa: BLE001 - reported to the caller, which fails on it
+        return Leaving(False, f"could not leave the shell: {exc!r}")
 
 
 def printed_command_argv(command: str) -> list[str]:
@@ -135,26 +178,27 @@ def banner_from(printed: str) -> str:
     return "\n".join(line.strip() for line in text.splitlines() if line.strip())
 
 
-def refuse_if_line_busy(login_text: str) -> None:
+def refuse_if_line_busy(screen: TextScreen) -> None:
     """Send nothing unless the shell's line is free: TerminalBusy for a visitor, TerminalLost for a fault.
 
-    The ssh login may attach to a tmux session other visitors share, so
-    `sendline` would append to their half-typed command and press Enter on
-    it. What tmux painted on attaching shows the line. No visible prompt
-    line is left to the caller, which has already looked for a prompt.
+    The ssh login may attach to a tmux session others share, so `sendline`
+    could append to someone's half-typed command and press Enter on it. The
+    login's screen, rebuilt as text (screen_of), shows the line exactly. No
+    visible prompt line is left to the caller, which has already looked for a
+    prompt.
     """
-    line = read_shell_line(login_text)
+    line = read_text_screen(screen)
     if line.state == "busy":
-        raise TerminalBusy(WebTerminal.busy_reason(line.text, login_text))
+        raise TerminalBusy(WebTerminal.busy_reason(line.text, screen.describe()))
     if line.state in ("broken", "unknown"):
         raise TerminalLost(
             f"nothing was sent: the shell's line is {line.state} ({line.text!r}); "
-            f"the login painted {ocr.normalise(login_text)[-300:]!r}"
+            f"the login shows {screen.describe()!r}"
         )
 
 
 def _read_until(child, done, timeout: float, quiet: float = 1.0) -> str:
-    """Read from the pty until `done(text)` holds and the output has settled.
+    """Read from the pty until `done(text)` holds and the output has settled; `text` is what was read, as sent.
 
     tmux repaints its status line constantly, so "no more output" never quite
     arrives; settling on the *predicate* holding across a quiet interval is
@@ -170,7 +214,7 @@ def _read_until(child, done, timeout: float, quiet: float = 1.0) -> str:
             pass
         except pexpect.EOF:
             break
-        if done(ocr.strip_ansi(text)):
+        if done(text):
             satisfied_since = satisfied_since or time.monotonic()
             if time.monotonic() - satisfied_since >= quiet:
                 return text
@@ -200,7 +244,7 @@ def log_in_with_the_printed_command(
     argv = printed_command_argv(command)
     argv[1:1] = VISITOR_OPTIONS + ["-o", f"UserKnownHostsFile={known_hosts}"]
     known_hosts.parent.mkdir(parents=True, exist_ok=True)
-    child = pexpect.spawn(argv[0], argv[1:], encoding="utf-8", timeout=timeout, dimensions=(40, 120))
+    child = pexpect.spawn(argv[0], argv[1:], encoding="utf-8", timeout=timeout, dimensions=PTY_SIZE)
     transcript = ""
     try:
         # A person first sees either the host-key question or the banner and
@@ -227,25 +271,35 @@ def log_in_with_the_printed_command(
             raise SshNoBannerPassword(f"the login banner does not contain a password; it read {banner!r}")
         child.sendline(password)
 
-        text = _read_until(child, lambda t: at_a_prompt(t, prompt), timeout)
+        # Until a prompt line is on the screen, free or not: the screen, not the
+        # byte stream, because tmux paints its bar around and after the prompt.
+        so_far = transcript
+        text = _read_until(child, lambda t: read_text_screen(screen_of(so_far + t)).state != "none", timeout)
         transcript += text
-        # A prompt line with someone's text after it never matches at_a_prompt,
-        # so this has to be told apart from "no shell" first: that is a visitor.
-        refuse_if_line_busy(ocr.strip_ansi(text))
-        if not at_a_prompt(ocr.strip_ansi(text), prompt):
-            raise SshFailed(f"no shell prompt after typing the banner's password; saw {ocr.normalise(text)!r}")
+        # A prompt line with someone's text after it is a visitor, told apart from "no shell" first.
+        refuse_if_line_busy(screen_of(transcript))
+        if read_text_screen(screen_of(transcript)).state != "free":
+            raise SshFailed(
+                "no shell prompt after typing the banner's password; "
+                f"the login shows {screen_of(transcript).describe()!r}"
+            )
 
         outputs: dict[str, str] = {}
         for cmd in commands:
             child.sendline(cmd)
-            text = _read_until(child, lambda t, c=cmd: c in t and at_a_prompt(t.split(c, 1)[-1], prompt), timeout)
+            so_far = transcript
+            text = _read_until(
+                child,
+                lambda t, c=cmd: c in ocr.strip_ansi(t) and read_text_screen(screen_of(so_far + t)).state == "free",
+                timeout,
+            )
             transcript += text
             after_echo = ocr.strip_ansi(text).split(cmd, 1)[-1]
             outputs[cmd] = strip_prompt_and_echo(after_echo, cmd, prompt)
         # Our own commands are back at a prompt, so the line is ours and free.
-        left = leave_shell(child)
-        print(f"[e2e] the ssh login {left}")
-        return SshLogin(
+        left = leave_shell(child, transcript)
+        print(f"[e2e] the ssh login {left.said}")
+        login = SshLogin(
             command=command, banner=banner, password=password, outputs=outputs, transcript=transcript, left=left
         )
     finally:
@@ -253,3 +307,6 @@ def log_in_with_the_printed_command(
         # shared tmux window); leave_shell's guarded one ends only this
         # login's own, so its window does not stay behind.
         child.close(force=True)
+    if not login.left.closed:
+        raise WindowLeftBehind(f"the ssh login left its window behind on the board: {login.left.said}")
+    return login

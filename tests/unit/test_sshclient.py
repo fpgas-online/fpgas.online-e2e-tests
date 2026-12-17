@@ -46,24 +46,37 @@ def test_an_empty_banner_is_empty():
     assert banner_from("pi@ps1.fpgas.online's password:") == ""
 
 
-def test_an_empty_prompt_line_after_login_is_free():
-    from e2e.sshclient import refuse_if_line_busy
+def _bar(text):
+    """tmux's status line as tmux draws it on the login's pty: the last row, painted, the cursor kept."""
+    rows, cols = sshclient.PTY_SIZE
+    return f"\x1b7\x1b[{rows};1H\x1b[30;42m{text.ljust(cols)}\x1b[0m\x1b8"
 
-    refuse_if_line_busy("Last login: Sat Sep 12 from 10.21.0.1\r\n06:25:33 pi@pi2:~/Demos $ \r\n")
+
+BAR = _bar("[default-10:h- 1:bash*                       pi7 03:29AM")
+BAR_AFTER = _bar("[default-10:h*                              pi7 03:29AM")
+
+
+def test_an_empty_prompt_line_after_login_is_free():
+    from e2e.sshclient import refuse_if_line_busy, screen_of
+
+    refuse_if_line_busy(screen_of("Last login: Sat Sep 12 from 10.21.0.1\r\n06:25:33 pi@pi2:~/Demos $ " + BAR))
 
 
 def test_a_half_typed_command_after_login_is_refused_before_anything_is_sent():
-    from e2e.sshclient import refuse_if_line_busy
+    from e2e.sshclient import refuse_if_line_busy, screen_of
     from e2e.terminal import TerminalBusy
 
     with pytest.raises(TerminalBusy, match="sudo apt install pipx"):
-        refuse_if_line_busy("06:25:33 pi@pi2:~/Demos $ sudo apt install pipx\r\n")
+        refuse_if_line_busy(screen_of("06:25:33 pi@pi2:~/Demos $ sudo apt install pipx"))
 
 
 class _FakeChild:
-    """A pexpect child that is a shell behind ssh: `login_screen` is what tmux paints after the password."""
+    """A pexpect child that is a shell behind ssh: `login_screen` is what the login paints after the password.
 
-    def __init__(self, login_screen, on_leave=None, alive=True):
+    on_leave: what the board sends after the guarded exit's echo; alive=False: the connection ends on it.
+    """
+
+    def __init__(self, login_screen, on_leave="", alive=True):
         self.login_screen = login_screen
         self.on_leave, self.alive = on_leave, alive
         self.sent = []
@@ -80,15 +93,17 @@ class _FakeChild:
             self.pending.append(self.login_screen)
         elif line == "hostname":
             self.pending.append("hostname\r\npi7\r\n03:30:00 pi@pi7:~ $ ")
-        elif line == sshclient.WebTerminal.LEAVE_COMMAND and self.on_leave:
+        elif line == sshclient.WebTerminal.LEAVE_COMMAND:
             self.pending.append(line + "\r\n" + self.on_leave)
 
     def isalive(self):
-        return self.alive
+        return self.alive or sshclient.WebTerminal.LEAVE_COMMAND not in self.sent
 
     def read_nonblocking(self, size=4096, timeout=0.5):
         if self.pending:
             return self.pending.pop(0)
+        if not self.isalive():
+            raise sshclient.pexpect.EOF("the connection closed")
         raise sshclient.pexpect.TIMEOUT("nothing more")
 
     def close(self, force=False):
@@ -104,31 +119,41 @@ def _login(monkeypatch, tmp_path, login_screen, **child_args):
     return child, result
 
 
-def test_login_sends_the_command_when_the_line_is_free(monkeypatch, tmp_path):
-    child, result = _login(monkeypatch, tmp_path, "Last login: Sat\r\n03:29:00 pi@pi7:~ $ \r\n")
+def test_login_sends_the_command_and_closes_its_window(monkeypatch, tmp_path):
+    child, result = _login(monkeypatch, tmp_path, "Last login: Sat\r\n03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
     assert child.sent == ["ship7ohT", "hostname", sshclient.WebTerminal.LEAVE_COMMAND]
     assert result.outputs["hostname"] == "pi7"
-    assert result.left.startswith("typed the guarded exit")
-
-
-def test_a_login_that_is_not_its_own_tmux_window_keeps_its_shell(monkeypatch, tmp_path):
-    """The marker on a line of its own, not inside the echoed command, means the guard kept the shell."""
-    child, result = _login(
-        monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ \r\n", on_leave="e2e-kept-its-shell\r\n03:31:00 pi@pi7:~ $ "
-    )
-    assert result.left.startswith("kept its shell")
+    assert result.left.closed and result.left.said.startswith("closed window 1")
 
 
 def test_a_login_without_tmux_ends_with_the_connection(monkeypatch, tmp_path):
-    child, result = _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ \r\n", alive=False)
-    assert result.left == "exited its shell; the connection closed"
+    child, result = _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ ", alive=False)
+    assert result.left == (True, "exited its shell (no tmux); the connection closed")
+
+
+def test_a_login_that_is_not_its_own_tmux_window_fails_and_says_it_was_kept(monkeypatch, tmp_path):
+    """The marker on a line of its own, not inside the echoed command, means the guard kept the shell."""
+    from e2e.terminal import WindowLeftBehind
+
+    with pytest.raises(WindowLeftBehind, match="kept window 1"):
+        _login(
+            monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ " + BAR, on_leave="e2e-kept-its-shell\r\n03:31:00 pi@pi7:~ $ "
+        )
+
+
+def test_a_login_whose_window_is_still_listed_fails(monkeypatch, tmp_path):
+    """Typed and hoped is not closed: the bar still lists the window, so the test fails, saying so."""
+    from e2e.terminal import WindowLeftBehind
+
+    with pytest.raises(WindowLeftBehind, match="window 1 is still there"):
+        _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ " + BAR)
 
 
 def test_login_checks_the_line_before_its_first_sendline(monkeypatch, tmp_path):
     """Delete the refuse_if_line_busy call in log_in_with_the_printed_command and this fails."""
     from e2e.terminal import TerminalBusy
 
-    child = _FakeChild("Last login: Sat\r\n03:29:00 pi@pi7:~ $ sudo apt install pipx\r\n")
+    child = _FakeChild("Last login: Sat\r\n03:29:00 pi@pi7:~ $ sudo apt install pipx")
     monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
 
     with pytest.raises(TerminalBusy, match="a visitor is using the terminal: 'sudo apt install pipx'"):

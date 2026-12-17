@@ -370,7 +370,9 @@ class Page:
 
 class Terminal:
     def wait_for_prompt(self, timeout=60): pass
-    def leave(self): return "left its shell (fake)"
+    def leave(self):
+        from e2e.terminal import Leaving
+        return Leaving(True, "closed its window (fake)")
 
 
 class Camera:
