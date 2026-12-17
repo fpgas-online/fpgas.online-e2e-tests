@@ -1,9 +1,13 @@
 name: unit
-# The unit tests on every push and pull request: they need no board and no
-# site. The e2e workflow runs them too, before its live tests.
+# The unit tests on every pull request and every push to main: they need no
+# board and no site. The e2e workflow runs them too, before its live tests.
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   unit:
