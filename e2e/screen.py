@@ -20,6 +20,8 @@ The emulator is pyte (pure Python, LGPL-3.0, used unmodified as a library).
 from __future__ import annotations
 
 import base64
+import functools
+import inspect
 import json
 from typing import NamedTuple
 
@@ -51,17 +53,72 @@ class TextScreen(NamedTuple):
 
 
 class _Screen(pyte.Screen):
-    """pyte's screen, for a mirror that only looks.
+    """pyte's screen, for a mirror that only looks, with what pyte 0.8.2 lacks for tmux.
 
-    tmux asks the terminal questions (device status, `CSI ? 6 n` among them).
-    The page's xterm answers them; the mirror must not, and pyte 0.8.2 even
-    calls its handler with a `private` argument it does not accept, raising
-    TypeError mid-stream. A query changes nothing on the screen, so it is
-    ignored here.
+    - tmux asks the terminal questions (device status `CSI ? 6 n`, device
+      attributes `CSI c`). The page's xterm answers them; the mirror must
+      not. A query changes nothing on the screen, so it is ignored, with any
+      parameters.
+    - pyte passes a `private` argument for every `CSI ? ...` sequence, and
+      most of its handlers do not take one: TypeError mid-frame, the rest of
+      the frame lost. A private form is a different sequence from the public
+      one of the same letter (`CSI ? r` restores modes, `CSI r` sets the
+      scroll region), so a handler that has no private form ignores it
+      (wrapped below the class).
+    - pyte does not scroll the region for SU and SD (`CSI n S`, `CSI n T`),
+      which tmux sends: after `clear` the mirror kept the old rows. They are
+      implemented here and mapped in _Stream.
     """
 
     def report_device_status(self, *args, **kwargs) -> None:
         pass
+
+    def report_device_attributes(self, *args, **kwargs) -> None:
+        pass
+
+    def scroll_up(self, count: int | None = None, **_private) -> None:
+        """SU: the lines in the scroll region move up `count`; blank lines come in at its bottom. The cursor stays."""
+        top, bottom = self.margins or pyte.screens.Margins(0, self.lines - 1)
+        count = min(max(count or 1, 1), bottom - top + 1)
+        for y in range(top, bottom + 1):
+            if y + count <= bottom:
+                self.buffer[y] = self.buffer[y + count]
+            else:
+                self.buffer.pop(y, None)
+        self.dirty.update(range(self.lines))
+
+    def scroll_down(self, count: int | None = None, **_private) -> None:
+        """SD: the lines in the scroll region move down `count`; blank lines come in at its top. The cursor stays."""
+        top, bottom = self.margins or pyte.screens.Margins(0, self.lines - 1)
+        count = min(max(count or 1, 1), bottom - top + 1)
+        for y in range(bottom, top - 1, -1):
+            if y - count >= top:
+                self.buffer[y] = self.buffer[y - count]
+            else:
+                self.buffer.pop(y, None)
+        self.dirty.update(range(self.lines))
+
+
+def _without_private_form(handler):
+    """A handler that applies its sequence and ignores the sequence's private (`CSI ? ...`) form."""
+
+    @functools.wraps(handler)
+    def handle(self, *params, private: bool = False):
+        if not private:
+            handler(self, *params)
+
+    return handle
+
+
+for _name in set(pyte.ByteStream.csi.values()):
+    _handler = getattr(_Screen, _name)
+    _takes = inspect.signature(_handler).parameters
+    if "private" not in _takes and not any(p.kind is p.VAR_KEYWORD for p in _takes.values()):
+        setattr(_Screen, _name, _without_private_form(_handler))
+
+
+class _Stream(pyte.ByteStream):
+    csi = {**pyte.ByteStream.csi, "S": "scroll_up", "T": "scroll_down"}
 
 
 class ScreenMirror:
@@ -69,7 +126,7 @@ class ScreenMirror:
 
     def __init__(self, cols: int = FIRST_SIZE[0], rows: int = FIRST_SIZE[1]):
         self._screen = _Screen(cols, rows)
-        self._stream = pyte.ByteStream(self._screen)
+        self._stream = _Stream(self._screen)
 
     def received(self, payload: bytes | str) -> None:
         """Bytes the server sent to the terminal."""
