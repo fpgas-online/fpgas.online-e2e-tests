@@ -20,7 +20,7 @@ A board with a camera is picked before one without.
 On the picked board the scheduled run does four things:
 
 - It opens the board's page and waits for the camera: a live picture, shown by the burned-in clock advancing. If the
-  player is stuck, it presses the page's own "reset video player" button first.
+  player is stuck, it presses the page's "Restart the video" button first.
 - It measures the camera and the web terminal: each must be at least 300 px high in a 1280 by 900 window.
 - It types `hostname` and `uptime -p` into the web terminal. The first answer must name the board the page says it is.
 - It logs in with the ssh command the page prints, using the password from the login banner, and runs `hostname`.
@@ -58,11 +58,11 @@ the other's issue. A run that broke before testing, with failed unit tests or a 
 at every site. A run that tested a site and passed closes that site's issue, whether it was scheduled or started by
 hand.
 
-An open issue gets at most one comment a day for the same reason. An alarm that fires again reopens its old issue
+An open site issue gets at most one comment a day for the same reason; the stale-schedule issue gets one when the newest scheduled run changes. An alarm that fires again reopens its old issue
 and adds a comment. The `ps1` issue says that site has its own operator and that the issue only records what the test
 sees. The stale-schedule threshold is 24 hours because GitHub's gaps are often longer than 12; the alarm is for a schedule
 that has died, not one that is late. Why it was built:
-[fpgas.online-e2e-tests issue 33: GitHub started no scheduled run for 18 hours and nothing told anyone](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/33).
+[fpgas.online-e2e-tests issue 33: no scheduled run started for 26 hours and nothing told anyone](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/33).
 
 An example of an open alarm is
 [fpgas.online-e2e-tests issue 40: the browser test failed at ps1 in the run of 16 Dec 2026](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/40).
@@ -71,7 +71,7 @@ An example of an open alarm is
 
 The alarm opens an issue and sets nothing else: no assignee, no label, no mention. Whoever watches the repository
 fpgas-online/fpgas.online-e2e-tests on GitHub gets GitHub's usual notification for a new issue or comment. Each
-site's `/management/` page also shows "Browser test: stopped" when the result it reads is too old.
+site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 6 hours, which, with the gaps above, is often.
 
 ## Running it by hand
 
@@ -79,7 +79,7 @@ site's `/management/` page also shows "Browser test: stopped" when the result it
   Its inputs choose the site, the board (`boards`), the seed, and an audit of every board.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
-- To see what the alarm would do without changing any issue:
+- To see what the alarm would do without changing any issue, with `gh` logged in:
   `GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run`.
 
 Run the suite only by hand against a site you may test: it uses the live boards that visitors share.
