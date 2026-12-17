@@ -480,6 +480,8 @@ def test_read_shell_line_state(screen, state):
         "[3] 0:h- 1:bash*   pi-sw2-p46 O8:BZPM",  # O for 0, B for 8, Z for 2
         "[3] 0:h- 1:bash*   pi-sw2-p46 |0:50PM",  # | for 1
         "[3] 0:h   pi-sw2-p46 10:50PM",  # one window only
+        "[default-10] 0:h- 1:bash*   pi-sw2-p47 12:25pm",  # the shared session since deploy 52, read exactly
+        "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm",  # as OCR read it in run 50051855975
     ],
 )
 def test_the_last_row_is_recognised_as_a_status_line_by_shape(status):
@@ -696,3 +698,49 @@ def test_reset_keeps_a_connection_the_page_already_opened_again():
     term.reset()
 
     assert term._socket is new
+
+
+# The end of the screen in scheduled run 50051855975 (17 Dec 2026, pi-sw2-p47),
+# where the web terminal had joined the shared tmux session: the login banner,
+# the prompt, and tmux's status line as OCR read it ("default" as "detault",
+# "] " dropped). The old pattern did not know the status line, took it for
+# text under the prompt, and failed the test with "the shell's line is unknown".
+RUN_50051855975 = (
+    "Serial Number: 4af242d0\n"
+    "Linux pi-sw2-p47 6.12.119+rpt-rpi-v8 #1 SMP PREEMPT Debian 1:6.12.119-1+rpt1 (2026-11-27) aarch64 GNU/Linux\n"
+    "No LSB modules are available.\n"
+    "Description: | Raspbian GNU/Linux 12 (bookworm)\n"
+    "Codename: bookworm\n"
+    "12:25:18 pi@pi-sw2-p47:~ $\n"
+    "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
+)
+
+
+def test_the_screen_of_run_50051855975_is_a_free_shell_line():
+    assert read_shell_line(RUN_50051855975).state == "free"
+
+
+def test_typing_proceeds_on_the_screen_of_run_50051855975():
+    page, term = _ready_terminal(RUN_50051855975)
+
+    term.run("hostname", settle=0)
+
+    assert page.keyboard.pressed == ["hostname", "Enter"]
+
+
+def test_a_status_line_with_no_prompt_above_it_is_not_a_shell():
+    """Only tmux's status line on screen, no prompt: a dead terminal, typing nothing."""
+    screen = "[detault-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
+    assert read_shell_line(screen).state == "none"
+    page, term = _ready_terminal(screen)
+
+    with pytest.raises(TerminalLost):
+        term.run("hostname", settle=0)
+
+    assert page.keyboard.pressed == []
+
+
+def test_a_word_like_default_that_is_not_it_is_not_a_session():
+    """Only the one f-for-t misread is forgiven: another word with a number is text under the prompt."""
+    screen = PROMPT + "[]\n[detail-10:h- 1:bash* pi-sw2-p47 12:25pm\n"
+    assert read_shell_line(screen).state == "unknown"

@@ -124,14 +124,17 @@ CURSOR_LOOKS = 4
 # l I | for 1, S for 5, B for 8, Z for 2), all tolerated here.
 _DIGIT = r"[\dOoIl|SsBZz]"
 _CLOCK = rf"{_DIGIT}{{1,2}}\s*[:.;]\s*{_DIGIT}{{2}}\s*(?:[APap][MmNn])?[\s|\]_]*"
-# The session is a NUMBER (tmux's default session name; the older captures
-# are "default-<number>"), so "[exited]" or a word is not one. A window name
+# The session is a NUMBER (tmux's default session name) or "default-<number>"
+# (tmux 3.x names a login's grouped session that way: the older captures, and
+# every Pi since deploy 52 on 17 Dec 2026). OCR has read "default" as
+# "detault" (run 50051855975), so the f may be a t. "[exited]" or another word
+# is not a session. A window name
 # has a letter in it ("h", "bash"): "0:30" is a time, not a window.
 # Without a bracket or the "default-" prefix it needs a real digit, because a
 # word made only of lookalike letters ("Boss", "Isis") is not a number.
 _SESSION = (
     rf"(?:[\[(|]{_DIGIT}{{1,4}}[\])|]?"
-    rf"|[\[(|]?default-{_DIGIT}{{1,4}}[\])|]?"
+    rf"|[\[(|]?de[ft]ault-{_DIGIT}{{1,4}}[\])|]?"
     rf"|(?=[\dOoIl|SsBZz]{{0,3}}\d){_DIGIT}{{1,4}}[\])|]?)"
 )
 _WINDOW = r"[\dOoIl|]\s*:\s*(?=[\w.-]*[A-Za-z])[\w.-]+[*#!~MZ-]?"
