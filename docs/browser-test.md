@@ -1,0 +1,98 @@
+---
+type: explanation
+owner: fpgas.online-e2e-tests maintainers
+reader: a developer or site admin who wants to know what the automatic browser test checks and what its alarm means
+review: 2027-01-17
+---
+
+# The browser test and its alarm
+
+This page says what the automatic browser test checks at each site, how often it really runs, and what opens and
+closes its alarm issues. It also lists what the test does not check. How to run the suite and how it avoids
+disturbing visitors are in the [README](../README.md); the planned tests are in the [roadmap](ROADMAP.md).
+
+## What is tested
+
+The suite is `tests/shared`. It runs once per site, against `welland` and `ps1`, the two sites in `e2e/site.py`. At each
+site it opens the index page, picks one board at random, and drives its page in Google Chrome as a visitor would.
+A board with a camera is picked before one without.
+
+On the picked board the scheduled run does four things:
+
+- It opens the board's page and waits for the camera: a live picture, shown by the burned-in clock advancing. If the
+  player is stuck, it presses the page's "Restart the video" button first.
+- It measures the camera and the web terminal: each must be at least 300 px high in a 1280 by 900 window.
+- It types `hostname` and `uptime -p` into the web terminal. The first answer must name the board the page says it is.
+- It logs in with the ssh command the page prints, using the password from the login banner, and runs `hostname`.
+  The answer must name the same board.
+
+A site passes when every one of these holds. A test never passes on what the page says about itself alone: it must also
+record something observed outside the web application, such as the camera picture or the Pi's own answer.
+A visitor typing in the shared terminal makes the test skip, which counts as a pass for the job; the skip reason
+quotes the screen it saw.
+
+## How often it runs
+
+The schedule asks for a run every two hours. A scheduled run tests only if the last scheduled run that tested
+started five or more hours earlier. GitHub starts far fewer scheduled runs than that asks for.
+
+Measured on 17 Dec 2026 from the Actions API, over the scheduled runs from 5 Nov to 16 Dec 2026: the median gap
+between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. The gaps over 24 hours were 25.3 and 34.8
+hours. The table and the method are in
+[fpgas.online-e2e-tests issue 38: GitHub starts the two-hourly schedule about 2.4 times a day, so the browser test runs about every 9 hours, not 6](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/38).
+The same issue records that on 16 Dec 2026 none of the first three hourly slots of the alarm workflow started.
+
+## What opens and closes an alarm
+
+A second workflow, `alarm.yml`, runs on its own hourly cron and keeps three issues true. It reads the runs of
+`e2e.yml` on `main`; runs of other branches never count.
+
+| Issue title | Opens when | Closes when |
+|---|---|---|
+| `welland: the browser test failed` | the newest finished run that tested welland failed there | a run passes at welland |
+| `ps1: the browser test failed` | the newest finished run that tested ps1 failed there | a run passes at ps1 |
+| `no scheduled browser test has started for 24 hours` | the newest scheduled run is more than 24 hours old, or there is none | a scheduled run starts |
+
+Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
+the other's issue. A run that broke before testing, with failed unit tests or a failed plan job, counts as a failure
+at every site. A run that tested a site and passed closes that site's issue, whether it was scheduled or started by
+hand.
+
+An open site issue gets at most one comment a day for the same reason; the stale-schedule issue gets one when the newest scheduled run changes. An alarm that fires again reopens its old issue
+and adds a comment. The `ps1` issue says that site has its own operator and that the issue only records what the test
+sees. The stale-schedule threshold is 24 hours because GitHub's gaps are often longer than 12; the alarm is for a schedule
+that has died, not one that is late. Why it was built:
+[fpgas.online-e2e-tests issue 33: no scheduled run started for 26 hours and nothing told anyone](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/33).
+
+An example of an open alarm is
+[fpgas.online-e2e-tests issue 40: the browser test failed at ps1 in the run of 16 Dec 2026](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/40).
+
+## Who is told
+
+The alarm opens an issue and sets nothing else: no assignee, no label, no mention. Whoever watches the repository
+fpgas-online/fpgas.online-e2e-tests on GitHub gets GitHub's usual notification for a new issue or comment. Each
+site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 6 hours, which, with the gaps above, is often.
+
+## Running it by hand
+
+- In GitHub, open the Actions tab, pick the `e2e` workflow and use "Run workflow". A dispatched run always tests.
+  Its inputs choose the site, the board (`boards`), the seed, and an audit of every board.
+- On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
+  the packages to install.
+- To see what the alarm would do without changing any issue, with `gh` logged in:
+  `GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run`.
+
+Run the suite only by hand against a site you may test: it uses the live boards that visitors share.
+
+## What nothing tests
+
+- **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
+  skipped unless `--disruptive` is given with named boards. The scheduled workflow never passes it.
+- **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way.
+- **The Tiny Tapeout Commander page.** `tinytapeout.fpgas.online` is not among the sites in `e2e/site.py`, and
+  `tests/tinytapeout` holds only a README that says it is not implemented.
+- **Page contents beyond the camera, terminal and ssh.** The board page's heading, "Check PoE" and the other
+  buttons are checked only in the audit, which runs by hand, or not at all.
+- **ssh over IPv6.** The test is skipped on GitHub's hosted runners, which have no IPv6 route, and is skipped at ps1.
+- **All the boards.** One board per site is tested per run; the audit covers every board but runs by hand only.
+- **A schedule GitHub stops altogether.** The alarm is itself scheduled, so it stops with it.

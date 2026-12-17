@@ -50,7 +50,8 @@ activity in the repository. Each site's `/management/` page then reads
     gh workflow enable e2e.yml --repo fpgas-online/fpgas.online-e2e-tests
 
 The workflow asks to run every two hours and tests when the last test is five
-or more hours old; GitHub starts it less often, so tests can be 10 to 20 hours
+or more hours old; GitHub starts it less often (see [The browser test and its alarm](docs/browser-test.md), which has the
+measurement), so tests can be many hours
 apart. Each runs on one randomly chosen board per site, and
 it never power-cycles or reprograms a board unattended. Tests marked
 `@pytest.mark.disruptive` are skipped unless `--disruptive` is given (one hook
@@ -276,7 +277,8 @@ the failure and its reason as it always did.
 
 ## What it tests
 
-See [docs/ROADMAP.md](docs/ROADMAP.md).
+See [The browser test and its alarm](docs/browser-test.md) for what the scheduled test checks, how often it runs and what
+its alarm issues mean, and [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
 
 These tests run against the **live production** service. Without
 `--disruptive` their side effects are the small ones listed under "What runs
