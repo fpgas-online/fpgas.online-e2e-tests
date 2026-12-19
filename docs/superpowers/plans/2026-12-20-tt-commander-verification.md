@@ -39,8 +39,13 @@ and fpgas.online-tt `src/fpgas_tt/bridge.py`:
   - If the board stays silent for about 3 s, it soft-resets it, "which is not undone".
   - Then it enters the raw REPL and sends its control script, `read_rom()` and the state reads.
   - A visitor on the board at that moment loses their running program, or their REPL session.
-- **Some controls write files on the board:** `writeConfig` sends `write_config(...)`; `factorySetup` sends
-  `run_factory_test()`. `bootloader` (`machine.bootloader()`) is an admin control.
+- **Some controls change the board itself.**
+  - `writeConfig` sends `write_config(...)`, which by its name writes the board's stored configuration. It is not
+    defined in the Commander's own `ttcontrol.py`, so this plan treats it as a file write.
+  - `factorySetup` sends `run_factory_test()`.
+  - `bootloader` sends `machine.bootloader()`, an admin control.
+- **`select_design` is not a file write.** In `ttcontrol.py` it enables the design's mux address and sets the clock
+  (`tt.shuttle[design].enable()`), and opens no file.
   - **No code of ours writes, replaces or deletes a file on a Tiny Tapeout demo board** (Tim, 5 October 2026). The test
     never presses these, and a guard (below) fails the run if anything sends them.
 - **On an `fpga` board, selecting a design goes through the Pi daemon's API.** The daemon streams the bitstream into
@@ -84,7 +89,8 @@ On a schedule, but only on an idle board.
      (`/api/board/<slug>/designs`).
 3. **The test presses nothing in the Commander.** It closes the page, and `status.json` must show the client gone.
 4. **Recorded and reported:**
-   - whether `start()` had to soft-reset the board (the Commander logs it);
+   - whether `start()` had to soft-reset the board. The Commander does not log that, but the guard's frame record
+     shows it: `softReset()` sends `\x03\x03\x02` and then a lone `\x04`;
    - how long the connection took.
    - A reset is not a failure, but a board that needs one on every run is reported.
 
@@ -110,7 +116,7 @@ Needs the coordinator's permission for each board and time, like the upload plan
   - put back the design that was running.
   - The `.bin` upload form (its 256 KiB cap, 16-file eviction) belongs here, with the upload plan's gates.
 - **`asic` board:**
-  - select a design: `select_design`, which is held in the RP2040's memory, not a file;
+  - select a design with `select_design`, which only enables a mux address (see above);
   - check `uo_out` with the Commander's monitor;
   - put back the design the board ran before.
   - Never the "write config" control.
