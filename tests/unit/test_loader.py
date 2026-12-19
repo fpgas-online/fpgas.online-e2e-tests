@@ -1,0 +1,70 @@
+from e2e.loader import done_bit, loaded
+
+# Recorded: ps1 pi9's Arty, docs/audits/2026-09-14-ps1-pi9.md.
+RECORDED = (
+    "empty\nJtag frequency : requested 10.00MHz  -> real 10.00MHz \nOpen file DONE\nParse file DONE\nload program\n"
+    "Load SRAM: [===========================                       ] 53.00%\r"
+    "Load SRAM: [==================================================] 100.00%\nDone\n\nShift IR 35\n"
+    "ir: 1 isc_done 1 isc_ena 0 init 1 done 1"
+)
+
+
+def test_the_recorded_arty_load_says_done_1():
+    assert done_bit(RECORDED) == 1
+    assert loaded(RECORDED, 0) == (True, "exit status 0; done 1")
+
+
+def test_done_0_with_exit_status_0_is_not_a_load():
+    out = RECORDED.replace("init 1 done 1", "init 1 done 0")
+    assert done_bit(out) == 0
+    ok, detail = loaded(out, 0)
+    assert not ok
+    assert "done 0" in detail
+
+
+def test_a_missing_line_is_not_a_load():
+    out = RECORDED.split("Shift IR")[0]
+    assert done_bit(out) is None
+    ok, detail = loaded(out, 0)
+    assert not ok
+    assert "no `ir:" in detail
+
+
+def test_done_1_with_a_failing_exit_status_is_not_a_load():
+    assert not loaded(RECORDED, 1)[0]
+    assert not loaded(RECORDED, None)[0]
+
+
+def test_isc_done_1_alone_is_not_the_done_pin():
+    out = "ir: 1 isc_done 1 isc_ena 0 init 1 done 0\n"
+    assert done_bit(out) == 0
+
+
+def test_a_line_cut_by_a_terminal_escape_sequence_is_read_whole():
+    out = "Shift IR 35\r\nir: 1 isc_done 1 isc_ena 0 \x1b[?25l\x1b[24;1Hinit 1 done 1\r\n"
+    assert done_bit(out) == 1
+
+
+def test_a_line_split_by_a_newline_is_not_read():
+    out = "ir: 1 isc_done 1 isc_ena 0 \r\ninit 1 done 1\r\n"
+    assert done_bit(out) is None
+
+
+def test_the_prompt_after_the_line_does_not_matter():
+    assert done_bit(RECORDED + "\r\npi@pi9:~ $ ") == 1
+
+
+def test_the_last_load_in_the_output_counts():
+    out = "ir: 1 isc_done 1 isc_ena 0 init 1 done 1\nir: 1 isc_done 0 isc_ena 0 init 1 done 0\n"
+    assert done_bit(out) == 0
+
+
+def test_a_line_cut_off_after_isc_done_1_is_not_read():
+    # A loose match on "done 1" anywhere would take isc_done for the DONE pin here.
+    assert done_bit("ir: 1 isc_done 1 isc_ena 0 init 1\n") is None
+
+
+def test_only_a_whole_line_counts():
+    # The line has to be the loader's own, from its start to its end: not part of other text.
+    assert done_bit("xir: 1 isc_done 1 isc_ena 0 init 1 done 1\n") is None
+    assert done_bit("ir: 1 isc_done 1 isc_ena 0 init 1 done 1 and more\n") is None

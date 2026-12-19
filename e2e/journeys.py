@@ -17,7 +17,7 @@ import shlex
 import time
 from pathlib import Path
 
-from e2e import ipv6
+from e2e import ipv6, loader
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.session import BoardSession
@@ -567,10 +567,13 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
 
     programming = terminal.run(f"openFPGALoader {loader_args} {REMOTE}", timeout=180)
     status, detail = terminal.exit_status()
+    # Exit status 0 alone is not a load: openFPGALoader exits 0 with `done 0` when the FPGA did not configure
+    # (e2e.loader, from its source). The visitor's page says only `done 1` counts.
+    loaded_ok, loaded_detail = loader.loaded(programming.text, status)
     evidence.ground_truth(
         "openFPGALoader programmed the FPGA",
-        status == 0,
-        detail=f"exit status {status} ({detail}); output: {programming.text[-400:]!r}",
+        loaded_ok,
+        detail=f"{loaded_detail} ({detail}); output: {programming.text[-400:]!r}",
     )
 
     # The feed runs about a minute behind, so keep watching rather than
