@@ -143,13 +143,18 @@ It holds in every tier that opens a WebSocket. The test watches every frame the 
 
 **What it allows:**
 - the control bytes `start()` uses: `\x01`, `\x02`, `\x03\x03` and `\x04`;
-- the exact text of `ttcontrol.py` from the pinned bundle, whose hash Tier A checks;
-- the version question;
+- the exact text of the control script from the bundle this page loads, whose hash Tier A checks. The legacy bundle
+  has its own script;
+- the version question, with the newline before it;
 - `read_rom()` and `dump_state()`.
 
 Anything else fails the run and closes the page, Tier C's own commands included. For example, `select_design(...)` is
 allowed only in a Tier C run, with that run's arguments. The failure message names the command, and says so
 plainly when it is one of the known writes (`write_config`, `run_factory_test`, `machine.bootloader`).
+
+**The allowed set comes from the Phase 2 recording, not from this list alone.**
+- If a normal mount sends something more, the allow-list grows to include it, and each addition is reviewed.
+- Something more could be another state read, or a retry such as `enterRawRepl`'s `\x03\x03\x01`.
 
 **Unit tests prove the guard,** against recorded frames:
 - a normal `start()`, which must pass;
