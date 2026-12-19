@@ -17,7 +17,7 @@ import shlex
 import time
 from pathlib import Path
 
-from e2e import ipv6, loader
+from e2e import acorn, ipv6, loader, releasefixtures
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.session import BoardSession
@@ -411,10 +411,12 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
 # -- bitstream upload ---------------------------------------------------------
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
-# What this repo can load, by the FPGA type the site shows for the board:
-# (bitstream fixture, openFPGALoader arguments). A type absent from here has
-# no bitstream in this repo, and the upload is skipped (by the test) or marked
-# skipped (by the audit) rather than guessed at.
+# What this repo can load with one plain openFPGALoader command, by the FPGA
+# type the site shows for the board: (bitstream fixture, openFPGALoader
+# arguments). An Acorn is never here: it is loaded only by its own recipe
+# (e2e.acorn), with a release fixture (acorn_fixture_for). A type with neither
+# has no bitstream in this repo, and the upload is skipped (by the test) or
+# marked skipped (by the audit) rather than guessed at.
 LOADABLE = {
     "arty": (FIXTURES / "counter_test" / "top.bit", "-b arty"),
 }
@@ -501,8 +503,29 @@ def file_is_fresh(text: str, window: int = 600) -> tuple[bool, str]:
 
 
 def loadable_for(board) -> tuple[Path, str] | None:
-    """The bitstream and loader arguments for this board's FPGA type, or None."""
+    """The bitstream and loader arguments for a plain one-command load of this board's FPGA type, or None.
+
+    Always None for an Acorn, whatever LOADABLE holds: a plain load with the card on the PCIe bus reboots the host.
+    """
+    if board.fpga_type == "acorn":
+        return None
     return LOADABLE.get(board.fpga_type)
+
+
+def acorn_fixture_for(board) -> releasefixtures.ReleaseFixture | None:
+    """The release fixture the Acorn recipe loads, by the card the site names; None for anything else.
+
+    Only a CLE-215+ has one ("Acorn CLE-215+" on the board page, "Acorn (cle-215+)" on the index). The recipe still
+    checks the card itself before it loads anything (e2e.acorn.identify): the label is only what the site says.
+    """
+    if board.fpga_type != "acorn" or "cle-215+" not in board.fpga_board.lower():
+        return None
+    return releasefixtures.RELEASE_FIXTURES[("acorn", "cle-215p")]
+
+
+def can_upload(board) -> bool:
+    """Is there something to upload and a way to load it for this board: a plain load or the Acorn recipe?"""
+    return loadable_for(board) is not None or acorn_fixture_for(board) is not None
 
 
 def no_bitstream_reason(board) -> str:
@@ -511,6 +534,30 @@ def no_bitstream_reason(board) -> str:
         f"{board.hostname}: no bitstream fixture or loader command for FPGA type "
         f"{board.fpga_type!r} (the site shows {board.fpga_board!r})"
     )
+
+
+def _uploaded_file_landed(terminal, evidence: EvidenceLog, bitstream: Path, remote: str) -> None:
+    """After the form's answer: the file is on the Pi at the right size, and was written just now."""
+    terminal.reset()
+    try:
+        terminal.wait_for_prompt(timeout=45)
+    except TimeoutError as exc:
+        evidence.ground_truth("the web terminal works after the upload", False, detail=str(exc))
+
+    # The size alone does not prove THIS upload landed: the identical file
+    # from a previous run, or another user's, satisfies it just as well. A
+    # person checks the file is new, so ask when it was written too.
+    listing = terminal.run(f"ls -l {remote}")
+    shown, detail = listing.shows(str(bitstream.stat().st_size))
+    evidence.ground_truth("the bitstream really landed on the Pi at the right size", shown, detail=detail)
+
+    stamped = terminal.run(f"date +%s; stat -c %Y {remote}")
+    fresh, detail = file_is_fresh(stamped.text)
+    if fresh:
+        # The numbers came off the WebSocket; the mtime has to be on screen too.
+        fresh, shown = stamped.shows(detail.rsplit("mtime ", 1)[-1].rstrip(")"))
+        detail = f"{detail}; {shown}"
+    evidence.ground_truth("the file on the Pi was written just now, not left over from before", fresh, detail=detail)
 
 
 def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
@@ -524,7 +571,13 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     Known limitation: counter_test/top.bit is the same bitstream the "Blink
     LEDs" button loads, so the camera proves "the LEDs changed and are
     counting" but not "this upload is what is running".
+
+    An Acorn CLE-215+ goes through its own recipe instead (acorn_upload_programs_the_board), never the plain load.
     """
+    fixture = acorn_fixture_for(session.board)
+    if fixture is not None:
+        acorn_upload_programs_the_board(session, evidence, fixture)
+        return
     loadable = loadable_for(session.board)
     if loadable is None:
         raise ValueError(no_bitstream_reason(session.board))
@@ -544,26 +597,7 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     evidence.claim(
         "the upload form reports success, not an error", upload_succeeded(answer), detail=f"it showed: {answer[:400]!r}"
     )
-    terminal.reset()
-    try:
-        terminal.wait_for_prompt(timeout=45)
-    except TimeoutError as exc:
-        evidence.ground_truth("the web terminal works after the upload", False, detail=str(exc))
-
-    # The size alone does not prove THIS upload landed: the identical file
-    # from a previous run, or another user's, satisfies it just as well. A
-    # person checks the file is new, so ask when it was written too.
-    listing = terminal.run(f"ls -l {REMOTE}")
-    shown, detail = listing.shows(str(bitstream.stat().st_size))
-    evidence.ground_truth("the bitstream really landed on the Pi at the right size", shown, detail=detail)
-
-    stamped = terminal.run(f"date +%s; stat -c %Y {REMOTE}")
-    fresh, detail = file_is_fresh(stamped.text)
-    if fresh:
-        # The numbers came off the WebSocket; the mtime has to be on screen too.
-        fresh, shown = stamped.shows(detail.rsplit("mtime ", 1)[-1].rstrip(")"))
-        detail = f"{detail}; {shown}"
-    evidence.ground_truth("the file on the Pi was written just now, not left over from before", fresh, detail=detail)
+    _uploaded_file_landed(terminal, evidence, bitstream, REMOTE)
 
     programming = terminal.run(f"openFPGALoader {loader_args} {REMOTE}", timeout=180)
     status, detail = terminal.exit_status()
@@ -583,3 +617,42 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
 
     counting, detail = camera.keeps_changing(threshold=STILL_RUNNING)
     evidence.ground_truth("the design is visibly running, not frozen", counting, detail=detail)
+
+
+def acorn_upload_programs_the_board(
+    session: BoardSession, evidence: EvidenceLog, fixture: releasefixtures.ReleaseFixture
+) -> None:
+    """Can a person upload a design through the form and load it onto an Acorn CLE-215+, as the visitor's page says?
+
+    The recipe and its gates are e2e.acorn's. The claim is the site's answer to the upload. The ground truth is the
+    file on the Pi, `done 1` from openFPGALoader as the evidence that the load happened, and the design's PCI ID after
+    the rescan as the evidence that the card came back. The camera shows nothing here: the ready design is what a
+    converted card already runs from its flash. Raises e2e.acorn.CardNotEligible, having changed nothing, for a card
+    that is not a converted CLE-215+.
+    """
+    bitstream = releasefixtures.fetch(fixture)
+    page, terminal = session.page, session.terminal
+    try:
+        terminal.wait_for_prompt(timeout=45)
+    except TimeoutError as exc:
+        evidence.ground_truth("the web terminal works before the upload", False, detail=str(exc))
+
+    def upload() -> None:
+        page.set_input_files("#upform input[type=file]", str(bitstream))
+        answer = submit_upload(page)
+        evidence.claim(
+            "the upload form reports success, not an error",
+            upload_succeeded(answer),
+            detail=f"it showed: {answer[:400]!r}",
+        )
+        _uploaded_file_landed(terminal, evidence, bitstream, acorn.uploaded_path(fixture.asset))
+
+    acorn.load_through_the_terminal(
+        terminal,
+        evidence,
+        fixture.asset,
+        upload=upload,
+        # Asked immediately before the upload, and again immediately before the detach.
+        may_disrupt=lambda: require_may_disrupt(session),
+        wait=lambda seconds: page.wait_for_timeout(seconds * 1000),
+    )

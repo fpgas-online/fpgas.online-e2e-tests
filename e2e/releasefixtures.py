@@ -36,9 +36,10 @@ class FixtureHashMismatch(RuntimeError):
 
 # Keyed by (FPGA type, variant).
 #
-# NOT in journeys.LOADABLE, on purpose: the Acorn needs its recipe with gates (detach from the PCIe bus, gpiochip0,
-# load, rescan), and listing it there would let the existing journey try a plain `openFPGALoader` on an Acorn. The Arty
-# fixture stays the local file, fixtures/counter_test/top.bit.
+# NOT in journeys.LOADABLE, on purpose: the Acorn is loaded only by its recipe with gates (e2e.acorn: detach from the
+# PCIe bus, gpiochip0, load, rescan), which journeys.acorn_fixture_for hands this entry to. Listed there, it would let
+# the plain journey try a one-command `openFPGALoader` on an Acorn. The Arty fixture stays the local file,
+# fixtures/counter_test/top.bit.
 RELEASE_FIXTURES: dict[tuple[str, str], ReleaseFixture] = {
     # The design the docs call "the ready one", for a converted CLE-215+. Hash and size: line
     # "2cf44748...  acorn-cle-215p-sqrl_acorn.bit" of the SHA256SUMS asset of this tag, and the asset's size in the API.

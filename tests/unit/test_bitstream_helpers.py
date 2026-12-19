@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from e2e.board import Board
-from e2e.journeys import file_is_fresh, loadable_for
+from e2e.journeys import acorn_fixture_for, can_upload, file_is_fresh, loadable_for
 from e2e.site import parse_boards
 
 INDEX = Path(__file__).parents[2] / "fixtures" / "html" / "welland-fpgas-index-2026-10-04.html"
@@ -61,8 +61,9 @@ def test_an_arty_has_a_bitstream_and_loader_arguments():
     assert args == "-b arty"
 
 
-def test_the_acorns_the_site_offers_have_no_fixture_so_the_test_must_skip():
+def test_the_acorns_the_site_offers_go_through_their_recipe_never_the_plain_load():
     boards = parse_boards(INDEX.read_text())
     assert boards
     assert all(b.fpga_type == "acorn" for b in boards)
     assert all(loadable_for(b) is None for b in boards)
+    assert all(acorn_fixture_for(b) is not None and can_upload(b) for b in boards)

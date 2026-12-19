@@ -55,8 +55,12 @@ def test_the_acorn_entry_is_pinned_to_the_release_sums():
     assert fixture.size == 2281457
 
 
-def test_the_acorn_is_not_loadable_by_the_plain_journey_yet():
+def test_the_acorn_goes_through_its_own_recipe_never_the_plain_load():
     from e2e import journeys
+    from e2e.board import Board
 
+    acorn = Board("acorn-sycamore", 37, "Acorn CLE-215+")
     assert "acorn" not in journeys.LOADABLE
+    assert journeys.loadable_for(acorn) is None
+    assert journeys.acorn_fixture_for(acorn) == rf.RELEASE_FIXTURES[("acorn", "cle-215p")]
     assert all(len(sha) == 64 for sha in (f.sha256 for f in rf.RELEASE_FIXTURES.values()))
