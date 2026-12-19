@@ -12,7 +12,13 @@ printed nothing for the card's slot.
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import Callable
+
+from e2e import loader
+from e2e.evidence import EvidenceLog
+from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
 # fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "the board
@@ -182,3 +188,163 @@ def came_back(output: str) -> tuple[bool, str]:
     device = _slot_id(output)
     shown = " | ".join(_lines(output)) or "nothing"
     return device == DESIGN_ID, f"lspci shows {shown!r}"
+
+
+# -- the driver ------------------------------------------------------------------------------------------------------
+
+# load.md gives no delay between the rescan and the listing. The rescan enumerates the bus before it returns, so a
+# card whose link is up shows at once; the tries only cover a link that trains a little later. Five tries two seconds
+# apart: ten seconds in all, short enough that a card which is not coming back is reported at once.
+RESCAN_TRIES = 5
+RESCAN_INTERVAL = 2.0  # seconds
+LOAD_TIMEOUT = 180.0  # seconds: the same as the Arty load in e2e.journeys, as the plan gives; Phase 2 measures it
+
+OFF_THE_BUS = (
+    "the card is off the PCIe bus until a person resets it. Nothing more was done to it: no further rescan, no reset, "
+    "no power cycle"
+)
+
+
+class CardNotEligible(Exception):
+    """The card is not a converted CLE-215+, so nothing is loaded: a skip, not a failure. Nothing was changed."""
+
+
+def load_through_the_terminal(
+    terminal,
+    evidence: EvidenceLog,
+    name: str,
+    *,
+    upload: Callable[[], None],
+    may_disrupt: Callable[[], None],
+    wait: Callable[[float], None],
+) -> None:
+    """Load the file `name`, uploaded by `upload`, onto the board's Acorn: load.md's steps, with gates.
+
+    In order:
+      1. the card must be a converted CLE-215+ (`identify`), or CardNotEligible is raised and nothing is changed;
+      2. `may_disrupt()` (raises when the board must not be disrupted), then `upload()`, which uploads the file
+         through the page and checks that it landed;
+      3. gpiochip0 made the header's GPIO chip, as the include says, or stop. This comes before the detach, not after
+         it as on the page: it does not touch the card, and a stop here then leaves the card on the bus;
+      4. `may_disrupt()` again, the detach, and the GATE: `lspci` must list nothing at SLOT, or the loader is never
+         typed;
+      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`);
+      6. the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times.
+    A failure at any step raises (through `evidence`) and nothing later is typed but the cleanup: the uploaded file is
+    deleted by its exact path whatever happened, once `upload()` has been called. `wait(seconds)` waits between
+    listings.
+    """
+    seen = terminal.run(IDENTIFY)
+    eligible, detail = identify(seen.text)
+    if not eligible:
+        raise CardNotEligible(detail)
+    evidence.ground_truth("the card is a converted Acorn CLE-215+", True, detail=detail)
+
+    cleanup = cleanup_command(name)  # validated before anything is uploaded
+    may_disrupt()
+    finished = False
+    try:
+        upload()
+        _gpiochip0(terminal, evidence)
+        _detach_load_rescan(terminal, evidence, uploaded_path(name), may_disrupt, wait)
+        finished = True
+    finally:
+        deleted, why = _delete(terminal, cleanup)
+        if finished:
+            evidence.ground_truth("the uploaded file was deleted from ~/Uploads", deleted, detail=why)
+        else:
+            # Recorded, but the failure already on its way out is the one that is raised.
+            with contextlib.suppress(AssertionError):
+                evidence.ground_truth("the uploaded file was deleted from ~/Uploads", deleted, detail=why)
+
+
+def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
+    detected = terminal.run(GPIODETECT)
+    listed = terminal.run(LS_GPIOCHIP0)
+    action, detail = gpiochip0_action(detected.text, listed.text)
+    if action == "stop":
+        evidence.ground_truth(
+            "gpiochip0 can be made the header's GPIO chip (pinctrl-rp1)",
+            False,
+            detail=f"{detail}; stopped before the card was detached, so the card is still on the bus",
+        )
+    if action == "ok":
+        evidence.ground_truth("gpiochip0 is the header's GPIO chip (pinctrl-rp1); no link needed", True, detail=detail)
+        return
+    chip = rp1_chip(detected.text)
+    terminal.run(link_command(chip))
+    again = terminal.run(LS_GPIOCHIP0)
+    evidence.ground_truth(
+        f"the test linked /dev/gpiochip0 to gpiochip{chip}, pinctrl-rp1, as the page says",
+        gpiochip0(again.text) == ("link", chip),
+        detail=f"before: {detail}; after `{link_command(chip)}`, ls shows {again.text!r}",
+    )
+
+
+def _detach_load_rescan(terminal, evidence: EvidenceLog, path: str, may_disrupt, wait) -> None:
+    may_disrupt()  # immediately before the one step that changes the card
+    try:
+        terminal.run(DETACH)
+    except (TerminalBusy, TerminalLost):
+        raise  # raised before anything was typed: the card is untouched
+    except TimeoutError as exc:
+        evidence.ground_truth("the detach returned to a prompt", False, detail=f"{exc}; perhaps {OFF_THE_BUS}")
+    try:
+        _gated_load_and_rescan(terminal, evidence, path, wait)
+    except (TerminalBusy, TerminalLost, TimeoutError) as exc:
+        # After the detach a terminal that will not take a command is not a visitor to skip for: the card was taken
+        # off the bus by this test, and stays off it.
+        evidence.ground_truth("the terminal stayed usable after the detach", False, detail=f"{exc}; {OFF_THE_BUS}")
+
+
+def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> None:
+    gate = terminal.run(LIST)
+    gone, detail = detached(gate.text)
+    evidence.ground_truth(
+        f"the card is off the PCIe bus before the load (`{LIST}` lists nothing)",
+        gone,
+        detail=detail if gone else f"{detail}; the loader was not started",
+    )
+
+    programming = terminal.run(load_command(path), timeout=LOAD_TIMEOUT)
+    status, status_detail = terminal.exit_status()
+    loaded, loaded_detail = loader.loaded(programming.text, status)
+    evidence.ground_truth(
+        "openFPGALoader programmed the FPGA (`done 1`, exit status 0)",
+        loaded,
+        detail=f"{loaded_detail} ({status_detail}); output: {programming.text[-400:]!r}"
+        + ("" if loaded else f"; {OFF_THE_BUS}"),
+    )
+
+    terminal.run(RESCAN)
+    shown = ""
+    for attempt in range(1, RESCAN_TRIES + 1):
+        listing = terminal.run(LIST)
+        back, shown = came_back(listing.text)
+        if back:
+            on_screen, screen_detail = listing.shows(DESIGN_ID)
+            evidence.ground_truth(
+                f"the card came back on the PCIe bus after the rescan ({DESIGN_ID})",
+                on_screen,
+                detail=f"{shown} on try {attempt} of {RESCAN_TRIES}; {screen_detail}. This shows that the card is "
+                "configured and back on the bus, not that the load happened: `done 1` shows that",
+            )
+            return
+        if attempt < RESCAN_TRIES:
+            wait(RESCAN_INTERVAL)
+    evidence.ground_truth(
+        f"the card came back on the PCIe bus after the rescan ({DESIGN_ID})",
+        False,
+        detail=f"after {RESCAN_TRIES} tries {RESCAN_INTERVAL:.0f} s apart {shown}. The card did not come back: "
+        "it is off the PCIe bus until a person resets it. Nothing else was done: no reset, no power cycle",
+    )
+
+
+def _delete(terminal, command: str) -> tuple[bool, str]:
+    """Type the cleanup; never raises, so that it cannot hide the failure it may run after."""
+    try:
+        terminal.run(command)
+        status, detail = terminal.exit_status()
+    except Exception as exc:  # noqa: BLE001 - reported, and the run fails on it or on what came before
+        return False, f"`{command}` could not be run: {type(exc).__name__}: {exc}"
+    return status == 0, f"`{command}`: exit status {status} ({detail})"
