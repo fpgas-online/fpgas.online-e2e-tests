@@ -332,6 +332,14 @@ def test_run_types_and_presses_enter_when_the_prompt_line_is_empty():
     assert out.websocket == "pi7"
 
 
+def test_run_keeps_the_whole_stream_uncut_as_raw():
+    _, term = _ready_terminal(PROMPT)
+
+    out = term.run("hostname", settle=0)
+
+    assert out.raw == "hostname\r\npi7\r\n03:30:00 pi@pi7:~ $ "
+
+
 def test_run_reads_the_output_without_tmuxs_status_line():
     """Run 50147217551: the bar under the prompt kept the prompt and the bar in the screen readings.
 

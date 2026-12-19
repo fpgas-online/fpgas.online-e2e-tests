@@ -290,10 +290,14 @@ def without_last_row(text: str) -> str:
 class TerminalOutput:
     """One command's output as read three ways."""
 
-    def __init__(self, websocket: str, clipboard: str, ocr_text: str):
+    def __init__(self, websocket: str, clipboard: str, ocr_text: str, raw: str = ""):
         self.websocket = websocket
         self.clipboard = clipboard
         self.ocr_text = ocr_text
+        # Everything the WebSocket carried from the keystrokes on, escapes, echo and prompt included: nothing cut. A
+        # check that must not miss a line (e2e.acorn's detach gate) reads this too, because the cutting above can drop
+        # a line that a cursor movement glued to the prompt or to the echo. "" when not known.
+        self.raw = raw
 
     @property
     def text(self) -> str:
@@ -640,6 +644,7 @@ class WebTerminal:
             websocket=strip_prompt_and_echo(raw, command, self.prompt),
             clipboard=strip_prompt_and_echo(clipboard, command, self.prompt),
             ocr_text=strip_prompt_and_echo(seen, command, self.prompt),
+            raw=raw,
         )
 
     # Typed when a test is done with the terminal, so that this login's tmux
