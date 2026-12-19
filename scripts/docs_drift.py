@@ -4,10 +4,11 @@ Run by hand, not in unit CI (that has no network and no docs checkout):
 
     uv run python scripts/docs_drift.py <a checkout of fpgas-online/fpgas.online-docs>
 
-It fetches the checkout's origin, reads the pages at origin/HEAD (never the working tree), and compares their console
-blocks with tests/unit/data/acorn-load-docs.txt. Exit status 0: no drift; 1: drift, with a diff. With `--write` it
-rewrites the vendored file from origin/HEAD instead; then the recipe and tests/unit/test_acorn_docs_pin.py have to be
-brought to agree with it.
+It is read-only: it reads the pages at the checkout's origin/HEAD as last fetched (never the working tree), and
+compares their console blocks with tests/unit/data/acorn-load-docs.txt. Fetch first, `git -C <checkout> fetch
+origin`, to compare with the docs as they are now; it prints the commit it read. Exit status 0: no drift; 1: drift,
+with a diff. With `--write` it rewrites the vendored file from origin/HEAD instead (the only file it writes); then the
+recipe and tests/unit/test_acorn_docs_pin.py have to be brought to agree with it.
 """
 
 from __future__ import annotations
@@ -35,8 +36,8 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="rewrite the vendored file from origin/HEAD")
     args = parser.parse_args()
 
-    _git(args.docs, "fetch", "origin")
     commit = _git(args.docs, "rev-parse", "origin/HEAD").strip()
+    print(f"reading {docpins.DOCS_REPO} origin/HEAD as last fetched: {commit} (fetch the checkout first to be current)")
     current = {page: docpins.console_blocks(_git(args.docs, "show", f"origin/HEAD:{page}")) for page in PAGES}
     fresh = docpins.render(commit, current, COMMAND)
     if args.write:
