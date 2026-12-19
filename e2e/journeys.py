@@ -661,7 +661,7 @@ def acorn_upload_programs_the_board(
         evidence,
         fixture.asset,
         upload=upload,
-        # Asked immediately before the upload, and again immediately before the detach.
+        # Asked before anything is typed (before the identifying lspci), and again immediately before the detach.
         may_disrupt=lambda: require_may_disrupt(session),
         wait=lambda seconds: page.wait_for_timeout(seconds * 1000),
     )
