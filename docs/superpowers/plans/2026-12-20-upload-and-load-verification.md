@@ -84,8 +84,13 @@ apart.
    - **Gate:** `lspci -s 0001:01:00.0` must then show nothing, or the test stops before the loader.
    - load.md's first failure row says why: a load with the card still on the bus makes the host drop the terminal and
      reboot, and a reboot empties `/home/pi`.
-3. **gpiochip0:** the check of load.md step 4: `gpiochip0` is the header's GPIO chip, because the loader's cable opens
-   `gpiochip0`. If it is not, the test stops.
+3. **gpiochip0:** load.md step 4 and its include (`docs/boards/acorn/inc/gpiochip0.inc`), as a visitor does them:
+   - `sudo gpiodetect` gives the chip listed as `pinctrl-rp1`, and `ls -l /dev/gpiochip0` gives what `gpiochip0` is.
+   - If `gpiochip0` is missing or another chip, the test makes the link the page gives:
+     `sudo ln -sfn /dev/gpiochipN /dev/gpiochip0`. The evidence records that it did.
+   - This changes only `/dev`, which the next reboot resets anyway. The page says the link "is gone at each reboot",
+     so stopping instead would fail every host that rebooted without the Acorn packages' boot check.
+   - If `gpiodetect` lists no `pinctrl-rp1`, the test stops.
 4. **Load:**
    - `openFPGALoader --cable libgpiod --pins 10:9:11:8 ~/Uploads/<file>`, with its own long timeout (180 s, as today).
    - Judged by `done 1` and the exit status.
@@ -119,15 +124,23 @@ This is the hard part.
   "unknown" counts as in use.
 - The MCP runs it over its own ssh setup (ssh.py: ControlMaster, askpass). This repo already reaches a Pi as a visitor
   does: `e2e/sshclient.py` uses the page's printed `ssh -p ... pi@<site>` and the password from the login banner.
-- So the scheduled job runs the script over that connection. The script then has to be shared, by one of two routes:
+- The scheduled job uses the same login (the printed port, user and banner password), but **not its interactive
+  shell.** That login can attach to the shared tmux session and get a window of its own there (sshclient.py and
+  terminal.py say so), and the script would then count its own tmux client and window.
+  - So the script is run the way the MCP runs it: as a command on that login, `ssh -p <port> pi@<site> sh -s`, with
+    no pseudo-terminal and no tmux. The script discounts its own connection by `$SSH_CONNECTION`.
+  - Phase 1 tests this parsing against recorded output, and Phase 2 confirms on a real board that a quiet board reads
+    `idle` this way.
+- The script then has to be shared, by one of two routes:
   - move it into a small module both repos use; or
   - depend on the `fpgas-online-mcp` package, which brings `mcp` and `httpx` with it.
 - The script counts tmux clients, other ssh connections and tmux windows, and discounts only its own connection. So it
   runs **before the test opens the page's web terminal**, or the test's own session would read as "in use".
 
 **After that, nothing may change before the detach.**
-- With the page open, the last step before typing the detach checks that the shared tmux session has exactly one
-  client, the test's own.
+- With the page open, the last step before typing the detach counts the clients of the shared tmux session with
+  `tmux list-clients` (the session's clients, as the in-use script counts them, not one window's). The count must be
+  exactly one: the test's own web terminal.
 - If it has any other client, the test stops without loading. The file it uploaded is deleted.
 
 **Visitors kept off the board during the load.** The load takes 3 to 4 minutes, and the card is off the bus for part of
