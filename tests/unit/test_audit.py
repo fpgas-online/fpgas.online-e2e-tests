@@ -295,10 +295,29 @@ class _FakeSession:
         self.board = board
 
 
-def test_the_audit_marks_an_acorns_upload_skipped_with_the_reason_and_never_runs_it(monkeypatch):
+def test_the_audit_runs_an_acorn_cle_215ps_upload_by_its_recipe(monkeypatch):
     called = []
     _stub_journeys(monkeypatch, called)
-    session = _FakeSession(Board("acorn-host", 1, "Acorn CLE-215+"))
+    row = audit_board(_FakeSession(Board("acorn-host", 1, "Acorn CLE-215+")), None, disruptive=True, refusal=lambda: "")
+    assert row.check("upload").passed
+    assert called[-2:] == ["upload_programs_the_board", "reset_power_cycles_the_board"]
+
+
+def test_an_acorn_that_is_not_a_converted_cle_215p_is_a_skipped_upload_cell():
+    from e2e.acorn import CardNotEligible
+
+    def a_cle_101(_log):
+        raise CardNotEligible("a CLE-101 (10ee:7021, subsystem 1e24:0101), not a converted CLE-215+")
+
+    cell = run_journey("upload", a_cle_101)
+    assert cell.skipped and not cell.passed
+    assert "CLE-101" in cell.detail
+
+
+def test_the_audit_marks_a_cle_101s_upload_skipped_with_the_reason_and_never_runs_it(monkeypatch):
+    called = []
+    _stub_journeys(monkeypatch, called)
+    session = _FakeSession(Board("acorn-host", 1, "Acorn CLE-101"))
     row = audit_board(session, known_hosts=None, disruptive=True, refusal=lambda: "")
     upload = row.check("upload")
     assert upload.skipped and not upload.passed

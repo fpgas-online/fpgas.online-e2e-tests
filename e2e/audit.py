@@ -15,6 +15,7 @@ import datetime as dt
 import time
 from collections.abc import Callable
 
+from e2e.acorn import CardNotEligible
 from e2e.board import Board
 from e2e.evidence import EvidenceLog
 from e2e.terminal import TerminalBusy
@@ -85,10 +86,11 @@ def run_journey(
     started = time.monotonic()
     try:
         result = journey(log)
-    except TerminalBusy as exc:
-        # A visitor is using the terminal and nothing was typed: not a fault
-        # in the board, so the cell reads "skipped" with the reason, unless
-        # the journey had already recorded something that did not hold.
+    except (TerminalBusy, CardNotEligible) as exc:
+        # A visitor is using the terminal and nothing was typed, or an Acorn
+        # is not a converted CLE-215+ and nothing was loaded: not a fault in
+        # the board, so the cell reads "skipped" with the reason, unless the
+        # journey had already recorded something that did not hold.
         if not log.failures:
             return Check(name=name, passed=False, detail=str(exc), seconds=time.monotonic() - started, skipped=True)
         crashed = f"{type(exc).__name__}: {exc}"
@@ -170,7 +172,7 @@ def audit_board(session, known_hosts, disruptive: bool = False, refusal=None) ->
         if name == "camera" and session.board.has_camera is False:
             row.checks.append(Check(name=name, passed=False, detail=journeys.NO_CAMERA, skipped=True))
             continue
-        if name == "upload" and journeys.loadable_for(session.board) is None:
+        if name == "upload" and not journeys.can_upload(session.board):
             row.checks.append(
                 Check(name=name, passed=False, detail=journeys.no_bitstream_reason(session.board), skipped=True)
             )

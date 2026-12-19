@@ -1,0 +1,22 @@
+# Console blocks of fpgas-online/fpgas.online-docs, vendored for the unit tests. Do not edit by hand.
+# commit: de220d344beb48e3403f95f04aaf766b87ab79ba
+# Compare with the docs' origin/HEAD: uv run python scripts/docs_drift.py <docs checkout>
+# Each page is a line `== <path in the docs repo>`, then its console blocks, each ended by a line `--`.
+== docs/user/boards/acorn/load.md
+$ lspci -vnn -s 0001:01:00.0 | head -2
+--
+$ echo 1 | sudo tee /sys/bus/pci/devices/0001:01:00.0/remove
+--
+$ openFPGALoader --cable libgpiod --pins 10:9:11:8 Uploads/design.bit
+--
+$ openFPGALoader --cable libgpiod --pins 10:9:11:8 /usr/share/fpgas-online/acorn-pcie/images/acorn-cle-215p-sqrl_acorn.bit
+--
+$ echo 1 | sudo tee /sys/bus/pci/rescan
+$ lspci -nn -s 0001:01:00.0
+--
+== docs/boards/acorn/inc/gpiochip0.inc
+$ sudo gpiodetect
+$ ls -l /dev/gpiochip0
+--
+$ sudo ln -sfn /dev/gpiochip15 /dev/gpiochip0
+--
