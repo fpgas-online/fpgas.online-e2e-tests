@@ -57,3 +57,14 @@ def test_the_prompt_after_the_line_does_not_matter():
 def test_the_last_load_in_the_output_counts():
     out = "ir: 1 isc_done 1 isc_ena 0 init 1 done 1\nir: 1 isc_done 0 isc_ena 0 init 1 done 0\n"
     assert done_bit(out) == 0
+
+
+def test_a_line_cut_off_after_isc_done_1_is_not_read():
+    # A loose match on "done 1" anywhere would take isc_done for the DONE pin here.
+    assert done_bit("ir: 1 isc_done 1 isc_ena 0 init 1\n") is None
+
+
+def test_only_a_whole_line_counts():
+    # The line has to be the loader's own, from its start to its end: not part of other text.
+    assert done_bit("xir: 1 isc_done 1 isc_ena 0 init 1 done 1\n") is None
+    assert done_bit("ir: 1 isc_done 1 isc_ena 0 init 1 done 1 and more\n") is None
