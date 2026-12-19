@@ -48,19 +48,36 @@ def test_no_pinctrl_rp1_stops_before_the_card_is_touched():
 # -- the load --------------------------------------------------------------------------------------------------------
 
 
-def test_done_0_is_a_failure_and_nothing_more_is_done_to_the_card():
+def test_done_0_is_a_failure_after_one_rescan_that_brings_the_card_back_as_found():
+    """The FPGA kept its flash image: load.md step 6's rescan is harmless, and the card is left as found."""
     terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED})
-    _, _, said = drive_failing(terminal)
+    evidence, _, said = drive_failing(terminal)
     assert "done 0" in said
-    assert acorn.RESCAN not in terminal.typed
-    assert only_cleanup(after(terminal.typed, LOADER))
-    assert terminal.typed[-2:] == [CLEANUP, ECHO]
+    assert "back on the bus" in said
+    assert after(terminal.typed, LOADER) == [ECHO, acorn.RESCAN, acorn.LIST, CLEANUP, ECHO]
+    assert any(e.passed and e.description.startswith("after the failed load") for e in evidence.entries)
+
+
+def test_done_0_with_the_card_not_coming_back_says_it_is_off_the_bus_and_does_nothing_more():
+    terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED, acorn.LIST: [""]})
+    evidence, recorder, said = drive_failing(terminal)
+    assert "did not come back" in said and "until a person resets it" in said
+    assert after(terminal.typed, LOADER) == [ECHO, acorn.RESCAN, acorn.LIST, CLEANUP, ECHO]
+    assert recorder.waits == []  # one listing, no retries
+    assert any(not e.passed and e.description.startswith("after the failed load") for e in evidence.entries)
 
 
 def test_done_1_with_a_failed_exit_status_is_a_failure_too():
     terminal = FakeTerminal(statuses={LOADER: 1})
     _, _, said = drive_failing(terminal)
     assert "exit status 1" in said
+    assert terminal.typed.count(acorn.RESCAN) == 1
+
+
+def test_no_rescan_on_a_busy_line_after_a_failed_load_and_the_loads_failure_is_what_is_raised():
+    terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED}, busy={acorn.RESCAN})
+    _, _, said = drive_failing(terminal)
+    assert "done 0" in said and "could not be typed" in said
     assert acorn.RESCAN not in terminal.typed
 
 
@@ -106,12 +123,16 @@ def test_a_cleanup_that_fails_after_a_good_load_fails_the_run():
     assert "deleted" in said
 
 
-def test_an_upload_that_raised_is_still_cleaned_up():
+def test_a_file_this_run_could_not_show_it_wrote_is_never_deleted():
+    """After an upload the site refused, a file of that name there may be someone else's."""
+
     class Broken(Recorder):
         def upload(self):
-            raise AssertionError("[ground truth] the bitstream really landed on the Pi at the right size")
+            raise AssertionError("[ground truth] the file on the Pi was written just now, not left over from before")
 
     terminal = FakeTerminal()
-    _, _, said = drive_failing(terminal, Broken())
-    assert "landed" in said
-    assert terminal.typed == [acorn.IDENTIFY, CLEANUP, ECHO]
+    evidence, _, said = drive_failing(terminal, Broken())
+    assert "written just now" in said
+    assert terminal.typed == [acorn.IDENTIFY]
+    kept = [e for e in evidence.entries if "deleted" in e.description]
+    assert kept and not kept[0].passed and "may not be ours" in kept[0].detail

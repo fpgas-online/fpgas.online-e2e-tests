@@ -7,6 +7,7 @@ and `-nn` lines, libgpiod's `gpiodetect` lines, and `ls -l` of a character devic
 import pytest
 
 from e2e import acorn
+from e2e.terminal import TerminalOutput, strip_prompt_and_echo
 
 CLE215P = (
     "0001:01:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7021]\n"
@@ -41,6 +42,7 @@ def test_a_converted_cle_215p_is_eligible():
         (CLE101, "1e24:0101"),
         (SQRL_FACTORY, "1e24:021f"),
         (VENDOR_XDMA, "10ee:7011"),
+        (CLE215P.replace("1e24:021f", "1e24:9999"), "1e24:9999"),  # the design, on a card that is neither
         ("", "no card"),
         ("lspci: Unable to load libkmod resources", "lspci: Unable"),
         # The design's ID with no Subsystem line is not proof of a CLE-215+.
@@ -63,24 +65,7 @@ def test_a_card_in_another_slot_does_not_count():
     assert not eligible
 
 
-# -- the detach gate -------------------------------------------------------------------------------
-
-
-def test_the_card_is_gone_only_when_lspci_prints_nothing():
-    gone, detail = acorn.detached("")
-    assert gone, detail
-
-
-def test_the_card_still_listed_after_the_detach_stops_the_load():
-    gone, detail = acorn.detached("0001:01:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7021]")
-    assert not gone
-    assert "still" in detail and "10ee:7021" in detail
-
-
-def test_any_other_text_is_not_proof_the_card_is_gone():
-    gone, detail = acorn.detached("lspci: Cannot open /sys/bus/pci/devices")
-    assert not gone
-    assert "Cannot open" in detail
+# -- the detach gate: tests/unit/test_acorn_gate.py ----------------------------------------------------------------
 
 
 # -- gpiochip0 -------------------------------------------------------------------------------------
@@ -149,6 +134,29 @@ def test_the_gpiochip0_decision(gpiodetect, ls, action):
     assert detail
 
 
+def test_two_different_answers_on_the_screen_are_no_answer():
+    """A repaint can hold an older listing above the new one: then nothing is decided from it."""
+    assert acorn.gpiochip0(f"{LS_LINK_11}\n{LS_LINK_13}") == ("unknown", None)
+    assert acorn.gpiochip0(f"{LS_MISSING}\n{LS_LINK_13}") == ("unknown", None)
+    assert acorn.gpiochip0(f"{LS_LINK_13}\n{LS_LINK_13}") == ("link", 13)
+    assert acorn.rp1_chip(f"{GPIODETECT_AT_13}\n{GPIODETECT_AT_0}") is None
+
+
+def test_the_echo_and_prompt_in_the_uncut_stream_are_not_read_as_an_answer():
+    assert acorn.gpiochip0("ls -l /dev/gpiochip0\npi@acorn-sycamore:~ $") == ("unknown", None)
+    assert acorn.gpiochip0(f"ls -l /dev/gpiochip0\n{LS_LINK_13}\npi@acorn-sycamore:~ $") == ("link", 13)
+
+
+def test_uncut_keeps_the_line_the_cut_readings_lose():
+    """`ls -l /dev/gpiochip0` prints the path it names, so the terminal takes its only line for the echo."""
+    raw = f"ls -l /dev/gpiochip0\r\n{LS_MISSING}\r\n\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
+    cut = strip_prompt_and_echo(raw, acorn.LS_GPIOCHIP0)
+    assert cut == ""
+    assert acorn.gpiochip0(acorn.uncut(TerminalOutput(cut, cut, cut, raw=raw))) == ("missing", None)
+    placed = f"ls -l /dev/gpiochip0\x1b[2;1H{LS_LINK_13}\x1b[3;1H\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
+    assert acorn.gpiochip0(acorn.uncut(TerminalOutput("", "", "", raw=placed))) == ("link", 13)
+
+
 def test_the_link_command_is_the_includes_with_the_chips_number():
     assert acorn.link_command(13) == "sudo ln -sfn /dev/gpiochip13 /dev/gpiochip0"
     with pytest.raises(ValueError):
@@ -181,7 +189,9 @@ def test_the_uploaded_path_is_exact():
     )
 
 
-@pytest.mark.parametrize("name", ["*.bit", "../x.bit", "a b.bit", "x.bit;rm -rf ~", "", "-rf.bit", "x?.bit", "x"])
+@pytest.mark.parametrize(
+    "name", ["*.bit", "../x.bit", "a/../b.bit", "a b.bit", "x.bit;rm -rf ~", "", "-rf.bit", "x?.bit", "x"]
+)
 def test_a_name_that_could_reach_another_file_is_refused(name):
     with pytest.raises(ValueError):
         acorn.cleanup_command(name)

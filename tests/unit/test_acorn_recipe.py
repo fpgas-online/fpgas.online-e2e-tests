@@ -5,7 +5,7 @@ import pytest
 from e2e import acorn, docpins
 from e2e.evidence import EvidenceLog
 from e2e.journeys import DisruptionRefused
-from e2e.terminal import TerminalBusy, TerminalOutput
+from e2e.terminal import TerminalBusy, TerminalOutput, strip_prompt_and_echo
 from tests.unit.test_acorn_decisions import (
     CLE101,
     CLE215P,
@@ -14,6 +14,7 @@ from tests.unit.test_acorn_decisions import (
     LS_LINK_13,
 )
 from tests.unit.test_acorn_docs_pin import GPIOCHIP0, LOAD
+from tests.unit.test_acorn_gate import REVIEW_STREAMS
 
 NAME = "acorn-cle-215p-sqrl_acorn.bit"
 REMOTE = f"~/Uploads/{NAME}"
@@ -31,10 +32,25 @@ NOT_CONFIGURED = (
     "Shift IR 01\nir: 1 isc_done 0 isc_ena 0 init 1 done 0\nstatus register : 0x401079fc"
 )
 ECHO = "echo $?"
+PROMPT = "\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
+
+
+class Raw(str):
+    """A reply that is the whole stream the WebSocket carries after the keystrokes, echo and prompt included."""
+
+
+def stream(command, printed):
+    """The stream a shell sends for a command: its echo, what it printed (CRLF lines), then the prompt."""
+    body = printed.replace("\n", "\r\n")
+    return f"{command}\r\n{body}\r\n{PROMPT}" if printed else f"{command}\r\n{PROMPT}"
 
 
 class FakeTerminal:
     """Answers each command with its scripted output (a list is used up in order; its last answer then repeats).
+
+    The answer is made into the stream a shell sends, and read through the real terminal parsing
+    (strip_prompt_and_echo), as WebTerminal.run does; a Raw answer is that stream itself. Every screen reading is the
+    websocket's, cut the same way.
 
     `busy` and `hangs` name a command at which the real terminal would raise: TerminalBusy before typing it (a
     visitor on the line), TimeoutError after typing it (no prompt came back).
@@ -47,6 +63,7 @@ class FakeTerminal:
             acorn.LS_GPIOCHIP0: LS_LINK_13,
             acorn.DETACH: "1",
             acorn.LIST: ["", LISTED],  # gone after the detach, back after the rescan
+            acorn.ABSENT: acorn.GONE_TOKEN,
             LOADER: LOADED,
             acorn.RESCAN: "1",
             CLEANUP: "",
@@ -67,11 +84,14 @@ class FakeTerminal:
         reply = self.replies.get(command, "")
         if isinstance(reply, list):
             reply = reply.pop(0) if len(reply) > 1 else reply[0]
-        return TerminalOutput(reply, reply, reply)
+        raw = reply if isinstance(reply, Raw) else stream(command, reply)
+        cut = strip_prompt_and_echo(raw, command)
+        return TerminalOutput(cut, cut, cut, raw=raw)
 
     def exit_status(self):
-        out = self.run(ECHO)
         status = self.statuses.get(self.last, 0)
+        self.replies[ECHO] = str(status)
+        out = self.run(ECHO)
         return status, f"{status} seen in all three readings ({out.text!r})"
 
 
@@ -132,6 +152,9 @@ def test_a_converted_cle_215p_goes_through_every_step_in_order_and_is_cleaned_up
         acorn.LS_GPIOCHIP0,
         acorn.DETACH,
         acorn.LIST,
+        ECHO,
+        acorn.ABSENT,
+        ECHO,
         LOADER,
         ECHO,
         acorn.RESCAN,
@@ -140,7 +163,7 @@ def test_a_converted_cle_215p_goes_through_every_step_in_order_and_is_cleaned_up
         ECHO,
     ]
     assert recorder.uploads == 1
-    assert recorder.asked == 2  # before the upload, and again just before the detach
+    assert recorder.asked == 2  # before anything is typed, and again just before the detach
     assert evidence.failures == []
 
 
@@ -154,7 +177,7 @@ def test_done_1_and_the_card_coming_back_are_two_separate_ground_truths():
     assert "not that the load happened" in passed[back]
 
 
-def test_every_command_typed_is_one_the_docs_give_or_the_cleanup():
+def test_every_command_typed_is_one_the_docs_give_the_gates_positive_check_or_the_cleanup():
     terminal = FakeTerminal(replies={acorn.LS_GPIOCHIP0: [LS_LINK_11, LS_LINK_13]})
     drive(terminal)
     docs = {c for block in LOAD + GPIOCHIP0 for c in docpins.commands(block)}
@@ -162,7 +185,8 @@ def test_every_command_typed_is_one_the_docs_give_or_the_cleanup():
         acorn.load_command("Uploads/design.bit"): LOADER,
         acorn.link_command(15): acorn.link_command(13),
     }
-    allowed = {substituted.get(c, c) for c in docs} | {CLEANUP, ECHO}
+    assert acorn.ABSENT not in docs  # the one deviation, recorded in the PR
+    allowed = {substituted.get(c, c) for c in docs} | {acorn.ABSENT, CLEANUP, ECHO}
     assert set(terminal.typed) <= allowed
     assert acorn.link_command(13) in terminal.typed
 
@@ -175,14 +199,14 @@ def test_a_card_that_is_not_a_converted_cle_215p_is_skipped_untouched(seen):
     terminal = FakeTerminal(replies={acorn.IDENTIFY: seen})
     _, recorder, said = drive_failing(terminal, error=acorn.CardNotEligible)
     assert terminal.typed == [acorn.IDENTIFY]
-    assert recorder.uploads == 0 and recorder.asked == 0
+    assert recorder.uploads == 0 and recorder.asked == 1
     assert said
 
 
 def test_a_refused_board_gets_no_upload_and_no_cleanup():
     terminal = FakeTerminal()
     _, recorder, _ = drive_failing(terminal, Recorder(refuse_on={1}), error=DisruptionRefused)
-    assert terminal.typed == [acorn.IDENTIFY]
+    assert terminal.typed == []  # asked before anything is typed, even the read-only lspci
     assert recorder.uploads == 0  # and no `rm`: a file of that name there now is not ours
 
 
@@ -201,14 +225,36 @@ def test_the_loader_is_never_typed_while_the_card_is_still_on_the_bus():
     evidence, _, said = drive_failing(terminal)
     assert LOADER not in terminal.typed
     assert acorn.RESCAN not in terminal.typed
-    assert only_cleanup(after(terminal.typed, acorn.LIST))
+    assert only_cleanup(after(terminal.typed, acorn.ABSENT))
     assert terminal.typed[-2:] == [CLEANUP, ECHO]
-    assert "still on the bus" in said and "loader was not started" in said
+    assert "10ee:7021" in said and "loader was not started" in said
     assert evidence.failures
 
 
 def test_unrecognised_text_after_the_detach_also_keeps_the_loader_off():
     terminal = FakeTerminal(replies={acorn.LIST: "lspci: Cannot open /sys/bus/pci/devices"})
+    drive_failing(terminal)
+    assert LOADER not in terminal.typed
+
+
+def test_lspci_failing_after_the_detach_keeps_the_loader_off():
+    terminal = FakeTerminal(statuses={acorn.LIST: 1})
+    _, _, said = drive_failing(terminal)
+    assert LOADER not in terminal.typed
+    assert "exit status 1" in said
+
+
+def test_the_sysfs_entry_still_there_keeps_the_loader_off():
+    terminal = FakeTerminal(replies={acorn.ABSENT: ""}, statuses={acorn.ABSENT: 1})
+    _, _, said = drive_failing(terminal)
+    assert LOADER not in terminal.typed
+    assert acorn.GONE_TOKEN in said
+
+
+@pytest.mark.parametrize("name", list(REVIEW_STREAMS), ids=list(REVIEW_STREAMS))
+def test_a_review_stream_after_the_detach_keeps_the_loader_off(name):
+    """The card's line glued to a prompt or an echo by tmux: every cut reading is empty, and still no load."""
+    terminal = FakeTerminal(replies={acorn.LIST: Raw(REVIEW_STREAMS[name])})
     drive_failing(terminal)
     assert LOADER not in terminal.typed
 

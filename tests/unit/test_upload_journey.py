@@ -78,8 +78,11 @@ class Session:
 
 
 def _landed(remote, size):
+    """What the Pi prints for the landed checks; ls names the file by the path the shell expanded."""
+    expanded = remote.replace("~", "/home/pi", 1)
     return {
-        f"ls -l {remote}": f"-rw-r--r-- 1 pi pi {size} Dec 20 09:44 {remote}",
+        f"ls -l {remote}": f"-rw-r--r-- 1 pi pi {size} Dec 20 09:44 {expanded}",
+        f"stat -c %s {remote}": str(size),
         f"date +%s; stat -c %Y {remote}": f"{NOW}\n{WRITTEN}",
     }
 
@@ -120,7 +123,8 @@ def test_an_acorn_cle_215p_goes_through_its_recipe_with_the_release_fixture(acor
     evidence = EvidenceLog()
     journeys.upload_programs_the_board(Session(ACORN, terminal, Page(log)), evidence)
     assert log.index(acorn.IDENTIFY) < log.index(("upload", str(acorn_file))) < log.index(acorn.DETACH)
-    assert log.index(f"ls -l {ACORN_REMOTE}") < log.index(acorn.DETACH)
+    assert log.index(f"stat -c %s {ACORN_REMOTE}") < log.index(acorn.DETACH)
+    assert f"ls -l {ACORN_REMOTE}" not in log  # its one line would be cut as the echo of this long path
     assert log.index(acorn.LIST) < log.index(LOADER) < log.index(acorn.RESCAN)
     assert log[-2:] == [CLEANUP, ECHO]
     assert not any(isinstance(c, str) and c.startswith("openFPGALoader -b") for c in log)
@@ -141,12 +145,12 @@ def test_an_acorn_that_is_not_a_converted_cle_215p_is_not_eligible_and_nothing_i
     assert log == [acorn.IDENTIFY]
 
 
-def test_a_protected_acorn_is_refused_before_the_upload(acorn_file):
+def test_a_protected_acorn_is_refused_before_anything_is_typed(acorn_file):
     log = []
     session = Session(ACORN, Terminal(log), Page(log), refusal="acorn-sycamore is the protected device acorn-holly")
     with pytest.raises(journeys.DisruptionRefused, match="acorn-holly"):
         journeys.upload_programs_the_board(session, EvidenceLog())
-    assert log == [acorn.IDENTIFY]
+    assert log == []
 
 
 def test_only_a_cle_215p_label_has_an_acorn_fixture():

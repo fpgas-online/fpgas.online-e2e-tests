@@ -536,8 +536,13 @@ def no_bitstream_reason(board) -> str:
     )
 
 
-def _uploaded_file_landed(terminal, evidence: EvidenceLog, bitstream: Path, remote: str) -> None:
-    """After the form's answer: the file is on the Pi at the right size, and was written just now."""
+def _uploaded_file_landed(
+    terminal, evidence: EvidenceLog, bitstream: Path, remote: str, size_command: str | None = None
+) -> None:
+    """After the form's answer: the file is on the Pi at the right size, and was written just now.
+
+    `size_command` lists the size; `ls -l <remote>` when not given, as the Arty journey has always done.
+    """
     terminal.reset()
     try:
         terminal.wait_for_prompt(timeout=45)
@@ -547,7 +552,7 @@ def _uploaded_file_landed(terminal, evidence: EvidenceLog, bitstream: Path, remo
     # The size alone does not prove THIS upload landed: the identical file
     # from a previous run, or another user's, satisfies it just as well. A
     # person checks the file is new, so ask when it was written too.
-    listing = terminal.run(f"ls -l {remote}")
+    listing = terminal.run(size_command or f"ls -l {remote}")
     shown, detail = listing.shows(str(bitstream.stat().st_size))
     evidence.ground_truth("the bitstream really landed on the Pi at the right size", shown, detail=detail)
 
@@ -638,6 +643,8 @@ def acorn_upload_programs_the_board(
         evidence.ground_truth("the web terminal works before the upload", False, detail=str(exc))
 
     def upload() -> None:
+        # Returns only once the file was shown written just now (the ground truths raise otherwise): the recipe
+        # deletes the file only then, so a refused upload never deletes a file of that name that is not ours.
         page.set_input_files("#upform input[type=file]", str(bitstream))
         answer = submit_upload(page)
         evidence.claim(
@@ -645,7 +652,9 @@ def acorn_upload_programs_the_board(
             upload_succeeded(answer),
             detail=f"it showed: {answer[:400]!r}",
         )
-        _uploaded_file_landed(terminal, evidence, bitstream, acorn.uploaded_path(fixture.asset))
+        remote = acorn.uploaded_path(fixture.asset)
+        # Not `ls -l`: its one line repeats this long path, and the terminal takes it for the echo and cuts it.
+        _uploaded_file_landed(terminal, evidence, bitstream, remote, size_command=f"stat -c %s {remote}")
 
     acorn.load_through_the_terminal(
         terminal,

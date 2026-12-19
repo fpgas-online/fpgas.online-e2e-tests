@@ -6,8 +6,9 @@ pages' console blocks. This module holds what to type and the decisions over wha
 so that every decision is tested on recorded output. The driver that types them is `load_through_the_terminal`.
 
 The one thing that must never happen is a load with the card still on the PCIe bus: load.md's failure table says the
-host then drops the terminal and reboots, and a reboot empties /home/pi. So the loader is typed only after `lspci`
-printed nothing for the card's slot.
+host then drops the terminal and reboots, and a reboot empties /home/pi. So the loader is typed only after the
+detach gate (`detach_gate`) passed: a positive token that the card's sysfs entry is gone, in every reading, and an
+lspci listing that is empty in every reading and in the uncut stream, with both exit statuses 0.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import contextlib
 import re
 from collections.abc import Callable
 
-from e2e import loader
+from e2e import loader, ocr
 from e2e.evidence import EvidenceLog
 from e2e.terminal import TerminalBusy, TerminalLost
 
@@ -35,8 +36,16 @@ LS_GPIOCHIP0 = "ls -l /dev/gpiochip0"  # gpiochip0.inc
 DETACH = f"echo 1 | sudo tee /sys/bus/pci/devices/{SLOT}/remove"  # load.md step 3
 RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 6
 # load.md step 6's listing. It is also the detach gate's: step 3 says only "the card no longer shows in `lspci`", and
-# this is the page's own command that lists that one slot, so every command typed is one the page gives.
+# this is the page's own command that lists that one slot.
 LIST = f"lspci -nn -s {SLOT}"
+# NOT in the docs: the detach gate's positive check. An absence alone is not enough, because the terminal's readings
+# can lose a line (tests/unit/test_acorn_gate.py), so the gate needs a token that is printed only when the card's
+# sysfs entry is gone. A visitor would type `test ! -e /sys/bus/pci/devices/0001:01:00.0 && echo card-is-off-the-bus`;
+# the token is split by quotes here, as WebTerminal.LEAVE_COMMAND's marker is, so that the echo of the command never
+# carries it. (`ls` of the path would not do: its error repeats the path, and the terminal then takes it for the echo.)
+SYSFS_ENTRY = f"/sys/bus/pci/devices/{SLOT}"
+GONE_TOKEN = "card-is-off-the-bus"
+ABSENT = f"test ! -e {SYSFS_ENTRY} && echo card-is-''off-the-bus"
 PINS = "10:9:11:8"
 
 
@@ -62,7 +71,7 @@ def uploaded_path(name: str) -> str:
     Spelled from the home directory because the shared shell need not be in it. Raises ValueError for a name that
     could make the path, or a command built from it, reach any other file.
     """
-    if not _SAFE_NAME.fullmatch(name) or ".." in name:
+    if not _SAFE_NAME.fullmatch(name):
         raise ValueError(f"refused: {name!r} is not a plain .bit file name")
     return f"~/Uploads/{name}"
 
@@ -116,49 +125,97 @@ def identify(output: str) -> tuple[bool, str]:
     return True, f"a converted CLE-215+: {device}, subsystem {subsystem}"
 
 
-def detached(output: str) -> tuple[bool, str]:
-    """The gate before the loader: True only when `lspci -nn -s SLOT` printed nothing at all.
+def detach_gate(listing, listing_status: int | None, absent, absent_status: int | None) -> tuple[bool, str]:
+    """The gate before the loader. True only when every one of these holds, and why not when one does not:
 
-    Any text is a reason not to load: the card's line, or anything this cannot tell from it. A stray line that is not
-    the card stops a harmless run; the card's line read wrongly would reboot the host.
+    - `ABSENT` printed GONE_TOKEN in every reading (websocket, clipboard, screen) and exited 0: the positive pass;
+    - `LIST` exited 0, printed nothing in any reading, and its uncut stream (`listing.raw`) carries no PCI ID, so no
+      card line was cut away with a prompt or an echo it was glued to;
+    - neither stream is empty or unread.
+    `listing` and `absent` are what WebTerminal.run returned for LIST and ABSENT. A stray character stops a harmless
+    run; a card line missed would reboot the host.
     """
-    lines = _lines(output)
-    if not lines:
-        return True, f"lspci lists nothing at {SLOT}: the card is off the bus"
-    if _slot_id(output) is not None or any(line.startswith(SLOT) for line in lines):
-        return False, f"the card is still on the bus after the detach: {' | '.join(lines)!r}"
-    return False, f"lspci printed something, so the card cannot be shown to be off the bus: {' | '.join(lines)!r}"
+    problems = []
+    if listing_status != 0:
+        problems.append(f"`{LIST}` exit status {listing_status}, not 0")
+    for name in ("websocket", "clipboard", "ocr_text"):
+        text = getattr(listing, name)
+        if text.strip():
+            problems.append(f"`{LIST}` printed {ocr.normalise(text)!r} in the {name} reading")
+    stream = ocr.strip_ansi(listing.raw)
+    if not stream.strip():
+        problems.append(f"no stream was read for `{LIST}`, so a card line cannot be ruled out")
+    elif ids := _ID.findall(stream):
+        problems.append(f"the stream `{LIST}` produced carries PCI IDs {ids}: the card is still listed")
+    if not absent.raw.strip():
+        problems.append(f"no stream was read for `{ABSENT}`")
+    else:
+        shown, detail = absent.shows(GONE_TOKEN)
+        if not shown:
+            problems.append(f"`{ABSENT}` did not show {GONE_TOKEN!r} in every reading: {detail}")
+    if absent_status != 0:
+        problems.append(f"`{ABSENT}` exit status {absent_status}, not 0")
+    if problems:
+        return False, "the card cannot be shown to be off the bus: " + "; ".join(problems)
+    return True, (
+        f"{SYSFS_ENTRY} is gone ({GONE_TOKEN!r} in all three readings, exit status 0) and `{LIST}` lists nothing in "
+        "any reading or in its stream (exit status 0)"
+    )
 
 
 _GPIODETECT_LINE = re.compile(r"^gpiochip(\d+) \[([^\]]*)\]")
 
 
 def rp1_chip(output: str) -> int | None:
-    """The number of the chip `gpiodetect` lists as `pinctrl-rp1`, the header's GPIO chip, or None."""
+    """The number of the chip `gpiodetect` lists as `pinctrl-rp1`, the header's GPIO chip, or None.
+
+    None too when the output names two different numbers for it (a repainted screen holding an older listing).
+    """
+    found = set()
     for line in _lines(output):
         match = _GPIODETECT_LINE.match(line)
         if match and match.group(2) == "pinctrl-rp1":
-            return int(match.group(1))
-    return None
+            found.add(int(match.group(1)))
+    return found.pop() if len(found) == 1 else None
 
 
-_LS_ENTRY = re.compile(r"^(?P<kind>[cl])\S*\s.*\s/dev/gpiochip0(?: -> (?:/dev/)?gpiochip(?P<target>\d+))?$")
+# A whole `ls -l` line: the type and nine permission characters first, so the echo `ls -l /dev/gpiochip0` is not one.
+_LS_ENTRY = re.compile(
+    r"^(?P<kind>[cl])[rwxsStT-]{9}\S*\s.*\s/dev/gpiochip0(?: -> (?:/dev/)?gpiochip(?P<target>\d+))?$"
+)
+# Cursor positioning, which tmux uses to place text: read as a line break, so that what it placed stays a line.
+_CURSOR_PLACED = re.compile(r"\x1b\[[0-9;]*[Hf]")
+
+
+def uncut(output) -> str:
+    """The whole stream WebTerminal.run saw for a command (TerminalOutput.raw), as lines, nothing cut away.
+
+    Read where the cut readings lose a line: `ls -l /dev/gpiochip0` prints the path the command names, so the terminal
+    takes its only line for the echo and cuts it. The echo and the prompt stay in this text, so only a decision that
+    cannot mistake them for output may read it (gpiochip0 and rp1_chip, whose lines they never match).
+    """
+    return ocr.strip_ansi(_CURSOR_PLACED.sub("\n", output.raw))
 
 
 def gpiochip0(output: str) -> tuple[str, int | None]:
-    """What `ls -l /dev/gpiochip0` says it is: ("device", None), ("link", N), ("missing", None) or ("unknown", None)."""
-    lines = _lines(output)
-    if any("No such file or directory" in line for line in lines):
-        return "missing", None
-    for line in lines:
+    """What `ls -l /dev/gpiochip0` says it is: ("device", None), ("link", N), ("missing", None) or ("unknown", None).
+
+    "unknown" too when the text shows two different answers (a repainted screen holding an older listing).
+    """
+    found = set()
+    for line in _lines(output):
+        if "No such file or directory" in line and "/dev/gpiochip0" in line:
+            found.add(("missing", None))
         match = _LS_ENTRY.match(line)
         if match is None:
             continue
         if match.group("kind") == "c" and match.group("target") is None:
-            return "device", None
-        if match.group("kind") == "l" and match.group("target") is not None:
-            return "link", int(match.group("target"))
-    return "unknown", None
+            found.add(("device", None))
+        elif match.group("kind") == "l" and match.group("target") is not None:
+            found.add(("link", int(match.group("target"))))
+        else:
+            found.add(("unknown", None))
+    return found.pop() if len(found) == 1 else ("unknown", None)
 
 
 def gpiochip0_action(gpiodetect: str, ls: str) -> tuple[str, str]:
@@ -222,34 +279,45 @@ def load_through_the_terminal(
 
     In order:
       1. the card must be a converted CLE-215+ (`identify`), or CardNotEligible is raised and nothing is changed;
-      2. `may_disrupt()` (raises when the board must not be disrupted), then `upload()`, which uploads the file
-         through the page and checks that it landed;
+         `may_disrupt()` is asked first, before anything is typed;
+      2. `upload()`, which uploads the file through the page and returns only once the file was shown written just
+         now; `may_disrupt()` (raises when the board must not be disrupted) is asked before anything is typed;
       3. gpiochip0 made the header's GPIO chip, as the include says, or stop. This comes before the detach, not after
          it as on the page: it does not touch the card, and a stop here then leaves the card on the bus;
-      4. `may_disrupt()` again, the detach, and the GATE: `lspci` must list nothing at SLOT, or the loader is never
-         typed;
-      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`);
+      4. `may_disrupt()` again, the detach, and the GATE (`detach_gate`), or the loader is never typed;
+      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`); after a failed load that returned to the
+         prompt, one rescan and listing, recorded, then the failure;
       6. the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times.
     A failure at any step raises (through `evidence`) and nothing later is typed but the cleanup: the uploaded file is
-    deleted by its exact path whatever happened, once `upload()` has been called. `wait(seconds)` waits between
-    listings.
+    deleted by its exact path whatever happened, once `upload()` has shown that this run wrote it. `wait(seconds)`
+    waits between listings.
     """
+    cleanup = cleanup_command(name)  # validated before anything is typed
+    may_disrupt()
     seen = terminal.run(IDENTIFY)
     eligible, detail = identify(seen.text)
     if not eligible:
         raise CardNotEligible(detail)
     evidence.ground_truth("the card is a converted Acorn CLE-215+", True, detail=detail)
 
-    cleanup = cleanup_command(name)  # validated before anything is uploaded
-    may_disrupt()
-    finished = False
+    ours, finished = False, False
     try:
         upload()
+        ours = True  # upload() returns only once the file was shown written just now, by this run
         _gpiochip0(terminal, evidence)
         _detach_load_rescan(terminal, evidence, uploaded_path(name), may_disrupt, wait)
         finished = True
     finally:
-        deleted, why = _delete(terminal, cleanup)
+        if ours:
+            deleted, why = _delete(terminal, cleanup)
+        else:
+            deleted, why = (
+                False,
+                (
+                    "not deleted: the upload's checks did not show that this run wrote the file just now, so a file of "
+                    "that name there may not be ours"
+                ),
+            )
         if finished:
             evidence.ground_truth("the uploaded file was deleted from ~/Uploads", deleted, detail=why)
         else:
@@ -261,7 +329,7 @@ def load_through_the_terminal(
 def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
     detected = terminal.run(GPIODETECT)
     listed = terminal.run(LS_GPIOCHIP0)
-    action, detail = gpiochip0_action(detected.text, listed.text)
+    action, detail = gpiochip0_action(detected.text, uncut(listed))
     if action == "stop":
         evidence.ground_truth(
             "gpiochip0 can be made the header's GPIO chip (pinctrl-rp1)",
@@ -276,8 +344,8 @@ def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
     again = terminal.run(LS_GPIOCHIP0)
     evidence.ground_truth(
         f"the test linked /dev/gpiochip0 to gpiochip{chip}, pinctrl-rp1, as the page says",
-        gpiochip0(again.text) == ("link", chip),
-        detail=f"before: {detail}; after `{link_command(chip)}`, ls shows {again.text!r}",
+        gpiochip0(uncut(again)) == ("link", chip),
+        detail=f"before: {detail}; after `{link_command(chip)}`, ls shows {ocr.normalise(uncut(again))!r}",
     )
 
 
@@ -298,10 +366,13 @@ def _detach_load_rescan(terminal, evidence: EvidenceLog, path: str, may_disrupt,
 
 
 def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> None:
-    gate = terminal.run(LIST)
-    gone, detail = detached(gate.text)
+    listing = terminal.run(LIST)
+    listing_status, _ = terminal.exit_status()
+    absent = terminal.run(ABSENT)
+    absent_status, _ = terminal.exit_status()
+    gone, detail = detach_gate(listing, listing_status, absent, absent_status)
     evidence.ground_truth(
-        f"the card is off the PCIe bus before the load (`{LIST}` lists nothing)",
+        "the card is off the PCIe bus before the load",
         gone,
         detail=detail if gone else f"{detail}; the loader was not started",
     )
@@ -313,7 +384,7 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
         "openFPGALoader programmed the FPGA (`done 1`, exit status 0)",
         loaded,
         detail=f"{loaded_detail} ({status_detail}); output: {programming.text[-400:]!r}"
-        + ("" if loaded else f"; {OFF_THE_BUS}"),
+        + ("" if loaded else f"; {_after_a_failed_load(terminal, evidence)}"),
     )
 
     terminal.run(RESCAN)
@@ -338,6 +409,29 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
         detail=f"after {RESCAN_TRIES} tries {RESCAN_INTERVAL:.0f} s apart {shown}. The card did not come back: "
         "it is off the PCIe bus until a person resets it. Nothing else was done: no reset, no power cycle",
     )
+
+
+def _after_a_failed_load(terminal, evidence: EvidenceLog) -> str:
+    """After a load that failed but returned to the prompt: one rescan and listing, recorded, and what they showed.
+
+    The likeliest failures (the GPIO chip, a missing file, JTAG not answering) leave the FPGA on its flash image, and
+    load.md step 6 says a rescan with no PCIe design is harmless ("A design without PCIe shows none"), so the card is
+    given its chance to be left as found. Never after a timeout (the loader may still hold the line) nor on a busy
+    line: WebTerminal.run refuses that, and the refusal is reported here rather than raised over the load's failure.
+    """
+    try:
+        terminal.run(RESCAN)
+        listing = terminal.run(LIST)
+    except (TerminalBusy, TerminalLost, TimeoutError) as exc:
+        return f"the rescan after it could not be typed or did not return ({exc}); {OFF_THE_BUS}"
+    back, shown = came_back(listing.text)
+    with contextlib.suppress(AssertionError):  # recorded; the load's failure is what is raised
+        evidence.ground_truth(
+            f"after the failed load, the rescan brought the card back on the PCIe bus ({DESIGN_ID})", back, shown
+        )
+    if back:
+        return f"after it one rescan was typed, and the card is back on the bus: {shown}"
+    return f"after it one rescan was typed, and the card did not come back ({shown}): {OFF_THE_BUS}"
 
 
 def _delete(terminal, command: str) -> tuple[bool, str]:
