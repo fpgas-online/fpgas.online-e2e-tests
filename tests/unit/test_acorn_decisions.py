@@ -147,11 +147,11 @@ def test_the_echo_and_prompt_in_the_uncut_stream_are_not_read_as_an_answer():
     assert acorn.gpiochip0(f"ls -l /dev/gpiochip0\n{LS_LINK_13}\npi@acorn-sycamore:~ $") == ("link", 13)
 
 
-def test_uncut_keeps_the_line_the_cut_readings_lose():
-    """`ls -l /dev/gpiochip0` prints the path it names, so the terminal takes its only line for the echo."""
+def test_uncut_keeps_the_line_and_the_cut_readings_keep_it_too():
+    """`ls -l /dev/gpiochip0` prints the path it names. The cut readings once took that line for the echo (#54)."""
     raw = f"ls -l /dev/gpiochip0\r\n{LS_MISSING}\r\n\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
     cut = strip_prompt_and_echo(raw, acorn.LS_GPIOCHIP0)
-    assert cut == ""
+    assert cut == LS_MISSING
     assert acorn.gpiochip0(acorn.uncut(TerminalOutput(cut, cut, cut, raw=raw))) == ("missing", None)
     placed = f"ls -l /dev/gpiochip0\x1b[2;1H{LS_LINK_13}\x1b[3;1H\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
     assert acorn.gpiochip0(acorn.uncut(TerminalOutput("", "", "", raw=placed))) == ("link", 13)
