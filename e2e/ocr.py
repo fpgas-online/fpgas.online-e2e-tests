@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image
@@ -115,7 +116,7 @@ def _blanks_to(length: int, column: int, width: int | None) -> int | None:
     return gap if 0 <= gap <= _TRIMMED_BLANKS else None
 
 
-def as_lines(text: str, width: int | None = None) -> str:
+def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] | None = None) -> str:
     """A terminal stream as the lines a user sees: rows tmux places with the cursor stay lines of their own.
 
     strip_ansi alone deletes cursor positioning, so a row tmux redraws is glued to the row before it: a prompt to
@@ -130,6 +131,10 @@ def as_lines(text: str, width: int | None = None) -> str:
       whose row is not known (the stream begins on a row it never names);
     - a line feed: a new line after the current one;
     - a cursor forward: that many blanks.
+
+    `apart` names lines never to go on with, whatever their length or row: tmux's bar (e2e.terminal passes its
+    test). The bar spans the width, so by length it "ends" at column 1 of a row, and a cursor coming back to
+    column 2 or 3 would otherwise put the rest of an answer or an echo onto it, to be dropped with it.
 
     This is not a screen: what a row overwrites is appended, never put in its place. It is enough to keep what
     one row shows on one line, which is what reading an echo and an answer needs.
@@ -170,10 +175,11 @@ def as_lines(text: str, width: int | None = None) -> str:
             if column == 1:
                 current = open_line(len(lines), row)
                 continue
-            short = {i: _blanks_to(len("".join(line)), column, width) for i, line in enumerate(lines)}
+            open_ = [i for i, line in enumerate(lines) if apart is None or not apart("".join(line))]
+            short = {i: _blanks_to(len("".join(lines[i])), column, width) for i in open_}
             ends_there = [i for i, gap in short.items() if gap is not None]
-            on_row = [i for i, known in enumerate(rows) if known == row]
-            unplaced = [i for i, known in enumerate(rows) if known is None]
+            on_row = [i for i in open_ if rows[i] == row]
+            unplaced = [i for i in open_ if rows[i] is None]
             if ends_there:
                 current = max(ends_there, key=lambda i: touched[i])
                 rows[current] = row

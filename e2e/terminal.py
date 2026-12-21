@@ -328,7 +328,7 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     An echo that wraps is joined over at most _ECHO_ROWS rows, and only when the rows after the first are exactly
     the rest of the command: a likeness over a join would take `echo $?` and its answer `0` for an echo.
     """
-    body = ocr.as_lines(text, _bar_width(text))
+    body = ocr.as_lines(text, _bar_width(text), apart=_is_status_bar)
     lines = [line.rstrip("\r") for line in body.split("\n")]
     if command.strip():
         # A command longer than the terminal is wide wraps: its echo ends on a later row than the prompt it follows.

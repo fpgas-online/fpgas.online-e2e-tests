@@ -174,3 +174,24 @@ def test_a_real_tmux_redraw_while_typing_keeps_only_this_commands_answer():
     assert strip_prompt_and_echo(recorded["raw"], recorded["command"]) == (
         "crw-rw-rw- 1 root root 1, 3 Jul  5 17:06 /dev/null"
     )
+
+
+WIDE_BAR = "\x1b[32;1H[default] 1:bash*" + " " * (119 - 34) + "pi-sw1-p2 09:58AM"
+
+
+def test_text_after_a_bar_repaint_at_column_2_is_not_put_onto_the_bar():
+    """The delta review of PR 58: the bar spans the width, so by length it "ends" before column 2 or 3. Resumed
+    onto, it took the rest of an answer with it when it was dropped, and a whole answer line vanished."""
+    uptime = "uptime\r\n " + WIDE_BAR + "\x1b[31;2H12:00:00 up 3 days\r\n" + PROMPT
+    assert strip_prompt_and_echo(uptime, "uptime") == "12:00:00 up 3 days"
+    status = "echo $?\r\n1" + WIDE_BAR + "\x1b[31;2H0\r\n" + PROMPT
+    assert strip_prompt_and_echo(status, "echo $?") == "10"
+
+
+def test_a_wrapped_echo_whose_second_row_is_resumed_at_column_2_is_still_cut():
+    bar = "\x1b[24;1H[default] 1:bash*" + " " * (80 - 34) + "pi-sw1-p2 09:58AM"
+    prompt = "09:58:07 pi@pi-sw1-p2:~ $ "
+    command = "openFPGALoader --cable libgpiod --pins 10:9:11:8 /home/pi/Uploads/top.bit"
+    typed = 80 - len(prompt) + 1  # one character on the second row: the cursor comes back at column 2
+    raw = command[:typed] + bar + "\x1b[23;2H" + command[typed:] + "\r\nwrite to flash done 1\r\n" + PROMPT
+    assert strip_prompt_and_echo(raw, command) == "write to flash done 1"
