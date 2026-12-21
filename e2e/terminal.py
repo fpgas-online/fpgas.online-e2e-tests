@@ -771,6 +771,16 @@ class WebTerminal:
         try:
             self.wait_for_terminal(timeout=15)
         except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
+            if self._logins == 0:
+                # The page opens its WebSocket (attach() counts them) once webssh's ssh login has
+                # succeeded. None at all: this page never had a terminal to log in through. In the
+                # case seen (#65, a board that is down: "Unable to connect to ...:22") ssh never
+                # connected, so no shell started and no window was opened to leave behind.
+                return Leaving(
+                    True,
+                    f"never connected (the page opened no terminal connection), so it made no login "
+                    f"and no window: {exc}",
+                )
             return Leaving(False, f"there is no terminal to type into, so its window stays: {exc}")
         earlier = (
             f" (this page made {self._logins} logins; a window of an earlier one cannot be reached from here)"

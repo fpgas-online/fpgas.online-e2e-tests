@@ -1063,3 +1063,35 @@ def test_leave_never_raises_when_the_page_is_gone():
 
     assert not leaving.closed and leaving.said.startswith("there is no terminal")
     assert page.keyboard.pressed == []
+
+
+def _terminal_gone(logins):
+    page, term = _ready_terminal("")
+    term._logins = logins
+
+    def no_terminal(timeout):
+        raise TimeoutError("no terminal within 15s; the iframe reads 'Unable to connect to 192.0.2.7:22'")
+
+    term.wait_for_terminal = no_terminal
+    return page, term
+
+
+def test_a_terminal_that_never_connected_left_no_window():
+    """A dead board: webssh never logged in, so the page opened no connection and no window exists (#65)."""
+    page, term = _terminal_gone(logins=0)
+
+    leaving = term.leave(wait=1)
+
+    assert leaving.closed and not leaving.visitor
+    assert leaving.said.startswith("never connected (the page opened no terminal connection), so it made no login")
+    assert "Unable to connect" in leaving.said
+    assert page.keyboard.pressed == []
+
+
+def test_a_terminal_that_connected_and_is_gone_may_have_left_its_window():
+    page, term = _terminal_gone(logins=1)
+
+    leaving = term.leave(wait=1)
+
+    assert not leaving.closed
+    assert leaving.said.startswith("there is no terminal to type into, so its window stays")
