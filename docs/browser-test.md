@@ -28,8 +28,11 @@ On the picked board the scheduled run does four things:
 
 A site passes when every one of these holds. A test never passes on what the page says about itself alone: it must also
 record something observed outside the web application, such as the camera picture or the Pi's own answer.
-A visitor typing in the shared terminal makes the test skip, which counts as a pass for the job; the skip reason
-quotes the screen it saw.
+A visitor typing in the shared terminal is not a fault: nothing is typed, and the test moves to the next idle board of
+the same kind. It skips only when no such board is idle and none was found dead, naming each busy board and quoting
+the screen it saw. A run that then has not one live test passed does not count as a pass: the job fails at its step
+"Nothing observed", which the site's status page can tell apart from a board fault
+([issue 56](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/56)).
 
 ## How often it runs
 
