@@ -3,8 +3,14 @@
 strip_prompt_and_echo keeps what follows the last echo of the command. The echo test used to be a fuzzy cover
 (matching runs over 75 % of the command anywhere in a line), so an answer that repeats the command's path was taken
 for the echo and cut; and strip_ansi deleted cursor positioning without a line break, so rows tmux placed were glued
-to the rows before them. Each test here failed before #54's fix.
+to the rows before them. Most tests here failed before #54's fix; those that guard what must not change (the echo
+is still cut, so a needle in the command or a prompt never counts) passed before and after.
 """
+
+import json
+from pathlib import Path
+
+import pytest
 
 from e2e import ocr
 from e2e.terminal import TerminalOutput, _echoes, strip_prompt_and_echo
@@ -113,3 +119,58 @@ def test_as_lines_starts_a_line_at_each_cursor_placement_and_keeps_blanks_of_a_c
     assert ocr.as_lines("a\x1b[2;1Hb\x1b[Hc") == "a\nb\nc"
     assert ocr.as_lines("0:bash*\x1b[3C\"desktop\"") == '0:bash*   "desktop"'
     assert ocr.as_lines("x\x1b[Cy") == "x y"
+
+
+@pytest.mark.parametrize(
+    ("command", "answer"),
+    [("echo $?", "0"), ("echo $?", "1"), ("echo $?", "12"), ("echo $?", "127"), ("hostname", "pi"), ("wc -l f", "42")],
+)
+def test_a_short_answer_is_kept_and_not_joined_to_the_echo(command, answer):
+    """The review of PR 58: joining the echo's row with a one- or two-character answer looked like a wrapped echo,
+    so `echo $?`'s answer was cut and exit_status read nothing on every load."""
+    assert strip_prompt_and_echo(stream(command, answer), command) == answer
+    assert strip_prompt_and_echo(viewport(command, answer), command) == answer
+
+
+BAR = "\x1b[24;1H[default-10:h- 1:bash*\x1b[60Cpi-sw1-p2 09:58AM"
+
+
+def test_a_bar_repainted_while_the_command_is_typed_does_not_split_the_echo():
+    """tmux repaints its bar mid-keystrokes and puts the cursor back after what was typed (row 23, column 25)."""
+    typed = f"hostn{BAR}\x1b[23;25Hame\r\n"
+    assert strip_prompt_and_echo(f"{typed}pi-sw1-p2\r\n{PROMPT}", "hostname") == "pi-sw1-p2"
+    # Nothing printed: the bar's hostname must not become the answer.
+    assert strip_prompt_and_echo(f"{typed}{PROMPT}", "hostname") == ""
+
+
+def test_a_full_redraw_while_the_command_is_typed_keeps_only_this_commands_answer():
+    """A redraw repaints every row, an earlier `hostname` and its answer included, then puts the cursor back."""
+    redraw = (
+        "\x1b[H\x1b[2J\x1b[1;1Hpi@pi-sw1-p2:~ $ hostname\x1b[2;1Hpi-sw1-p2\x1b[3;1Hpi@pi-sw1-p2:~ $ ls "
+        + BAR
+        + "\x1b[3;22H"
+    )
+    raw = f"ls {redraw}-l /dev/null\r\ncrw-rw-rw- 1 root root 1, 3 Jul  5 17:06 /dev/null\r\n{PROMPT}"
+    assert strip_prompt_and_echo(raw, "ls -l /dev/null") == "crw-rw-rw- 1 root root 1, 3 Jul  5 17:06 /dev/null"
+
+
+def test_an_ocr_reading_of_the_prompt_sign_as_s_is_still_an_echo():
+    screen = "pi@pi-sw1-p2:~ S true\npi@pi-sw1-p2:~ S hostname\npi-swi-p2\npi@pi-sw1-p2:~ $"
+    assert strip_prompt_and_echo(screen, "hostname") == "pi-swi-p2"
+
+
+def test_an_echo_that_wraps_at_a_blank_is_cut_even_without_the_trailing_blank():
+    command = "openFPGALoader --cable libgpiod --pins 26:16:5:6 /home/pi/Uploads/acorn-cle-215p-sqrl_acorn.bit"
+    cut = command.index(" /home")
+    screen = "\n".join([f"{PLAIN_PROMPT}{command[:cut]}", command[cut + 1 :], "done", PLAIN_PROMPT])
+    assert strip_prompt_and_echo(screen, command) == "done"
+
+
+def test_a_real_tmux_redraw_while_typing_keeps_only_this_commands_answer():
+    """Recorded by the review of PR 58: tmux redrew the whole screen while `ls -l /dev/null` was typed, the long
+    prompt wrapping on an 80-column screen. The cursor came back after what was typed; the rest of the command must
+    join that row, or no echo is found and the whole redrawn screen is read as the answer."""
+    recorded = json.loads((Path(__file__).parent / "data" / "tmux-redraw-mid-echo.json").read_text())
+    assert strip_prompt_and_echo(recorded["raw"], recorded["command"]) == (
+        "crw-rw-rw- 1 root root 1, 3 Jul  5 17:06 /dev/null"
+    )

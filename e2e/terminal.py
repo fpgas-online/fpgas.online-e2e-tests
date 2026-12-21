@@ -248,6 +248,14 @@ def at_a_prompt(text: str, prompt: str = DEFAULT_PROMPT) -> bool:
 _ECHO_LIKENESS = 0.85
 # How many rows an echo may take: a command longer than the terminal is wide wraps onto the next rows.
 _ECHO_ROWS = 3
+# A prompt whose "$" OCR read as a letter or a digit: "pi@pi7:~ S". Only in a prompt's shape, user@host:path.
+_MISREAD_PROMPT_END = re.compile(r"[\w.-]+@[\w.-]+:\S*\s*[S§5]$")
+
+
+def _typed_after(head: str) -> bool:
+    """Is this what comes before a typed command: nothing, or a prompt (its "$" or "#", or OCR's misread of "$")?"""
+    head = head.rstrip()
+    return head == "" or head[-1] in "$#" or _MISREAD_PROMPT_END.search(head) is not None
 
 
 def _echoes(line: str, command: str) -> bool:
@@ -264,11 +272,7 @@ def _echoes(line: str, command: str) -> bool:
     if not wanted:
         return False
 
-    def typed_after(head: str) -> bool:
-        head = head.rstrip()
-        return head == "" or head[-1] in "$#"
-
-    if seen.endswith(wanted) and typed_after(seen[: -len(wanted)]):
+    if seen.endswith(wanted) and _typed_after(seen[: -len(wanted)]):
         return True
     # OCR drops or bends a character or two, so the end of the line may be a little shorter or longer than the
     # command: try each split near its length. Never for a command too short for likeness to mean anything.
@@ -278,14 +282,33 @@ def _echoes(line: str, command: str) -> bool:
         if size > len(seen):
             break
         tail, head = seen[-size:], seen[:-size]
-        if typed_after(head) and difflib.SequenceMatcher(None, tail, wanted).ratio() >= _ECHO_LIKENESS:
+        if _typed_after(head) and difflib.SequenceMatcher(None, tail, wanted).ratio() >= _ECHO_LIKENESS:
             return True
     return False
 
 
 def _is_status_bar(line: str) -> bool:
-    """Is this line tmux's bar? It ends a WebSocket reading when tmux repaints it after the prompt."""
+    """Is this line tmux's bar? tmux repaints it into the WebSocket stream wherever it likes; it is never output."""
     return _status_windows(line.strip()) is not None
+
+
+def _bar_width(text: str) -> int | None:
+    """The terminal's width, from tmux's bar in the stream (it spans the whole width), or None when there is none."""
+    widths = [len(line.rstrip("\r")) for line in ocr.as_lines(text).split("\n") if _is_status_bar(line)]
+    return max(widths) if widths else None
+
+
+def _wraps_to(rows: list[str], command: str) -> bool:
+    """Do these rows hold the command typed after a prompt and wrapped: every row after the first exactly the rest?"""
+    # Compared without whitespace: a row that wraps at a blank may be read without its trailing blanks.
+    def squash(text: str) -> str:
+        return re.sub(r"\s+", "", ocr.strip_ansi(text))
+
+    wanted, rest, first = squash(command), squash("".join(rows[1:])), squash(rows[0])
+    if not rest or not all(row.strip() for row in rows[1:]) or rest == wanted or not wanted.endswith(rest):
+        return False
+    begun = wanted[: -len(rest)]
+    return first.endswith(begun) and _typed_after(first[: -len(begun)])
 
 
 def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT) -> str:
@@ -299,22 +322,27 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     agreement collapses to the WebSocket alone.
 
     Rows that tmux places with the cursor are lines of their own (ocr.as_lines): stripped of escapes alone they
-    glue to the row before, and a prompt or tmux's bar glued to the answer is read as part of it (#54). What
-    follows the answer -- prompts, blank rows, tmux's bar repainted -- is dropped from the end.
+    glue to the row before, and a prompt or tmux's bar glued to the answer is read as part of it (#54). tmux's bar
+    is dropped wherever it was repainted, and prompts and blank rows from the end.
+
+    An echo that wraps is joined over at most _ECHO_ROWS rows, and only when the rows after the first are exactly
+    the rest of the command: a likeness over a join would take `echo $?` and its answer `0` for an echo.
     """
-    body = ocr.as_lines(text)
+    body = ocr.as_lines(text, _bar_width(text))
     lines = [line.rstrip("\r") for line in body.split("\n")]
     if command.strip():
         # A command longer than the terminal is wide wraps: its echo ends on a later row than the prompt it follows.
-        echoed = [
+        echoed = [i for i, line in enumerate(lines) if _echoes(line, command)]
+        echoed += [
             i + extra
             for i in range(len(lines))
-            for extra in range(_ECHO_ROWS)
-            if i + extra < len(lines) and _echoes("".join(lines[i : i + extra + 1]), command)
+            for extra in range(1, _ECHO_ROWS)
+            if i + extra < len(lines) and _wraps_to(lines[i : i + extra + 1], command)
         ]
         if echoed:
             lines = lines[max(echoed) + 1 :]
-    while lines and (not lines[-1].strip() or re.search(prompt, lines[-1], re.MULTILINE) or _is_status_bar(lines[-1])):
+    lines = [line for line in lines if not _is_status_bar(line)]
+    while lines and (not lines[-1].strip() or re.search(prompt, lines[-1], re.MULTILINE)):
         lines = lines[:-1]
     return "\n".join(lines).strip()
 
