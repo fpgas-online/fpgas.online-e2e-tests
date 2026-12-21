@@ -503,9 +503,11 @@ def test_a_message_in_the_bars_place_is_tmuxs_status_line_too():
     assert text_status_row(screen) is not None and current_window(text_status_row(screen)) is None
 
 
-def test_a_painted_row_that_is_not_the_last_is_not_tmuxs_status_line():
+def test_a_painted_row_with_text_under_it_is_not_tmuxs_status_line():
+    """tmux's status line is the lowest row that holds anything; a painted row above other text is not it (#57)."""
     mirror = _mirror(PROMPT)
-    mirror.received(f"\x1b7\x1b[23;1H\x1b[30;42m{BAR.ljust(80)}\x1b[0m\x1b8")
+    mirror.received(f"\x1b7\x1b[23;1H\x1b[30;42m{BAR.ljust(80)}\x1b[0m\x1b[24;1Hsomething under it\x1b8")
+    assert mirror.text().status_row is None
     assert read_text_screen(mirror.text()).state == "unknown"
 
 
