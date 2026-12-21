@@ -196,3 +196,26 @@ def test_a_machine_that_has_gone_says_nothing_about_the_camera_of_the_one_there_
                         {"hostname": "pi-sw2-p11", "serial": "b", "condition": "operational", "cameras": []},
                         {"hostname": "pi-sw2-p48", "serial": "c", "condition": "missing", "cameras": []}]}
     assert cameras_by_hostname(json.dumps(doc)) == {"pi-sw2-p11": False}  # p48: not known, never "no camera"
+
+
+def test_labels_are_the_boards_labels_on_the_pis():
+    import json
+
+    from e2e.site import labels_by_hostname
+
+    doc = {
+        "machines": [
+            {"hostname": "pi-sw1-p10", "label": "Pi 3 Model B+ 1 GB 000000004fe3e7e4",
+             "boards": [{"label": "netv2-basil 0x0038a44663258854"}]},
+            {"hostname": "pi-sw2-p46", "label": "Pi 5 2 GB 0cd35697db04a4ab", "boards": []},
+            {"hostname": "pi-sw2-p47", "label": None, "boards": []},
+            {"hostname": "pi-sw2-p9", "label": "Pi 4 old", "boards": [], "condition": "missing"},
+            {"hostname": "pi-sw2-p8", "label": "Pi 3 a", "boards": []},
+            {"hostname": "pi-sw2-p8", "label": "Pi 3 b", "boards": []},
+        ]
+    }
+    assert labels_by_hostname(json.dumps(doc)) == {
+        "pi-sw1-p10": "netv2-basil 0x0038a44663258854 on Pi 3 Model B+ 1 GB 000000004fe3e7e4",
+        "pi-sw2-p46": "Pi 5 2 GB 0cd35697db04a4ab",
+    }
+    assert labels_by_hostname("not json") == {}

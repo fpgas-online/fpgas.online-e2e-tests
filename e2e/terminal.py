@@ -108,7 +108,8 @@ class ShellLine(NamedTuple):
     Only `busy` is a visitor. Everything else that is not `free` is a fault
     to fail on, quoting the screen: a skip hides a broken board.
 
-    typed: for `busy`, the text on the prompt row itself, after the prompt.
+    typed: for `busy`, the text on the prompt row itself, after the prompt, when
+    that row is the cursor's own (a visitor typing); else empty.
     """
 
     state: str
@@ -237,7 +238,9 @@ def read_text_screen(screen: TextScreen) -> ShellLine:
         if any(_BROKEN.search(row) for row in [*between, *under]):
             return ShellLine("broken", text)
         if typed:
-            return ShellLine("busy", text, typed)
+            # `typed` only when the prompt row is the cursor's own: a prompt-shaped line in a running command's
+            # output above the cursor is no sign of what a visitor typed (#56).
+            return ShellLine("busy", text, typed if y == cy else "")
         if y != cy or between or under or cx < len(rows[cy].rstrip()):
             return ShellLine("unknown", text)
         return ShellLine("free", "")

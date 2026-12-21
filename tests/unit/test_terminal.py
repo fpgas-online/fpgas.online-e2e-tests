@@ -992,6 +992,16 @@ def test_leave_on_a_closed_connection_names_no_visitor_even_with_text_on_the_lin
     assert not leaving.closed and leaving.visitor == ""
 
 
+def test_leave_under_its_own_running_command_whose_output_looks_like_a_prompt_names_no_visitor():
+    """journalctl -f printing a prompt-shaped line: the text after it is output, not a visitor (review of #61)."""
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ journalctl -f\nDec 21 pi@pi7:~ $ sudo reboot\n", BAR))
+    term._typed = ("journalctl -f",)
+
+    leaving = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [] and not leaving.closed and leaving.visitor == ""
+
+
 def test_leave_with_no_tmux_names_no_visitor_even_on_a_line_with_text():
     """Without tmux nobody else can type into the login's shell, and setup-pi's tidy does not apply."""
     page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ sudo apt install pipx"))

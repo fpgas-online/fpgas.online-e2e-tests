@@ -146,12 +146,17 @@ FLEET_LIST = Path({fleet_list!r}).read_text()
 
 
 class _Request:
+    reads = 0
+
     def get(self, url):
         # the site's /fleet/registry.json, with each machine's cameras as the test says (listed unless it says not)
         assert url.endswith("/fleet/registry.json"), url
+        _Request.reads += 1
+        print(f"REGISTRY READ {{_Request.reads}}")
         doc = json.loads(FLEET_LIST)
         for machine in doc["machines"]:
             machine["cameras"] = [1] if {cameras!r}.get(machine["serial"], True) else []
+            machine["label"] = {labels!r}.get(machine["serial"], machine["label"])
         return _Response(json.dumps(doc))
 
 
@@ -253,6 +258,7 @@ def _nested(
     wanted=(),
     left=(True, "closed window 3; tmux's bar now reads '[default-30:h*'"),
     busy_hosts=(),
+    labels=None,
     test="def test_it(board_page):\n    board_page()\n",
 ):
     pytester.makeconftest(
@@ -262,6 +268,7 @@ def _nested(
             preload=preload,
             camera_live=camera_live,
             cameras=cameras or {},
+            labels=labels or {},
             fleet_list=str(FLEET_LIST),
             on_dead=on_dead,
             wanted=set(wanted),
@@ -443,16 +450,22 @@ def test_a_visitor_on_every_board_during_the_test_skips_naming_each(pytester):
 
 
 def test_a_window_left_only_for_a_visitor_is_reported_not_failed_and_listed_in_the_summary(pytester, monkeypatch):
+    """Listed by the board's label (the fleet registry's), never by its port, with the time."""
     summary = pytester.path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     said = "typed nothing, so window 1 stays: a visitor is using the terminal"
-    result = _nested(pytester, "None", left=(False, said, "sudo apt install pipx"))
+    labels = {P47: "Pi 5 2 GB 285df3f84af242d0"}
+    result = _nested(pytester, "None", left=(False, said, "sudo apt install pipx"), labels=labels)
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(
-        ["*pi-sw2-p47), * UTC: left for setup-pi's tidy: a visitor was on the line ('sudo apt install pipx')*"]
+        [
+            "*Pi 5 2 GB 285df3f84af242d0 (host pi-sw2-p47), 20*-*-* *:*:* UTC: left for setup-pi's tidy: "
+            "a visitor was on the line ('sudo apt install pipx')*"
+        ]
     )
     listed = summary.read_text()
-    assert "Acorn (cle-215+) (host pi-sw2-p47)" in listed and "left for setup-pi's tidy" in listed
+    assert listed.startswith("- Web terminal window Pi 5 2 GB 285df3f84af242d0 (host pi-sw2-p47), ")
+    assert "left for setup-pi's tidy" in listed
 
 
 def test_a_window_left_with_no_visitor_named_still_fails(pytester):
@@ -461,3 +474,29 @@ def test_a_window_left_with_no_visitor_named_still_fails(pytester):
     result = _nested(pytester, "None", left=(False, said, ""))
     result.assert_outcomes(passed=1, errors=1)
     result.stdout.fnmatch_lines(["*WindowLeftBehind*" + said + "*"])
+
+
+def test_a_board_standing_in_is_chosen_from_the_list_already_read_not_a_second_registry_read(pytester):
+    """Read again, an unreadable registry would turn every board's camera to unknown, another kind (review of #61)."""
+    test = (
+        "from e2e.terminal import TerminalBusy\n"
+        "from tests.busy import on_an_idle_board\n"
+        "def test_it(board_page, evidence):\n"
+        "    def journey(session):\n"
+        "        if session.board.hostname == 'pi-sw2-p47':\n"
+        "            raise TerminalBusy('a visitor came to pi-sw2-p47')\n"
+        "        print('JOURNEY ON', session.board.hostname)\n"
+        "    on_an_idle_board(board_page, evidence, journey)\n"
+    )
+    result = _nested(pytester, "None", test=test)
+    result.assert_outcomes(passed=1)
+    assert result.stdout.str().count("REGISTRY READ") == 1
+    result.stdout.fnmatch_lines(["*JOURNEY ON pi-sw2-p46*"])
+
+
+def test_each_fresh_call_chooses_afresh(pytester):
+    test = "def test_it(board_page):\n    print('FIRST', board_page().board.hostname)\n" \
+        "    print('SECOND', board_page().board.hostname)\n"
+    result = _nested(pytester, "None", test=test)
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*FIRST pi-sw2-p47*", "*SECOND pi-sw2-p47*"])

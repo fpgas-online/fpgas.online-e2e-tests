@@ -66,6 +66,13 @@ def test_a_passing_test_that_is_not_live_does_not_count_even_with_live_in_its_id
     assert _session(pytester, tests).ret == observed.EXIT_CODE
 
 
+@pytest.mark.parametrize("option", ["--collect-only", "--setup-plan"])
+def test_a_listing_is_not_a_session_that_observed_nothing(pytester, option):
+    pytester.makeconftest(CONFTEST)
+    pytester.makepyfile("import pytest\n\n" + LIVE_PASS)
+    assert pytester.runpytest("-p", "no:playwright", option).ret == 0
+
+
 def test_a_session_with_no_live_tests_is_left_alone(pytester):
     result = _session(pytester, "def test_unit():\n    pass\n\ndef test_skipped():\n    pytest.skip('x')\n")
     assert result.ret == 0

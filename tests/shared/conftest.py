@@ -40,12 +40,18 @@ def board_page(
     opened: list[BoardSession] = []
     tried: set[str] = set()
     busy: list[str] = []  # "hostname: why", every board passed over because a visitor was on its terminal
+    listed: list = []  # the boards the index listed, read once per fresh board_page() call
     disruptive_test = request.node.get_closest_marker("disruptive") is not None
 
     def _open(of_kind=None) -> BoardSession:
-        """A working board; with `of_kind`, only one of that kind (picker.kind) not tried yet."""
-        page.goto(site.index_url, wait_until="domcontentloaded")
-        boards = detect_cameras(parse_boards(page.content()), page_fetcher(page, site))
+        """A working board; with `of_kind`, only one of that kind (picker.kind) not tried yet, from the list
+        the fresh call read: read again, an unreadable registry would change every board's kind (#56)."""
+        if of_kind is None:
+            tried.clear()
+            busy.clear()
+            page.goto(site.index_url, wait_until="domcontentloaded")
+            listed[:] = detect_cameras(parse_boards(page.content()), page_fetcher(page, site))
+        boards = listed
         # A claim, not ground truth: this is the site talking about itself.
         # Recording it as ground truth satisfied has_ground_truth for every
         # live test before its body ran, which disarmed the one guard the
@@ -179,7 +185,7 @@ def _report_left_for_tidy(board, leaving: Leaving) -> None:
     """Print, and list in the job summary, a window left only because a visitor's text was on its line."""
     when = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     line = (
-        f"{board.fpga_board} (host {board.hostname}), {when}: left for setup-pi's tidy: a visitor was on the line "
+        f"{board.named}, {when}: left for setup-pi's tidy: a visitor was on the line "
         f"({leaving.visitor!r})"
     )
     print(f"[e2e] {line}")

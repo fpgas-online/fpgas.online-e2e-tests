@@ -40,6 +40,9 @@ class Observed:
             self.passed.add(report.nodeid)
 
     def pytest_sessionfinish(self, session, exitstatus):
+        option = session.config.option
+        if any(getattr(option, name, False) for name in ("collectonly", "setuponly", "setupplan")):
+            return  # nothing was meant to run: a listing, not a session that observed nothing
         live = self.live
         if not nothing_observed(len(live), len(self.passed), int(exitstatus)):
             return

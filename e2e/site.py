@@ -128,12 +128,47 @@ def detect_cameras(boards: list[Board], fetch: Callable[[str], str]) -> list[Boa
     as a camera board: only the registry saying "no cameras" removes the camera
     step, so a camera board whose feed died still fails it. Cameras the Pi
     reports are what is connected, not whether the feed is live.
+
+    Each board's `label` comes from the same registry (labels_by_hostname).
     """
     try:
-        cameras = cameras_by_hostname(fetch("/fleet/registry.json"))
+        text = fetch("/fleet/registry.json")
     except Exception:  # noqa: BLE001 - an unreadable registry says nothing about any camera
-        cameras = {}
-    return [dataclasses.replace(board, has_camera=cameras.get(board.hostname)) for board in boards]
+        text = ""
+    cameras, labels = cameras_by_hostname(text), labels_by_hostname(text)
+    return [
+        dataclasses.replace(board, has_camera=cameras.get(board.hostname), label=labels.get(board.hostname))
+        for board in boards
+    ]
+
+
+def labels_by_hostname(text: str) -> dict[str, str]:
+    """Hostname -> its labels, from the site's /fleet/registry.json: the boards' labels on the Pi's.
+
+    "acorn-olive 0x0054e48664b04854 on Pi 5 2 GB 285df3f84af242d0"; only the
+    Pi's when it lists no board label. Missing machines are left out, and so is
+    a hostname two machines claim with different labels: no label is better
+    than the wrong one. A text that is not the registry gives {}.
+    """
+    try:
+        machines = json.loads(text)["machines"]
+    except (ValueError, KeyError, TypeError):
+        return {}
+    found: dict[str, str | None] = {}
+    for machine in machines if isinstance(machines, list) else []:
+        if not isinstance(machine, dict) or not isinstance(machine.get("hostname"), str):
+            continue
+        if machine.get("condition") == "missing":
+            continue
+        pi = machine.get("label") if isinstance(machine.get("label"), str) else ""
+        boards = machine.get("boards") if isinstance(machine.get("boards"), list) else []
+        names = [b["label"].strip() for b in boards if isinstance(b, dict) and isinstance(b.get("label"), str)]
+        label = " on ".join(part for part in ("; ".join(n for n in names if n), pi.strip()) if part)
+        if not label:
+            continue
+        hostname = machine["hostname"].strip()
+        found[hostname] = label if found.get(hostname, label) == label else None
+    return {hostname: label for hostname, label in found.items() if label}
 
 
 def page_fetcher(page, site: Site) -> Callable[[str], str]:
