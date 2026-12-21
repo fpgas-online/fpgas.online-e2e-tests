@@ -10,6 +10,7 @@ import pytest
 from e2e import known_failures, observed
 from e2e.audit import NEEDS_DISRUPTIVE
 from e2e.evidence import EvidenceLog
+from e2e.hold_plugin import DeployHoldPlugin
 from e2e.picker import OnDead
 from e2e.protection import DisruptionGuard, parse_boards_option, require_named_boards
 from e2e.site import Site
@@ -37,6 +38,14 @@ def pytest_addoption(parser):
         help="run only on these boards, by hostname (comma separated): the audit audits only them, and the "
         "shared tests choose only among them (and fail if the site lists none of them); no test opens any "
         "other board. Required with --disruptive, which never chooses its board",
+    )
+    parser.addoption(
+        "--deploy-hold",
+        default="obey",
+        choices=["obey", "ignore"],
+        help="obey (the default): a live test that fails while the site's deploy hold says a deploy is in "
+        "progress is skipped with the hold's text (e2e.hold_plugin, #66). ignore: failures stand, for a canary "
+        "run during a deploy",
     )
 
 
@@ -232,3 +241,6 @@ def pytest_runtest_makereport(item, call):
 def pytest_configure(config):
     # A session that ran live tests and passed none ends "nothing observed", not green (#56).
     config.pluginmanager.register(observed.Observed(), "e2e-observed")
+    # A deploy that starts during the run: its failures are skips with the hold's text, unless told to ignore (#66).
+    if config.getoption("--deploy-hold") == "obey":
+        config.pluginmanager.register(DeployHoldPlugin(config.getoption("--site")), "e2e-deploy-hold")

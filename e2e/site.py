@@ -10,15 +10,7 @@ from collections.abc import Callable
 from bs4 import BeautifulSoup
 
 from e2e.board import Board
-
-SITES = {
-    "welland": "https://welland.fpgas.online",
-    "ps1": "https://ps1.fpgas.online",
-}
-
-# The sites whose name has an IPv6 address. e2e.ipv6 fails a site that is here and has none, and one that has one and
-# is not here.
-IPV6_SITES = {"welland"}
+from e2e.sites import IPV6_SITES, SITES  # noqa: F401 - re-exported: e2e.site.SITES is read elsewhere
 
 # welland's card is headed with the board's own name ("acorn-sycamore") and carries its
 # host name as data-hostname (fpgas.online-site, December 2026). Older builds head it

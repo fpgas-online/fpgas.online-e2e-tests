@@ -42,6 +42,12 @@ started five or more hours earlier. A run that does not test still ends as succe
 when due ([issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far fewer
 scheduled runs than that asks for.
 
+A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops
+a held site, and the job "When a deploy holds a site: not tested (<site>)" says why. A hold that cannot be read fails
+the run; a site without the hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with
+the hold's text; when every test ends so, the job fails at "Nothing observed", which the alarm marks as not a board
+fault ([issue 66](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/66)).
+
 Measured on 17 Dec 2026 from the Actions API, over the scheduled runs from 5 Nov to 16 Dec 2026: the median gap
 between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. The gaps over 24 hours were 25.3 and 34.8
 hours. The table and the method are in
@@ -50,19 +56,21 @@ The same issue records that on 16 Dec 2026 none of the first three hourly slots 
 
 ## What opens and closes an alarm
 
-A second workflow, `alarm.yml`, runs on its own hourly cron and keeps three issues true. It reads the runs of
+A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issues true. It reads the runs of
 `e2e.yml` on `main`; runs of other branches never count.
 
 | Issue title | Opens when | Closes when |
 |---|---|---|
 | `welland: the browser test failed` | the newest finished run that tested welland failed there | a run passes at welland |
 | `ps1: the browser test failed` | the newest finished run that tested ps1 failed there | a run passes at ps1 |
+| `welland: not tested for 24 hours` | no run in 24 hours tested welland, and a deploy hold kept it from being tested in at least one | a run tests welland |
+| `ps1: not tested for 24 hours` | the same for ps1 | a run tests ps1 |
 | `no scheduled browser test has started for 24 hours` | the newest scheduled run is more than 24 hours old, or there is none | a scheduled run starts |
 
 Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
 the other's issue. A run that broke before testing, with failed unit tests or a failed plan job, counts as a failure
 at every site. A run that tested a site and passed closes that site's issue, whether it was scheduled or started by
-hand.
+hand. A site the plan found held by a deploy gives no result: its issue is neither opened nor closed.
 
 An open site issue gets at most one comment a day for the same reason; the stale-schedule issue gets one when the newest scheduled run changes. An alarm that fires again reopens its old issue
 and adds a comment. The `ps1` issue says that site has its own operator and that the issue only records what the test
@@ -81,8 +89,10 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
 
 ## Running it by hand
 
-- In GitHub, open the Actions tab, pick the `e2e` workflow and use "Run workflow". A dispatched run always tests.
-  Its inputs choose the site, the board (`boards`), the seed, and an audit of every board.
+- In GitHub, open the Actions tab, pick the `e2e` workflow and use "Run workflow". A dispatched run always tests,
+  unless a deploy holds every site it asks for.
+  Its inputs choose the site, the board (`boards`), the seed, and an audit of every board. `ignore_deploy_hold` tests
+  a site even while a deploy is in progress there, and keeps its failures: for a canary run during a deploy.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:

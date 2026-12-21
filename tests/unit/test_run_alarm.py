@@ -18,6 +18,7 @@ from e2e.run_alarm import (
     site_result,
     site_title,
     stale_alarm,
+    untested_alarm,
 )
 from e2e.site import SITES
 
@@ -417,3 +418,74 @@ def test_a_not_due_run_that_succeeded_is_passed_over():
     run["conclusion"] = "success"
     runs, jobs_of = _runs([run])
     assert site_result("welland", runs, jobs_of) is None
+
+
+# --- a site a deploy kept untested (#66) ---
+
+HELD = "When a deploy holds a site: not tested (welland)"
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+
+def _at(run_id, hours_ago, jobs):
+    created = (NOW - timedelta(hours=hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _run(run_id, jobs, created=created)
+
+
+def test_held_at_every_run_for_a_day_fires_and_lists_the_held_runs():
+    runs, jobs_of = _runs([
+        _at(3, 2, [("plan", "success"), (HELD, "success"), ("shared (ps1)", "success")]),
+        _at(2, 9, [("plan", "success"), (HELD, "success"), ("shared (ps1)", "success")]),
+        _at(1, 30, [("plan", "success"), ("shared (welland)", "success")]),
+    ])
+    alarm = untested_alarm("welland", runs, jobs_of, NOW)
+    assert alarm.title == "welland: not tested for 24 hours" and alarm.firing
+    assert "run 3 " in alarm.body and "run 2 " in alarm.body and "The newest run that tested it is run 1" in alarm.body
+    assert alarm.key == "2026-12-23"  # at most one comment a day
+
+
+def test_tested_within_the_day_is_quiet_even_after_holds():
+    runs, jobs_of = _runs([
+        _at(4, 1, [("plan", "success"), (HELD, "success")]),
+        _at(3, 5, [("plan", "success"), ("shared (welland)", "failure")]),
+    ])
+    alarm = untested_alarm("welland", runs, jobs_of, NOW)
+    assert alarm.firing is False and "run 3" in alarm.all_clear
+
+
+def test_untested_with_no_hold_is_not_this_alarms_to_say():
+    runs, jobs_of = _runs([_at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is None
+
+
+def test_a_hold_older_than_the_day_does_not_fire():
+    runs, jobs_of = _runs([
+        _at(2, 26, [("plan", "success"), (HELD, "success")]),
+        _at(1, 40, [("plan", "success"), ("shared (welland)", "success")]),
+    ])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is None
+
+
+def test_a_failed_run_whose_only_job_that_ran_is_the_held_one_failed_before_any_test():
+    run = _run(6, [("plan", "success"), ("unit", "skipped"), (HELD, "success"), ("shared (ps1)", "cancelled")])
+    run["conclusion"] = "failure"
+    runs, jobs_of = _runs([run])
+    result = site_result("welland", runs, jobs_of)
+    assert not result.passed and result.why == "the run failure before any test ran"
+
+
+def test_the_held_job_name_is_the_workflows_with_the_site_github_adds():
+    from e2e import run_alarm
+
+    text = (Path(__file__).parents[2] / ".github/workflows/e2e.yml").read_text()
+    assert f'    name: "{run_alarm.HELD_PREFIX}"\n' in text
+    assert run_alarm.HELD_JOB == run_alarm.HELD_PREFIX + " ({site})"
+
+
+def test_the_held_job_is_not_a_test_of_the_site():
+    held_then_ps1_failed = _run(5, [("plan", "success"), ("unit", "success"), (HELD, "success"),
+                                    ("shared (ps1)", "failure")])
+    held_then_ps1_failed["conclusion"] = "failure"
+    older = _run(4, [("plan", "success"), ("unit", "success"), ("shared (welland)", "success")])
+    runs, jobs_of = _runs([held_then_ps1_failed, older])
+    result = site_result("welland", runs, jobs_of)
+    assert result.passed and result.run_id == 4
