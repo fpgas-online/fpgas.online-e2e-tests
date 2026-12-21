@@ -44,9 +44,11 @@ class TextScreen(NamedTuple):
     prompt or output row looks like it.
 
     It is not always the last row, nor the whole width: tmux draws for the
-    size of its client, and a client smaller than the page's terminal (another
-    login on the same window, a resize not yet applied) leaves its bar a row
-    or more above the bottom, ending short of the right edge (#57). Read only
+    size it believes the page's terminal has. Until the page's resize reaches
+    it (the first screens after a login; a resize not applied), its bar is a
+    row or more above the bottom, ending short of the right edge (#57). A
+    second, smaller login on the same window does not do this: tmux shrinks
+    the window and fills the rest, but keeps the page's bar on its last row. Read only
     on the last row, such a bar was not seen: the test took the shell for one
     outside tmux and called a closed window left behind, and read the bar as
     text under the prompt, a shell line it could not classify.

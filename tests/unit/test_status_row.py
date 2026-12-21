@@ -6,9 +6,9 @@ screenshot of pi-sw2-p35): tmux drew for a smaller client. Read only on the last
 the bar as text under the prompt ("the shell's line is unknown ('[default-50...')").
 """
 
-from e2e.screen import ScreenMirror
+from e2e.screen import ScreenMirror, replay
 from e2e.terminal import WebTerminal, read_text_screen, text_status_row
-from tests.unit.test_terminal import _leaving_terminal
+from tests.unit.test_terminal import EVENTS, _leaving_terminal
 
 PROMPT = "15:36:25 pi@pi-sw2-p35:~ $ "
 COLS, ROWS = 119, 32
@@ -58,3 +58,12 @@ def test_leave_closes_the_window_under_such_a_bar_and_sees_it_gone():
 
 def test_a_blank_screen_has_no_status_line():
     assert ScreenMirror(COLS, ROWS).text().status_row is None
+
+
+def test_the_recorded_bar_drawn_before_the_pages_resize_reached_tmux_is_found():
+    """acorn-willow's recording: the page has resized to 119x32 while tmux still draws at 80x24, its status line
+    (setup-pi's hint) on row 23; once the resize reaches tmux it moves to the last row, 31."""
+    for upto, row in ((3, 23), (4, 23), (5, 23), (6, 31)):
+        screen = replay(EVENTS[:upto]).text()
+        assert (len(screen.rows), screen.status_row) == (32, row), upto
+        assert text_status_row(screen).startswith("Shared session: everybody on t"), upto
