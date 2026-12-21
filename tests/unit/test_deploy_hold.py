@@ -1,6 +1,8 @@
 """The test reads whether a deploy is in progress at a site, and never reads "cannot tell" as "not held" (#66)."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -128,3 +130,45 @@ def test_main_fails_loud_on_an_unreadable_hold(monkeypatch, capsys, tmp_path):
     assert deploy_hold.main() == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "::error title=Deploy hold unreadable::welland: unknown" in captured.err
+
+
+# --- the workflow (no PyYAML here: the text, as tests/unit/test_schedule_due.py reads it) ---
+
+WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/e2e.yml"
+
+
+def _job(name):
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", WORKFLOW.read_text(), re.MULTILINE | re.DOTALL)
+    assert match, name
+    return match.group(1)
+
+
+def test_the_plan_reads_the_hold_after_choosing_sites_and_its_outputs_come_from_it():
+    plan = _job("plan")
+    assert plan.index("- id: pick") < plan.index("- id: hold")
+    assert "run: python3 -m e2e.deploy_hold >> \"$GITHUB_OUTPUT\"" in plan
+    for name in ("DUE: ${{ steps.due.outputs.due }}", "REASON: ${{ steps.due.outputs.reason }}",
+                 "SITES: ${{ steps.pick.outputs.sites }}", "IGNORE: ${{ inputs.ignore_deploy_hold }}"):
+        assert name in plan, name
+    for output in ("sites", "due", "reason", "held", "held_why"):
+        assert f"      {output}: ${{{{ steps.hold.outputs.{output} }}}}\n" in plan, output
+    assert "steps.pick.outputs.sites }}\n      due" not in plan  # the matrix is the hold's, not the pick's
+
+
+def test_a_held_site_has_a_job_saying_so_true_when_skipped():
+    job = _job("held")
+    assert "    needs: plan\n" in job and "    permissions: {}\n" in job
+    assert "    if: ${{ needs.plan.outputs.held != '' && needs.plan.outputs.held != '[]' }}\n" in job
+    assert '    name: "When a deploy holds a site: not tested"\n' in job
+    assert "        site: ${{ fromJSON(needs.plan.outputs.held) }}\n" in job
+    assert "WHY: ${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}" in job
+    assert '>> "$GITHUB_STEP_SUMMARY"' in job
+
+
+def test_the_dispatch_can_ignore_the_hold_and_the_suite_is_told_so():
+    text = WORKFLOW.read_text()
+    pattern = r"^      ignore_deploy_hold:\n.*\n        default: false\n        type: boolean\n"
+    assert re.search(pattern, text, re.MULTILINE)
+    shared = _job("shared")
+    assert "IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}" in shared
+    assert 'if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi' in shared

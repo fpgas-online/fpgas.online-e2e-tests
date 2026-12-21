@@ -39,7 +39,8 @@ def test_the_workflow_runs_every_two_hours_and_gates_the_tests_on_the_plan():
     text = WORKFLOW.read_text()
     assert '- cron: "0 */2 * * *"' in text
     assert '"0 */6 * * *"' not in text
-    assert "due: ${{ steps.due.outputs.due }}" in text
+    # schedule_due decides first; the deploy hold (#66) passes its answer on, or makes the run not due
+    assert "DUE: ${{ steps.due.outputs.due }}" in text and "due: ${{ steps.hold.outputs.due }}" in text
     assert "run: python3 -m e2e.schedule_due >> \"$GITHUB_OUTPUT\"" in text
     # every job that tests is gated on the plan's answer
     assert text.count("needs.plan.outputs.due == 'true'") == 3
@@ -98,7 +99,7 @@ def test_the_plan_job_says_why_on_one_line(monkeypatch, capsys):
 def test_a_run_that_is_not_due_says_so_in_a_job_of_its_own_and_cancels_nothing():
     text = WORKFLOW.read_text()
     plan = _workflow_job("plan")
-    assert "reason: ${{ steps.due.outputs.reason }}" in plan
+    assert "REASON: ${{ steps.due.outputs.reason }}" in plan and "reason: ${{ steps.hold.outputs.reason }}" in plan
     assert re.search(r"permissions:\n\s+actions: read\n\s+contents: read\n", plan)
     assert "actions: write" not in text and "gh run cancel" not in text
     job = _workflow_job("not-due")

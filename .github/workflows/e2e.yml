@@ -42,6 +42,10 @@ on:
         description: "With audit: also upload a bitstream to and power-cycle every board (public boards; about an hour per site)"
         default: false
         type: boolean
+      ignore_deploy_hold:
+        description: "Test a site even while a deploy is in progress there (a canary run during a deploy; the scheduled run never does)"
+        default: false
+        type: boolean
 
 jobs:
   unit:
@@ -66,10 +70,14 @@ jobs:
     permissions:
       actions: read
       contents: read
+    # And whether a deploy is in progress at a site (#66): a held site is not
+    # tested in this run, and if every site is held the run is not due.
     outputs:
-      sites: ${{ steps.pick.outputs.sites }}
-      due: ${{ steps.due.outputs.due }}
-      reason: ${{ steps.due.outputs.reason }}
+      sites: ${{ steps.hold.outputs.sites }}
+      due: ${{ steps.hold.outputs.due }}
+      reason: ${{ steps.hold.outputs.reason }}
+      held: ${{ steps.hold.outputs.held }}
+      held_why: ${{ steps.hold.outputs.held_why }}
     steps:
       - uses: actions/checkout@v4
       - id: due
@@ -85,6 +93,17 @@ jobs:
             ps1)     echo 'sites=["ps1"]'     >> "$GITHUB_OUTPUT" ;;
             *)       echo 'sites=["welland","ps1"]' >> "$GITHUB_OUTPUT" ;;
           esac
+      - id: hold
+        name: Is a deploy in progress at a site
+        # Reads each site's /fleet/deploy-hold.json (fpgas.online-site #277). A
+        # hold that cannot be read ("unknown", an error, no answer) fails this
+        # job, and with it the run: never read as "not held" (e2e/deploy_hold.py).
+        env:
+          DUE: ${{ steps.due.outputs.due }}
+          REASON: ${{ steps.due.outputs.reason }}
+          SITES: ${{ steps.pick.outputs.sites }}
+          IGNORE: ${{ inputs.ignore_deploy_hold }}
+        run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:
     # A scheduled run that is not due tests nothing, and still ends as success:
@@ -111,6 +130,30 @@ jobs:
           echo "Not due: nothing tested. $REASON"
           printf '## Not due: nothing tested\n\n%s\n\nNo site was tested in this run: its success is not a pass.\n' \
             "$REASON" >> "$GITHUB_STEP_SUMMARY"
+
+  held:
+    # A site where a deploy is in progress is not tested in this run (#66): no
+    # result there, neither a pass nor a failure, so its alarm issue is neither
+    # opened nor closed. This job names each held site and why, in the job list
+    # and the summary. Like the not-due job, its name holds no expression and is
+    # true whether or not it runs; GitHub adds the site to it.
+    needs: plan
+    if: ${{ needs.plan.outputs.held != '' && needs.plan.outputs.held != '[]' }}
+    name: "When a deploy holds a site: not tested"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        site: ${{ fromJSON(needs.plan.outputs.held) }}
+    steps:
+      - name: "${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}"
+        env:
+          WHY: ${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}
+        run: |
+          echo "$WHY"
+          printf '## Deploy hold\n\n%s\n\nNot tested in this run: no result here, neither a pass nor a failure.\n' \
+            "$WHY" >> "$GITHUB_STEP_SUMMARY"
 
   shared:
     # The scheduled run and a plain dispatch pass no --disruptive, so the
@@ -155,11 +198,13 @@ jobs:
           SEED: ${{ inputs.seed }}
           DISRUPTIVE: ${{ inputs.disruptive }}
           BOARDS: ${{ inputs.boards }}
+          IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}
         run: |
           args=(--site "$SITE" --on-dead "$ON_DEAD")
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
           if [ "$DISRUPTIVE" = "true" ]; then args+=(--disruptive); fi
           if [ -n "$BOARDS" ]; then args+=(--boards "$BOARDS"); fi
+          if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi
           rc=0
           xvfb-run -a uv run pytest tests/shared -v -s "${args[@]}" \
             --screenshot on --video retain-on-failure --tracing retain-on-failure \
