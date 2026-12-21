@@ -191,8 +191,8 @@ one: a run on one chosen board that passes closes that site's issue. A run
 that broke before testing (failed unit tests, a failed plan job, a workflow
 that did not start) counts as a failure at every site. A scheduled run that
 skips its tests (within five hours of the last tested one) counts as a start,
-not as a pass. A site a deploy holds (below) gives no result: its issue is
-neither opened nor closed. An open issue gets at most one comment a day per reason, and
+not as a pass. A site the plan finds held by a deploy (below) gives no result: its
+issue is neither opened nor closed. An open issue gets at most one comment a day per reason, and
 an alarm that fires again reopens its old issue. ps1 is run by its own
 operator; its issue records what the test sees there.
 
@@ -224,8 +224,10 @@ fleet watchdog reads it. The plan job reads it for each site (`e2e/deploy_hold.p
 
 A deploy can start while the suite runs. A live test that fails then re-reads the hold
 (`e2e/hold_plugin.py`): if the site is held now, the failure is a skip with the hold's text; if not, or if the hold
-cannot be read, the failure stands. A dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its
-failures, for a canary run during a deploy (`--deploy-hold ignore` on the command line).
+cannot be read, the failure stands. That hold was not seen by the plan, so it is not "no result": when every live
+test ends so, the job fails at its step "Nothing observed", and the site's alarm issue says "not a board fault". A
+dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its failures, for a canary run during a deploy
+(`--deploy-hold ignore` on the command line).
 
 ## Auditing a whole site
 

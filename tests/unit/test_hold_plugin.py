@@ -72,10 +72,18 @@ def test_a_live_failure_while_held_is_a_skip_with_the_holds_text(pytester, monke
     assert "READS=['welland']" in result.stdout.str()  # read once: only for the live failure
 
 
-def test_a_teardown_error_while_held_is_a_skip_too(pytester, monkeypatch):
+def test_a_teardown_error_after_a_passed_call_stands_even_while_held(pytester, monkeypatch):
+    # Skipping it would leave the test a pass: a result, and a green one, for a held site.
     result = _run(pytester, monkeypatch, "held", fail_in="teardown")
     outcomes = result.parseoutcomes()
-    assert outcomes.get("passed") == 1 and outcomes.get("skipped") == 1 and "error" not in outcomes
+    assert outcomes.get("passed") == 1 and outcomes.get("errors") == 1 and "skipped" not in outcomes
+    result.stdout.fnmatch_lines(["*not re-read: the test's call passed, so this error stands*"])
+
+
+def test_a_teardown_error_after_a_failed_call_is_a_skip_too_while_held(pytester, monkeypatch):
+    result = _run(pytester, monkeypatch, "held", fail_in="call teardown")
+    outcomes = result.parseoutcomes()
+    assert outcomes.get("skipped") == 2 and "errors" not in outcomes and "passed" not in outcomes
 
 
 @pytest.mark.parametrize("state", ["not held", "unreadable"])

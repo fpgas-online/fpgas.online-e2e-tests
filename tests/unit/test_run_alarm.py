@@ -465,6 +465,22 @@ def test_a_hold_older_than_the_day_does_not_fire():
     assert untested_alarm("welland", runs, jobs_of, NOW).firing is None
 
 
+def test_a_failed_run_whose_only_job_that_ran_is_the_held_one_failed_before_any_test():
+    run = _run(6, [("plan", "success"), ("unit", "skipped"), (HELD, "success"), ("shared (ps1)", "cancelled")])
+    run["conclusion"] = "failure"
+    runs, jobs_of = _runs([run])
+    result = site_result("welland", runs, jobs_of)
+    assert not result.passed and result.why == "the run failure before any test ran"
+
+
+def test_the_held_job_name_is_the_workflows_with_the_site_github_adds():
+    from e2e import run_alarm
+
+    text = (Path(__file__).parents[2] / ".github/workflows/e2e.yml").read_text()
+    assert f'    name: "{run_alarm.HELD_PREFIX}"\n' in text
+    assert run_alarm.HELD_JOB == run_alarm.HELD_PREFIX + " ({site})"
+
+
 def test_the_held_job_is_not_a_test_of_the_site():
     held_then_ps1_failed = _run(5, [("plan", "success"), ("unit", "success"), (HELD, "success"),
                                     ("shared (ps1)", "failure")])

@@ -106,7 +106,8 @@ jobs:
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:
-    # A scheduled run that is not due tests nothing, and still ends as success:
+    # A run that is not due (a scheduled run within 5 hours of the last tested
+    # one, or any run whose every site a deploy holds, #66) tests nothing, and still ends as success:
     # every machine reader passes over it (the site's status page reads only a
     # shared job that succeeded or failed, e2e.schedule_due counts a skipped
     # unit job as not tested, e2e.run_alarm skips a run that tested no site and
@@ -151,7 +152,7 @@ jobs:
         env:
           WHY: ${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}
         run: |
-          echo "$WHY"
+          echo "Held: $WHY"
           printf '## Deploy hold\n\n%s\n\nNot tested in this run: no result here, neither a pass nor a failure.\n' \
             "$WHY" >> "$GITHUB_STEP_SUMMARY"
 
@@ -263,9 +264,11 @@ jobs:
           SITE: ${{ matrix.site }}
           DISRUPTIVE: ${{ inputs.audit_disruptive }}
           BOARDS: ${{ inputs.boards }}
+          IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}
         run: |
           args=(--site "$SITE")
           if [ "$DISRUPTIVE" = "true" ]; then args+=(--disruptive); fi
+          if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi
           if [ -n "$BOARDS" ]; then args+=(--boards "$BOARDS"); fi
           xvfb-run -a uv run pytest tests/audit -v -s "${args[@]}" \
             --screenshot on --video retain-on-failure --tracing retain-on-failure \

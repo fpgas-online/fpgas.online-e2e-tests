@@ -31,6 +31,7 @@ writes what it read to $GITHUB_STEP_SUMMARY.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
@@ -114,7 +115,7 @@ def fetch(site: str) -> tuple[int, str]:
             return response.status, response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise HoldUnreadable(f"{url(site)} could not be read: {exc}") from None
 
 

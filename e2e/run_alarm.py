@@ -212,9 +212,10 @@ def untested_alarm(site: str, runs: list[dict], jobs_of, now: datetime) -> Alarm
     )
     listed = "\n".join(f"- run {r['id']} (created {r['created_at']}): {r['html_url']}" for r in held)
     body = (
-        f"**{site} has not been tested for more than {int(UNTESTED_AFTER.total_seconds() // 3600)} hours: a deploy "
-        f"was in progress there at the runs that would have tested it.** {newest}\n\n"
-        f"Runs in that time that the site's deploy hold kept from testing it (job \"{held_name}\"):\n\n{listed}\n\n"
+        f"**No run in the last {int(UNTESTED_AFTER.total_seconds() // 3600)} hours tested {site}, and a deploy "
+        f"hold kept it from being tested in at least one of them.** {newest}\n\n"
+        f"The runs in that time that the site's deploy hold kept from testing it (job \"{held_name}\"):\n\n{listed}\n\n"
+        f"If these are few, GitHub's gaps between scheduled runs may account for the rest of the time (#38).\n\n"
         f"The hold ends by itself (fpgas.online-site #277): one that does not end is a stuck root update or a wrong "
         f"marker, which the fleet watchdog alarms on too. Read {site}'s /fleet/deploy-hold.json."
         + footer

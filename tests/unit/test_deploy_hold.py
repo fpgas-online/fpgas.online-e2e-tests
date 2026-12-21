@@ -1,5 +1,6 @@
 """The test reads whether a deploy is in progress at a site, and never reads "cannot tell" as "not held" (#66)."""
 
+import io
 import json
 import re
 from pathlib import Path
@@ -70,6 +71,45 @@ def test_no_answer_at_all_cannot_be_read(monkeypatch):
     monkeypatch.setattr(deploy_hold.urllib.request, "urlopen", refuse)
     with pytest.raises(HoldUnreadable, match="could not be read: <urlopen error Connection refused>"):
         deploy_hold.read("welland")
+
+
+class _Answer:
+    status = 200
+
+    def __init__(self, body, fail=None):
+        self.body, self.fail = body, fail
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        if self.fail:
+            raise self.fail
+        return self.body.encode()
+
+
+def test_a_404_through_fetch_is_not_held(monkeypatch):
+    def not_found(request, timeout):
+        body = io.BytesIO(b"<html>404</html>")
+        raise deploy_hold.urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, body)
+
+    monkeypatch.setattr(deploy_hold.urllib.request, "urlopen", not_found)
+    assert not deploy_hold.read("ps1").held
+
+
+def test_an_answer_cut_off_cannot_be_read(monkeypatch):
+    cut = deploy_hold.http.client.IncompleteRead(b'{"site": "wel', 200)
+    monkeypatch.setattr(deploy_hold.urllib.request, "urlopen", lambda request, timeout: _Answer("", fail=cut))
+    with pytest.raises(HoldUnreadable, match="could not be read: IncompleteRead"):
+        deploy_hold.read("welland")
+
+
+def test_the_live_answer_through_fetch(monkeypatch):
+    monkeypatch.setattr(deploy_hold.urllib.request, "urlopen", lambda request, timeout: _Answer(_doc()))
+    assert deploy_hold.read("welland") == Hold("welland", False, "welland is not held: tested")
 
 
 def _reader(**held):
@@ -169,6 +209,7 @@ def test_the_dispatch_can_ignore_the_hold_and_the_suite_is_told_so():
     text = WORKFLOW.read_text()
     pattern = r"^      ignore_deploy_hold:\n.*\n        default: false\n        type: boolean\n"
     assert re.search(pattern, text, re.MULTILINE)
-    shared = _job("shared")
-    assert "IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}" in shared
-    assert 'if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi' in shared
+    for name in ("shared", "audit"):  # both suites are live: both keep their failures when told to ignore the hold
+        job = _job(name)
+        assert "IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}" in job, name
+        assert 'if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi' in job, name
