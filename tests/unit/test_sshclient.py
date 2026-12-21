@@ -128,7 +128,7 @@ def test_login_sends_the_command_and_closes_its_window(monkeypatch, tmp_path):
 
 def test_a_login_without_tmux_ends_with_the_connection(monkeypatch, tmp_path):
     child, result = _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ ", alive=False)
-    assert result.left == (True, "exited its shell (no tmux); the connection closed")
+    assert result.left[:2] == (True, "exited its shell (no tmux); the connection closed")
 
 
 def test_a_login_that_is_not_its_own_tmux_window_fails_and_says_it_was_kept(monkeypatch, tmp_path):

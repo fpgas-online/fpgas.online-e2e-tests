@@ -65,8 +65,13 @@ class TerminalBusy(RuntimeError):
     """A visitor is using the shared terminal: their text is on the prompt line.
 
     Nothing was typed. The message is the reason a test is skipped with, so it
-    says so in the words a person reads in the summary.
+    says so in the words a person reads in the summary. `typed` is the text on
+    the prompt row (ShellLine.typed), when the raiser read it.
     """
+
+    def __init__(self, message: str, typed: str = ""):
+        super().__init__(message)
+        self.typed = typed
 
 
 class TerminalLost(RuntimeError):
@@ -102,10 +107,13 @@ class ShellLine(NamedTuple):
       none     no prompt line is visible at all
     Only `busy` is a visitor. Everything else that is not `free` is a fault
     to fail on, quoting the screen: a skip hides a broken board.
+
+    typed: for `busy`, the text on the prompt row itself, after the prompt.
     """
 
     state: str
     text: str
+    typed: str = ""
 
 
 # tmux's status bar as it really is, read as text (see e2e.screen), not OCR.
@@ -229,7 +237,7 @@ def read_text_screen(screen: TextScreen) -> ShellLine:
         if any(_BROKEN.search(row) for row in [*between, *under]):
             return ShellLine("broken", text)
         if typed:
-            return ShellLine("busy", text)
+            return ShellLine("busy", text, typed)
         if y != cy or between or under or cx < len(rows[cy].rstrip()):
             return ShellLine("unknown", text)
         return ShellLine("free", "")
@@ -408,10 +416,21 @@ class TerminalOutput:
 
 
 class Leaving(NamedTuple):
-    """What leaving a terminal did: closed, whether this login's window is certainly gone, and what was seen."""
+    """What leaving a terminal did: closed, whether this login's window is certainly gone, and what was seen.
+
+    visitor: set only when nothing was typed for one reason alone, a visitor's
+    text on the prompt row (read as refuse_if_busy reads it: ShellLine "busy",
+    and not a command this terminal typed itself), in a tmux window (a current
+    window read off the bar), on the page's only login.
+    That window is setup-pi's to close (its tmux-tidy, when the login's client
+    has gone and only an idle shell is left), so the caller reports it instead
+    of failing (#56). Empty for every other window left behind: an unreadable,
+    unknown or broken line, no bar, a closed connection, an earlier login.
+    """
 
     closed: bool
     said: str
+    visitor: str = ""
 
 
 class WindowLeftBehind(AssertionError):
@@ -431,6 +450,7 @@ class WebTerminal:
     _mirror: ScreenMirror | None = None
     # How many connections the page has opened: every one is a login, with its own tmux window.
     _logins = 0
+    _typed: tuple[str, ...] = ()  # every command this terminal typed, for telling a visitor's line from its own
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
         self.page = page
@@ -658,7 +678,7 @@ class WebTerminal:
                 f"the terminal still shows {self._shows(screen)!r}"
             )
         if line.state == "busy":
-            raise TerminalBusy(self.busy_reason(line.text, screen.describe()))
+            raise TerminalBusy(self.busy_reason(line.text, screen.describe()), typed=line.typed)
         if line.state != "free":
             raise TerminalLost(
                 f"nothing was typed: the shell's line is {line.state} ({line.text!r}); "
@@ -677,6 +697,7 @@ class WebTerminal:
         self._focus()  # a click inside the terminal: types nothing, and the cursor then draws as it does for a person
         self.refuse_if_busy()  # immediately before the keystrokes
         mark = len(self._frames)
+        self._typed = (*self._typed, command)
         self.page.keyboard.type(command)
         self.page.keyboard.press("Enter")
 
@@ -769,7 +790,12 @@ class WebTerminal:
         try:
             self._focus()
             self.refuse_if_busy()
-        except (TerminalBusy, TerminalLost) as exc:
+        except TerminalBusy as exc:
+            # A visitor only under tmux: without it nobody else can type into this login's shell, and no tidy runs.
+            mine = earlier or window is None or self._typed_by_us(exc.typed)
+            visitor = "" if mine else exc.typed.strip()
+            return Leaving(False, f"typed nothing, so {which} stays: {exc}{earlier}", visitor)
+        except TerminalLost as exc:
             return Leaving(False, f"typed nothing, so {which} stays: {exc}{earlier}")
         except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
             return Leaving(False, f"could not look at the terminal, so {which} stays: {exc!r}{earlier}")
@@ -799,6 +825,12 @@ class WebTerminal:
             f"typed the guarded exit, but after {wait:.0f} s {which} is still there; "
             f"the terminal shows {self.text_screen().describe()!r}{earlier}",
         )
+
+    def _typed_by_us(self, typed: str) -> bool:
+        """Whether the prompt row's text could be a command this terminal typed (our own still running, or
+        wrapped): then it is not a sign of a visitor. Empty text is never a visitor's."""
+        text = typed.strip()
+        return not text or any(c.startswith(text) or text.startswith(c) for c in self._typed)
 
     def exit_status(self) -> tuple[int | None, str]:
         """Ask the shell what the last command returned, the way the site's own demos do.
