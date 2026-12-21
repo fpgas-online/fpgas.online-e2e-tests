@@ -2,9 +2,11 @@
 
 The terminal's readings are cut to what a command printed (e2e.terminal.strip_prompt_and_echo): after the last line
 that echoes the command, without trailing prompt lines. tmux places text with cursor movements, which strip_ansi
-removes without a newline, so a card line glued to the prompt, or a redraw that repeats the echo, leaves an empty
+removed without a newline, so a card line glued to the prompt, or a redraw that repeats the echo, left an empty
 reading with the card still listed. The review of PR 53 found three such streams; an absence-only gate passed all
-three. The gate's pass is therefore a positive token, and the lspci stream is read uncut as well.
+three. The gate's pass is therefore a positive token, and the lspci stream is read uncut as well. Since #54 the
+parsing keeps each placed row a line (ocr.as_lines), so the cut readings keep the card line too; the gate's
+defences stay, because no reading of a terminal is ever certain to hold every line.
 """
 
 import pytest
@@ -43,9 +45,9 @@ GONE = plain(acorn.ABSENT, GONE_LINE)
 
 
 @pytest.mark.parametrize("stream", list(REVIEW_STREAMS.values()), ids=list(REVIEW_STREAMS))
-def test_each_review_stream_leaves_every_cut_reading_empty(stream):
-    """Why an absence-only gate passed: the card's line is gone from what the terminal parsing returns."""
-    assert reading(acorn.LIST, stream).websocket == ""
+def test_each_review_stream_keeps_the_card_line_in_the_cut_reading(stream):
+    """Why an absence-only gate once passed: the parsing lost the card's line. Since #54 it keeps it."""
+    assert reading(acorn.LIST, stream).websocket == CARD
 
 
 @pytest.mark.parametrize("stream", list(REVIEW_STREAMS.values()), ids=list(REVIEW_STREAMS))

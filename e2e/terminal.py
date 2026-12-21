@@ -244,20 +244,71 @@ def at_a_prompt(text: str, prompt: str = DEFAULT_PROMPT) -> bool:
     return re.search(prompt, ocr.strip_ansi(text), re.MULTILINE) is not None
 
 
+# How alike the end of a line and the command must be for an OCR reading of the echo (difflib's ratio).
+_ECHO_LIKENESS = 0.85
+# How many rows an echo may take: a command longer than the terminal is wide wraps onto the next rows.
+_ECHO_ROWS = 3
+# A prompt whose "$" OCR read as a letter or a digit: "pi@pi7:~ S". Only in a prompt's shape, user@host:path.
+_MISREAD_PROMPT_END = re.compile(r"[\w.-]+@[\w.-]+:\S*\s*[S§5]$")
+
+
+def _typed_after(head: str) -> bool:
+    """Is this what comes before a typed command: nothing, or a prompt (its "$" or "#", or OCR's misread of "$")?"""
+    head = head.rstrip()
+    return head == "" or head[-1] in "$#" or _MISREAD_PROMPT_END.search(head) is not None
+
+
 def _echoes(line: str, command: str) -> bool:
-    """Does this line carry the typed command? Exactly, or as OCR renders it."""
+    """Is this line the echo of the typed command? Exactly, or as OCR renders it.
+
+    An echo is where the command was typed: the command ends the line, and before it there is a prompt (ending in
+    "$" or "#") or nothing (the WebSocket stream begins with the keystrokes). An answer that repeats the command's
+    words is not an echo: `ls -l /dev/gpiochip0` answers with a line that ends in `/dev/gpiochip0`, but after the
+    listing, not after a prompt (#54). The old test, matching runs covering 75 % of the command anywhere in the line,
+    took such answers for the echo and cut them away.
+    """
     wanted = ocr.normalise(command)
     seen = ocr.normalise(line)
-    if wanted in seen:
+    if not wanted:
+        return False
+
+    if seen.endswith(wanted) and _typed_after(seen[: -len(wanted)]):
         return True
-    # OCR drops or bends a character or two. The runs it got right, taken
-    # in order and ignoring single stray characters, have to cover most of
-    # the command -- not a word that happens to recur, and never a command
-    # too short for the question to mean anything.
+    # OCR drops or bends a character or two, so the end of the line may be a little shorter or longer than the
+    # command: try each split near its length. Never for a command too short for likeness to mean anything.
     if len(wanted) < 4:
         return False
-    blocks = difflib.SequenceMatcher(None, seen, wanted).get_matching_blocks()
-    return sum(b.size for b in blocks if b.size >= 2) >= 0.75 * len(wanted)
+    for size in range(max(1, len(wanted) - 2), len(wanted) + 3):
+        if size > len(seen):
+            break
+        tail, head = seen[-size:], seen[:-size]
+        if _typed_after(head) and difflib.SequenceMatcher(None, tail, wanted).ratio() >= _ECHO_LIKENESS:
+            return True
+    return False
+
+
+def _is_status_bar(line: str) -> bool:
+    """Is this line tmux's bar? tmux repaints it into the WebSocket stream wherever it likes; it is never output."""
+    return _status_windows(line.strip()) is not None
+
+
+def _bar_width(text: str) -> int | None:
+    """The terminal's width, from tmux's bar in the stream (it spans the whole width), or None when there is none."""
+    widths = [len(line.rstrip("\r")) for line in ocr.as_lines(text).split("\n") if _is_status_bar(line)]
+    return max(widths) if widths else None
+
+
+def _wraps_to(rows: list[str], command: str) -> bool:
+    """Do these rows hold the command typed after a prompt and wrapped: every row after the first exactly the rest?"""
+    # Compared without whitespace: a row that wraps at a blank may be read without its trailing blanks.
+    def squash(text: str) -> str:
+        return re.sub(r"\s+", "", ocr.strip_ansi(text))
+
+    wanted, rest, first = squash(command), squash("".join(rows[1:])), squash(rows[0])
+    if not rest or not all(row.strip() for row in rows[1:]) or rest == wanted or not wanted.endswith(rest):
+        return False
+    begun = wanted[: -len(rest)]
+    return first.endswith(begun) and _typed_after(first[: -len(begun)])
 
 
 def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT) -> str:
@@ -269,14 +320,29 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     side without the command having printed anything -- the hostname sits in
     every prompt, "up" sits in the echo of `uptime -p` -- and the three-way
     agreement collapses to the WebSocket alone.
+
+    Rows that tmux places with the cursor are lines of their own (ocr.as_lines): stripped of escapes alone they
+    glue to the row before, and a prompt or tmux's bar glued to the answer is read as part of it (#54). tmux's bar
+    is dropped wherever it was repainted, and prompts and blank rows from the end.
+
+    An echo that wraps is joined over at most _ECHO_ROWS rows, and only when the rows after the first are exactly
+    the rest of the command: a likeness over a join would take `echo $?` and its answer `0` for an echo.
     """
-    body = ocr.strip_ansi(text)
+    body = ocr.as_lines(text, _bar_width(text), apart=_is_status_bar)
     lines = [line.rstrip("\r") for line in body.split("\n")]
     if command.strip():
+        # A command longer than the terminal is wide wraps: its echo ends on a later row than the prompt it follows.
         echoed = [i for i, line in enumerate(lines) if _echoes(line, command)]
+        echoed += [
+            i + extra
+            for i in range(len(lines))
+            for extra in range(1, _ECHO_ROWS)
+            if i + extra < len(lines) and _wraps_to(lines[i : i + extra + 1], command)
+        ]
         if echoed:
-            lines = lines[echoed[-1] + 1 :]
-    while lines and re.search(prompt, lines[-1], re.MULTILINE):
+            lines = lines[max(echoed) + 1 :]
+    lines = [line for line in lines if not _is_status_bar(line)]
+    while lines and (not lines[-1].strip() or re.search(prompt, lines[-1], re.MULTILINE)):
         lines = lines[:-1]
     return "\n".join(lines).strip()
 

@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image
@@ -95,6 +96,103 @@ def read_clock_debug(image: Image.Image, upscale: int = 3) -> str:
 def strip_ansi(text: str) -> str:
     """Remove terminal escape sequences, keeping the characters a user sees."""
     return _ANSI.sub("", text)
+
+
+# What as_lines acts on: cursor positioning (CUP, "ESC [ row ; col H" or "f"), cursor forward (CUF, "ESC [ n C"),
+# and line feeds. Everything between them is text, stripped of its other escapes.
+_LINE_TOKEN = re.compile(r"\x1b\[(\d*)(?:;(\d*))?[Hf]|\x1b\[(\d*)C|\r?\n")
+
+
+# Blanks a repainted row may have lost at its end (tmux erases to the end of the row instead of writing them).
+_TRIMMED_BLANKS = 2
+
+
+def _blanks_to(length: int, column: int, width: int | None) -> int | None:
+    """How many blanks a line this long lacks to end just before `column` (1-based), on its last row when it wraps
+    at `width`: 0 when it ends there, up to _TRIMMED_BLANKS for a repaint that dropped trailing blanks, else None."""
+    if length == 0:
+        return None
+    gap = (column - 1 - length) % width if width else column - 1 - length
+    return gap if 0 <= gap <= _TRIMMED_BLANKS else None
+
+
+def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] | None = None) -> str:
+    """A terminal stream as the lines a user sees: rows tmux places with the cursor stay lines of their own.
+
+    strip_ansi alone deletes cursor positioning, so a row tmux redraws is glued to the row before it: a prompt to
+    the answer above it, tmux's bar to the prompt (#54). Here the cursor is followed:
+
+    - placed at the start of a row (column 1): a new line, the row tmux is (re)drawing;
+    - placed further along a row: back to a line written before, which goes on where it was. tmux repaints its
+      bar, or the whole screen, in the middle of a command being typed, then puts the cursor back after what was
+      typed; the rest of the command joins it instead of starting a line of its own. The line is the newest one
+      whose length puts its end at that column -- with the terminal's `width` known, counting the rows a long line
+      wraps over, which counting line feeds cannot see -- else the newest line on that row, else the newest line
+      whose row is not known (the stream begins on a row it never names);
+    - a line feed: a new line after the current one;
+    - a cursor forward: that many blanks.
+
+    `apart` names lines never to go on with, whatever their length or row: tmux's bar (e2e.terminal passes its
+    test). The bar spans the width, so by length it "ends" at column 1 of a row, and a cursor coming back to
+    column 2 or 3 would otherwise put the rest of an answer or an echo onto it, to be dropped with it.
+
+    This is not a screen: what a row overwrites is appended, never put in its place. It is enough to keep what
+    one row shows on one line, which is what reading an echo and an answer needs.
+    """
+    lines: list[list[str]] = [[]]
+    rows: list[int | None] = [None]
+    touched: list[int] = [0]
+    clock = 0
+    current = 0
+
+    def write(piece: str) -> None:
+        nonlocal clock
+        if piece:
+            clock += 1
+            lines[current].append(piece)
+            touched[current] = clock
+
+    def open_line(at: int, row: int | None) -> int:
+        nonlocal clock
+        clock += 1
+        lines.insert(at, [])
+        rows.insert(at, row)
+        touched.insert(at, clock)
+        return at
+
+    position = 0
+    for match in _LINE_TOKEN.finditer(text):
+        write(strip_ansi(text[position : match.start()]))
+        position = match.end()
+        token = match.group(0)
+        if token.endswith("\n"):
+            row = rows[current]
+            current = open_line(current + 1, None if row is None else row + 1)
+        elif token.endswith("C"):
+            write(" " * int(match.group(3) or 1))
+        else:
+            row, column = int(match.group(1) or 1), int(match.group(2) or 1)
+            if column == 1:
+                current = open_line(len(lines), row)
+                continue
+            open_ = [i for i, line in enumerate(lines) if apart is None or not apart("".join(line))]
+            short = {i: _blanks_to(len("".join(lines[i])), column, width) for i in open_}
+            ends_there = [i for i, gap in short.items() if gap is not None]
+            on_row = [i for i in open_ if rows[i] == row]
+            unplaced = [i for i in open_ if rows[i] is None]
+            if ends_there:
+                current = max(ends_there, key=lambda i: touched[i])
+                rows[current] = row
+                write(" " * (short[current] or 0))
+            elif on_row:
+                current = max(on_row, key=lambda i: touched[i])
+            elif unplaced:
+                current = max(unplaced, key=lambda i: touched[i])
+                rows[current] = row
+            else:
+                current = open_line(len(lines), row)
+    write(strip_ansi(text[position:]))
+    return "\n".join("".join(line) for line in lines)
 
 
 def normalise(text: str) -> str:
