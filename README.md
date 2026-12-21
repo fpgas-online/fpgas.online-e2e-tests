@@ -174,12 +174,14 @@ in the few milliseconds between the look and the keystrokes is not detected.
 ## Alarm issues
 
 A second workflow, `alarm.yml`, runs every hour on its own cron and keeps
-three issues in this repository true (`e2e/run_alarm.py`, #33):
+these issues in this repository true (`e2e/run_alarm.py`, #33, #66):
 
 | Issue title | Open while | Closed when |
 |---|---|---|
 | `welland: the browser test failed` | the newest run that tested welland failed there | a run passes at welland |
 | `ps1: the browser test failed` | the same for ps1 | a run passes at ps1 |
+| `welland: not tested for 24 hours` | no run in 24 hours tested welland, and a deploy hold kept it from being tested in at least one | a run tests welland |
+| `ps1: not tested for 24 hours` | the same for ps1 | a run tests ps1 |
 | `no scheduled browser test has started for 24 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
 
 Only runs of `main` count. Each site's result is its own job in the newest
@@ -189,7 +191,8 @@ one: a run on one chosen board that passes closes that site's issue. A run
 that broke before testing (failed unit tests, a failed plan job, a workflow
 that did not start) counts as a failure at every site. A scheduled run that
 skips its tests (within five hours of the last tested one) counts as a start,
-not as a pass. An open issue gets at most one comment a day per reason, and
+not as a pass. A site a deploy holds (below) gives no result: its issue is
+neither opened nor closed. An open issue gets at most one comment a day per reason, and
 an alarm that fires again reopens its old issue. ps1 is run by its own
 operator; its issue records what the test sees there.
 
@@ -206,6 +209,23 @@ What it cannot catch: GitHub stopping every schedule in this repository,
 the alarm's own included (the 60-day rule above turns both off). Only a check
 from outside this repository would, and that needs a credential that can
 write issues here.
+
+## While a deploy is in progress
+
+A deploy restarts a site's boards, and a test there would fail on boards that are restarting. The site says when a
+deploy is in progress at `/fleet/deploy-hold.json` (fpgas.online-site #277), derived from the boards' root as the
+fleet watchdog reads it. The plan job reads it for each site (`e2e/deploy_hold.py`, #66):
+
+- **held**: the site is not tested in this run. The job "When a deploy holds a site: not tested (<site>)" says why
+  and until when. If every site is held, the run is not due.
+- **not held**, or **404** (a site without the feature, such as ps1): tested.
+- **anything else** (state `unknown`, an error, no answer, a document that is not the hold's): the plan job fails,
+  and the run with it. A hold that cannot be read is never "not held".
+
+A deploy can start while the suite runs. A live test that fails then re-reads the hold
+(`e2e/hold_plugin.py`): if the site is held now, the failure is a skip with the hold's text; if not, or if the hold
+cannot be read, the failure stands. A dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its
+failures, for a canary run during a deploy (`--deploy-hold ignore` on the command line).
 
 ## Auditing a whole site
 
