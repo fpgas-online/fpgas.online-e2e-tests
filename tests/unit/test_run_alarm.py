@@ -402,10 +402,18 @@ def test_a_failed_suite_step_is_not_called_nothing_observed():
     assert site_result("welland", runs, jobs_of).why == "job 'shared (welland)' failure"
 
 
-def test_a_run_that_could_not_cancel_itself_says_so_not_just_failed_before_testing():
-    run = _run(9, [("plan", "failure"), ("unit", "skipped"), ("shared (welland)", "skipped")])
+def test_a_failed_not_due_job_is_not_a_test_so_the_run_failed_before_any_test_ran():
+    name = "Not due: nothing tested (the last scheduled run that tested started 1:00:00 ago (< 5:00:00); skipping)"
+    run = _run(9, [("plan", "success"), ("unit", "skipped"), (name, "failure"), ("shared (welland)", "skipped")])
     run["conclusion"] = "failure"
-    run["jobs"][0]["steps"] = [{"name": "Not due, so this run is cancelled", "conclusion": "failure"}]
     runs, jobs_of = _runs([run])
-    why = site_result("welland", runs, jobs_of).why
-    assert why.startswith("the run failure before any test ran: a run that was not due could not cancel itself")
+    result = site_result("welland", runs, jobs_of)
+    assert not result.passed and result.why == "the run failure before any test ran"
+
+
+def test_a_not_due_run_that_succeeded_is_passed_over():
+    name = "Not due: nothing tested (the last scheduled run that tested started 1:00:00 ago (< 5:00:00); skipping)"
+    run = _run(10, [("plan", "success"), ("unit", "skipped"), (name, "success"), ("shared (welland)", "skipped")])
+    run["conclusion"] = "success"
+    runs, jobs_of = _runs([run])
+    assert site_result("welland", runs, jobs_of) is None

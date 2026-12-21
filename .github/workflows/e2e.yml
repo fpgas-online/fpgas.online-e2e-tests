@@ -1,4 +1,9 @@
 name: e2e
+# A scheduled run tests only when due (e2e/schedule_due.py); one that is not
+# ends as success with every test skipped, so its name says so up front and
+# its job "Not due: nothing tested" says why (#55). A run's name is fixed when
+# it starts, before the plan job decides, so it cannot say which this run is.
+run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due has the job Not due: nothing tested' || 'e2e' }}"
 
 on:
   schedule:
@@ -59,15 +64,14 @@ jobs:
     # last tested one does not), and the six-hourly slot it serves.
     runs-on: ubuntu-latest
     permissions:
-      actions: write  # to cancel its own run when not due (#55); also reads the earlier runs
+      actions: read
       contents: read
     outputs:
       sites: ${{ steps.pick.outputs.sites }}
       due: ${{ steps.due.outputs.due }}
+      reason: ${{ steps.due.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false  # the token can cancel runs (actions: write); nothing here needs it in git
       - id: due
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,23 +85,29 @@ jobs:
             ps1)     echo 'sites=["ps1"]'     >> "$GITHUB_OUTPUT" ;;
             *)       echo 'sites=["welland","ps1"]' >> "$GITHUB_OUTPUT" ;;
           esac
-      - name: Not due, so this run is cancelled
-        # A run that tests nothing must not read as a pass (#55): cancelled,
-        # not success. Every machine reader already passes over it: the
-        # site's status page reads only a shared job that succeeded or failed,
-        # e2e.schedule_due counts a cancelled job as not tested, and
-        # e2e.run_alarm skips a run that tested no site and did not fail.
-        # The cancel takes the run down with this job; a run still going
-        # after two minutes is a fault, and fails saying so.
-        if: ${{ steps.due.outputs.due == 'false' }}
+
+  not-due:
+    # A scheduled run that is not due tests nothing, and still ends as success:
+    # every machine reader passes over it (the site's status page reads only a
+    # shared job that succeeded or failed, e2e.schedule_due counts a skipped
+    # unit job as not tested, e2e.run_alarm skips a run that tested no site and
+    # did not fail). For a person, this job says so in the job list and the
+    # summary, with the plan job's reason (#55). No cancel: a cancelled
+    # scheduled run may send mail, and that cannot be ruled out.
+    needs: plan
+    if: ${{ needs.plan.outputs.due == 'false' }}
+    name: "Not due: nothing tested (${{ needs.plan.outputs.reason }})"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Say why nothing was tested
         env:
-          GH_TOKEN: ${{ github.token }}
+          REASON: ${{ needs.plan.outputs.reason }}
         run: |
-          echo "Not due (see the Schedule summary): cancelling run $GITHUB_RUN_ID, which tests nothing."
-          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
-          sleep 120
-          echo "::error title=Not cancelled::run $GITHUB_RUN_ID was asked to cancel itself and is still running"
-          exit 1
+          echo "Not due: nothing tested. $REASON"
+          printf '## Not due: nothing tested\n\n%s\n\nNo site was tested in this run: its success is not a pass.\n' \
+            "$REASON" >> "$GITHUB_STEP_SUMMARY"
 
   shared:
     # The scheduled run and a plain dispatch pass no --disruptive, so the

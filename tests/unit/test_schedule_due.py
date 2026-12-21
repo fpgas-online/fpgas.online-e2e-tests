@@ -1,9 +1,10 @@
 """The two-hourly schedule tests only when the last tested scheduled run is 5 hours old (#16)."""
 
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from e2e import schedule_due
+from e2e import run_alarm, schedule_due
 from e2e.schedule_due import MIN_GAP, decide, last_tested_start, slot_of
 
 UTC = timezone.utc
@@ -76,3 +77,44 @@ def test_a_run_under_way_counts_as_testing(monkeypatch):
 
     monkeypatch.setattr(schedule_due, "_gh", fake_gh)
     assert last_tested_start("o/r", 9) == datetime(2026, 10, 7, 11, 0, tzinfo=UTC)
+
+
+def _workflow_job(name):
+    text = WORKFLOW.read_text()
+    match = re.search(rf"^  {name}:\n(.*?)(?=^  [a-z][\w-]*:\n|\Z)", text, re.MULTILINE | re.DOTALL)
+    assert match, name
+    return match.group(1)
+
+
+def test_the_plan_job_says_why_on_one_line(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    schedule_due.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert "reason=workflow_dispatch run: always tests" in lines
+    assert [line.split("=")[0] for line in lines] == ["due", "slot", "reason"]
+
+
+def test_a_run_that_is_not_due_says_so_in_a_job_of_its_own_and_cancels_nothing():
+    text = WORKFLOW.read_text()
+    plan = _workflow_job("plan")
+    assert "reason: ${{ steps.due.outputs.reason }}" in plan
+    assert re.search(r"permissions:\n\s+actions: read\n\s+contents: read\n", plan)
+    assert "actions: write" not in text and "gh run cancel" not in text
+    job = _workflow_job("not-due")
+    assert "    needs: plan\n" in job
+    assert "    if: ${{ needs.plan.outputs.due == 'false' }}\n" in job
+    assert '    name: "Not due: nothing tested (${{ needs.plan.outputs.reason }})"\n' in job
+    assert "    permissions: {}\n" in job
+    assert "REASON: ${{ needs.plan.outputs.reason }}" in job and '>> "$GITHUB_STEP_SUMMARY"' in job
+    assert run_alarm.NOT_DUE_JOB == "Not due: nothing tested"
+
+
+def test_a_scheduled_runs_name_says_it_tests_only_when_due():
+    line = next(x for x in WORKFLOW.read_text().splitlines() if x.startswith("run-name:"))
+    assert "github.event_name == 'schedule'" in line and "tests only when due" in line
+    assert "Not due: nothing tested" in line
+    # Quoted: unquoted, its ": " is a YAML mapping and the whole workflow stops loading,
+    # which no pull-request check would show (e2e.yml runs only on schedule and dispatch).
+    value = line[len("run-name: "):]
+    assert value.startswith('"${{') and value.endswith('}}"') and value.count('"') == 2

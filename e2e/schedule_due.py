@@ -12,8 +12,8 @@ gap shows in the run summaries, not only by listing runs.
 usage (in the workflow's plan job, with GH_TOKEN, GITHUB_REPOSITORY,
 GITHUB_RUN_ID and GITHUB_EVENT_NAME set):
     python -m e2e.schedule_due
-prints `due=true|false` and `slot=<ISO time>` for $GITHUB_OUTPUT, and writes
-the reason to $GITHUB_STEP_SUMMARY.
+prints `due=true|false`, `slot=<ISO time>` and `reason=<one line>` for
+$GITHUB_OUTPUT, and writes the reason to $GITHUB_STEP_SUMMARY.
 """
 
 from __future__ import annotations
@@ -83,6 +83,8 @@ def main() -> int:
         due, reason = decide(now, last_tested_start(os.environ["GITHUB_REPOSITORY"], int(os.environ["GITHUB_RUN_ID"])))
     print(f"due={'true' if due else 'false'}")
     print(f"slot={slot.isoformat()}")
+    # One line, for the not-due job's name and summary (#55): a run that tests nothing says why.
+    print("reason=" + " ".join(reason.split()))
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
