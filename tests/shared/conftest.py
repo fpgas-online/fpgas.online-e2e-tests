@@ -87,8 +87,13 @@ def board_page(
                 # nothing. The next idle board of the same kind stands in (#56);
                 # the test skips only when there is none. A terminal with no
                 # prompt at all is dead, and still lands in `problems` below.
-                of_kind = kind(board) if of_kind is None else of_kind
                 busy.append(f"{board.hostname}: {exc}")
+                if boards_wanted:
+                    # A run given its boards (--boards) tests those and no other: a stand-in would report a
+                    # board fine that was never looked at. It ends with the busy board named (#56).
+                    print(f"[e2e] {board.hostname} is in use by a visitor; named by --boards, so no other stands in")
+                    break
+                of_kind = kind(board) if of_kind is None else of_kind
                 print(f"[e2e] {board.hostname} is in use by a visitor; trying the next idle board of its kind")
                 continue
             if ok:
@@ -109,9 +114,8 @@ def board_page(
             if on_dead is OnDead.FAIL:
                 break
         if busy and not problems:
-            skip_for_busy_terminal(
-                evidence, TerminalBusy("every board of its kind was in use by a visitor:\n  " + "\n  ".join(busy))
-            )
+            what = "the board named by --boards was" if boards_wanted else "every board of its kind was"
+            skip_for_busy_terminal(evidence, TerminalBusy(f"{what} in use by a visitor:\n  " + "\n  ".join(busy)))
         if busy:
             problems += [f"in use by a visitor, passed over: {b}" for b in busy]
         raise AssertionError("no usable board.\n  " + "\n  ".join(problems) + f"\n(--on-dead={on_dead.value})")
@@ -119,6 +123,12 @@ def board_page(
     def next_idle(session: BoardSession, exc: TerminalBusy) -> BoardSession:
         """A visitor came to `session`'s terminal during the test: the next idle board of its kind, or a skip."""
         busy.append(f"{session.board.hostname}: {exc}")
+        if boards_wanted:
+            # Pinned by --boards: never another board (see _open).
+            skip_for_busy_terminal(
+                evidence,
+                TerminalBusy("the board named by --boards was in use by a visitor:\n  " + "\n  ".join(busy)),
+            )
         print(f"[e2e] {session.board.hostname} is in use by a visitor; trying the next idle board of its kind")
         return _open(of_kind=kind(session.board))
 

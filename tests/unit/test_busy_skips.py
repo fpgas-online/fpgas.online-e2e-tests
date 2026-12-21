@@ -500,3 +500,37 @@ def test_each_fresh_call_chooses_afresh(pytester):
     result = _nested(pytester, "None", test=test)
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(["*FIRST pi-sw2-p47*", "*SECOND pi-sw2-p47*"])
+
+
+# -- a run given its boards (--boards) never moves to another (#56; tonight's canary) ------------------------------
+
+
+def test_a_named_board_that_is_busy_is_never_stood_in_for_even_by_another_named_board(pytester):
+    result = _nested(
+        pytester, "None", busy_hosts={"pi-sw2-p47"}, wanted=("pi-sw2-p47", "pi-sw2-p46"), test=SAYS_WHICH
+    )
+    result.assert_outcomes(skipped=1)
+    assert "ON pi-sw2-p46" not in result.stdout.str() and "testing on" not in result.stdout.str()
+    result.stdout.fnmatch_lines(
+        [
+            "*pi-sw2-p47 is in use by a visitor; named by --boards, so no other stands in*",
+            "SKIPPED*the board named by --boards was in use by a visitor:",
+            "  pi-sw2-p47: *",
+        ]
+    )
+
+
+def test_a_visitor_arriving_on_a_named_board_during_the_test_skips_naming_it(pytester):
+    test = (
+        "from e2e.terminal import TerminalBusy\n"
+        "from tests.busy import on_an_idle_board\n"
+        "def test_it(board_page, evidence):\n"
+        "    def journey(session):\n"
+        "        print('JOURNEY ON', session.board.hostname)\n"
+        "        raise TerminalBusy(f'a visitor came to {session.board.hostname}')\n"
+        "    on_an_idle_board(board_page, evidence, journey)\n"
+    )
+    result = _nested(pytester, "None", wanted=("pi-sw2-p47", "pi-sw2-p46"), test=test)
+    result.assert_outcomes(skipped=1)
+    assert result.stdout.str().count("JOURNEY ON") == 1
+    result.stdout.fnmatch_lines(["SKIPPED*the board named by --boards was in use*", "*a visitor came to pi-sw2-p47*"])
