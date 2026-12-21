@@ -88,14 +88,31 @@ window in a shared tmux session group, which would give our login a fresh
 prompt, but the suite has not observed which of the two happens. The guard
 costs nothing, so it stays. What it does, in plain terms:
 
-- **A visitor is using the terminal: the test is skipped, nothing is typed.**
-  Only this skips: the shell's last prompt line has anything after it other
-  than the cursor block (a lone `|`, `_`, `[` or `l` counts as text), with
-  at most unremarkable output under it, which is what a half-typed or
-  running command looks like. The skip reason reads "a visitor is using the
-  terminal: ..." and quotes the screen it was judged from; `-ra` lists it. This
-  applies in the `board_page` fixture, in the web terminal, and after the ssh
-  login. In the audit the cell reads "skipped" with that reason.
+- **A visitor is using the terminal: nothing is typed, and the next idle
+  board of the same kind is tested instead.** Only this counts as a visitor:
+  the shell's last prompt line has anything after it other than the cursor
+  block (a lone `|`, `_`, `[` or `l` counts as text), with at most
+  unremarkable output under it, which is what a half-typed or running command
+  looks like. The test moves on whether the visitor is there when the board is
+  chosen or arrives during the test (`tests.busy.on_an_idle_board`). "The same
+  kind" is the FPGA and whether the board has a camera (`e2e.picker.kind`).
+  The test skips only when every board of that kind is in use; the skip
+  reason names each one and quotes the screen it was judged from, and `-ra`
+  lists it. A run given its boards (`--boards`) never moves to another board:
+  a busy named board is a skip naming it. In the audit the cell reads
+  "skipped" with that reason.
+- **A run that observed nothing fails.** If live tests ran and none passed
+  (every one skipped), the session exits with code 6 and says "nothing
+  observed"; in the workflow the step "Nothing observed" then fails, and the
+  site's status page can tell that from a board fault by the step's name
+  (`e2e/observed.py`).
+- **The window of a login is closed when the test ends**, and a window left
+  behind fails the test, with one exception: when nothing was typed only
+  because a visitor's text was on the line, the window is setup-pi's
+  `tmux-tidy`'s to close once they go. That is printed ("left for setup-pi's
+  tidy: a visitor was on the line") and listed in the job summary with the
+  board's label and the time, never silent. A line that cannot be read, or
+  reads as anything but a visitor typing, still fails.
 - **Everything else that is not a free line fails, quoting the screen.** No
   prompt line at all (a login form, "Authentication failed.", a prompt that
   was there moments ago and is gone), and text under the prompt that is a
