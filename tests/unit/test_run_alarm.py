@@ -403,7 +403,7 @@ def test_a_failed_suite_step_is_not_called_nothing_observed():
 
 
 def test_a_failed_not_due_job_is_not_a_test_so_the_run_failed_before_any_test_ran():
-    name = "Not due: nothing tested (the last scheduled run that tested started 1:00:00 ago (< 5:00:00); skipping)"
+    name = "When not due: nothing tested"
     run = _run(9, [("plan", "success"), ("unit", "skipped"), (name, "failure"), ("shared (welland)", "skipped")])
     run["conclusion"] = "failure"
     runs, jobs_of = _runs([run])
@@ -412,7 +412,7 @@ def test_a_failed_not_due_job_is_not_a_test_so_the_run_failed_before_any_test_ra
 
 
 def test_a_not_due_run_that_succeeded_is_passed_over():
-    name = "Not due: nothing tested (the last scheduled run that tested started 1:00:00 ago (< 5:00:00); skipping)"
+    name = "When not due: nothing tested"
     run = _run(10, [("plan", "success"), ("unit", "skipped"), (name, "success"), ("shared (welland)", "skipped")])
     run["conclusion"] = "success"
     runs, jobs_of = _runs([run])

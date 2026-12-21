@@ -1,9 +1,9 @@
 name: e2e
 # A scheduled run tests only when due (e2e/schedule_due.py); one that is not
 # ends as success with every test skipped, so its name says so up front and
-# its job "Not due: nothing tested" says why (#55). A run's name is fixed when
+# its job "When not due: nothing tested" says why (#55). A run's name is fixed when
 # it starts, before the plan job decides, so it cannot say which this run is.
-run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due has the job Not due: nothing tested' || 'e2e' }}"
+run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due runs the job When not due: nothing tested' || 'e2e' }}"
 
 on:
   schedule:
@@ -96,12 +96,15 @@ jobs:
     # scheduled run may send mail, and that cannot be ruled out.
     needs: plan
     if: ${{ needs.plan.outputs.due == 'false' }}
-    name: "Not due: nothing tested (${{ needs.plan.outputs.reason }})"
+    # The job's name holds no expression and is true whether or not it runs: a
+    # skipped job is still listed in every run that tests, under its name as
+    # written. The reason goes in the step's name, shown only when it runs.
+    name: "When not due: nothing tested"
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 5
     steps:
-      - name: Say why nothing was tested
+      - name: "Not due: ${{ needs.plan.outputs.reason }}"
         env:
           REASON: ${{ needs.plan.outputs.reason }}
         run: |

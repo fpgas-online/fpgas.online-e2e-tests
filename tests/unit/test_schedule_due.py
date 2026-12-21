@@ -104,16 +104,17 @@ def test_a_run_that_is_not_due_says_so_in_a_job_of_its_own_and_cancels_nothing()
     job = _workflow_job("not-due")
     assert "    needs: plan\n" in job
     assert "    if: ${{ needs.plan.outputs.due == 'false' }}\n" in job
-    assert '    name: "Not due: nothing tested (${{ needs.plan.outputs.reason }})"\n' in job
+    assert '    name: "When not due: nothing tested"\n' in job  # no expression: listed, skipped, in every tested run
+    assert '      - name: "Not due: ${{ needs.plan.outputs.reason }}"\n' in job
     assert "    permissions: {}\n" in job
     assert "REASON: ${{ needs.plan.outputs.reason }}" in job and '>> "$GITHUB_STEP_SUMMARY"' in job
-    assert run_alarm.NOT_DUE_JOB == "Not due: nothing tested"
+    assert run_alarm.NOT_DUE_JOB == "When not due: nothing tested"
 
 
 def test_a_scheduled_runs_name_says_it_tests_only_when_due():
     line = next(x for x in WORKFLOW.read_text().splitlines() if x.startswith("run-name:"))
     assert "github.event_name == 'schedule'" in line and "tests only when due" in line
-    assert "Not due: nothing tested" in line
+    assert "When not due: nothing tested" in line
     # Quoted: unquoted, its ": " is a YAML mapping and the whole workflow stops loading,
     # which no pull-request check would show (e2e.yml runs only on schedule and dispatch).
     value = line[len("run-name: "):]

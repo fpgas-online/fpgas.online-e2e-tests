@@ -38,9 +38,9 @@ the screen it saw. A run that then has not one live test passed does not count a
 
 The schedule asks for a run every two hours. A scheduled run tests only if the last scheduled run that tested
 started five or more hours earlier. A run that does not test still ends as success in the run list; its job
-"Not due: nothing tested" and its summary say why, and a scheduled run's name says that it tests only when due
-([issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far fewer scheduled
-runs than that asks for.
+"When not due: nothing tested" runs and its summary says why, and a scheduled run's name says that it tests only
+when due ([issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far fewer
+scheduled runs than that asks for.
 
 Measured on 17 Dec 2026 from the Actions API, over the scheduled runs from 5 Nov to 16 Dec 2026: the median gap
 between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. The gaps over 24 hours were 25.3 and 34.8

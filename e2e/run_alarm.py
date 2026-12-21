@@ -56,8 +56,8 @@ RUNS_TO_READ = 40
 SITE_JOBS = ("shared ({site})", "audit ({site})")
 UNIT_JOB = "unit"
 PLAN_JOB = "plan"
-# The job of a run that is not due (#55); its name goes on with the reason. It tests nothing.
-NOT_DUE_JOB = "Not due: nothing tested"
+# The job that runs only when a scheduled run is not due (#55). It tests nothing.
+NOT_DUE_JOB = "When not due: nothing tested"
 FAILED = {"failure", "timed_out", "startup_failure"}
 PASSED = {"success"}
 # Marks what an issue or comment reported, so a later hour can tell whether
@@ -106,7 +106,8 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
     `runs` are e2e.yml runs, newest first. `jobs_of(run_id)` gives that run's jobs.
     A run tested the site if the site's job finished as passed or failed. A run
     whose unit tests failed, or that failed before any job tested (its plan job
-    failed, or it did not start), tested no site, but the suite was broken:
+    failed, or it did not start, or only its not-due job ran and failed, #55), tested no
+    site, but the suite was broken:
     that is a failure at every site, since nothing could pass there either.
     """
     names = {pattern.format(site=site) for pattern in SITE_JOBS}
@@ -132,7 +133,7 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         tested = any(
             j["conclusion"] in PASSED | FAILED
             for j in jobs
-            if j["name"] != PLAN_JOB and not j["name"].startswith(NOT_DUE_JOB)
+            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB)
         )
         if run.get("conclusion") in FAILED and not tested:
             why = f"the run {run['conclusion']} before any test ran"
