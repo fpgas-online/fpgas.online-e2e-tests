@@ -66,6 +66,8 @@ jobs:
       due: ${{ steps.due.outputs.due }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the token can cancel runs (actions: write); nothing here needs it in git
       - id: due
         env:
           GH_TOKEN: ${{ github.token }}

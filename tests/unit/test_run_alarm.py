@@ -400,3 +400,12 @@ def test_a_failed_suite_step_is_not_called_nothing_observed():
     ]
     runs, jobs_of = _runs([run])
     assert site_result("welland", runs, jobs_of).why == "job 'shared (welland)' failure"
+
+
+def test_a_run_that_could_not_cancel_itself_says_so_not_just_failed_before_testing():
+    run = _run(9, [("plan", "failure"), ("unit", "skipped"), ("shared (welland)", "skipped")])
+    run["conclusion"] = "failure"
+    run["jobs"][0]["steps"] = [{"name": "Not due, so this run is cancelled", "conclusion": "failure"}]
+    runs, jobs_of = _runs([run])
+    why = site_result("welland", runs, jobs_of).why
+    assert why.startswith("the run failure before any test ran: a run that was not due could not cancel itself")

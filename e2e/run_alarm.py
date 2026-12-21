@@ -56,6 +56,8 @@ RUNS_TO_READ = 40
 SITE_JOBS = ("shared ({site})", "audit ({site})")
 UNIT_JOB = "unit"
 PLAN_JOB = "plan"
+# The plan job's step that cancels a run that is not due (#55): its failure is the workflow's, not a site's.
+SELF_CANCEL_STEP = "Not due, so this run is cancelled"
 FAILED = {"failure", "timed_out", "startup_failure"}
 PASSED = {"success"}
 # Marks what an issue or comment reported, so a later hour can tell whether
@@ -130,6 +132,13 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         tested = any(j["conclusion"] in PASSED | FAILED for j in jobs if j["name"] != PLAN_JOB)
         if run.get("conclusion") in FAILED and not tested:
             why = f"the run {run['conclusion']} before any test ran"
+            plan = next((j for j in jobs if j["name"] == PLAN_JOB), None)
+            steps = (plan or {}).get("steps") or []
+            if any(st.get("name") == SELF_CANCEL_STEP and st.get("conclusion") in FAILED for st in steps):
+                why += (
+                    f": a run that was not due could not cancel itself (the plan job's step "
+                    f"'{SELF_CANCEL_STEP}' failed); nothing was tested, the workflow needs fixing"
+                )
             return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
     return None
 
