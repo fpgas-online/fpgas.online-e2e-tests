@@ -5,12 +5,15 @@ failed runs, then 18 hours (15 Dec 11:10Z to 16 Dec 05:33Z) in which GitHub
 started none of the two-hourly `schedule` slots (#33). This module runs from its own workflow
 (`.github/workflows/alarm.yml`) on its own cron, so it does not depend on the
 `schedule` of `e2e.yml` that it watches. Each hour it reads the runs of
-`e2e.yml` from the Actions API and keeps three issues true:
+`e2e.yml` from the Actions API and keeps these issues true:
 
 * "<site>: the browser test failed", one per site: open while the newest run
   that tested the site failed there; closed when a run passes there again.
   A site's result is that site's own job, so one site failing neither hides
   a failure at the other nor keeps the other's issue open.
+* "<site>: not tested for 24 hours", one per site (#66): open while no run in the
+  last 24 hours tested the site and a deploy hold kept it from being tested at
+  one of them; closed when a run tests it again.
 * "no scheduled browser test has started for 24 hours": open while the newest
   `schedule` run of `e2e.yml` was created more than STALE_AFTER ago (a run that
   `schedule_due` lets skip its tests still counts as a start); closed when a
@@ -58,6 +61,12 @@ UNIT_JOB = "unit"
 PLAN_JOB = "plan"
 # The job that runs only when a scheduled run is not due (#55). It tests nothing.
 NOT_DUE_JOB = "When not due: nothing tested"
+# The job that names a site a deploy held, so that the run did not test it (#66). GitHub adds the site.
+HELD_JOB = "When a deploy holds a site: not tested ({site})"
+HELD_PREFIX = HELD_JOB.split(" ({site})")[0]
+# A site that no run has tested for this long, while a deploy held it at a run in that time, has its own alarm:
+# a hold ends by itself, so one that keeps a site untested this long is a fault (#66).
+UNTESTED_AFTER = timedelta(hours=24)
 FAILED = {"failure", "timed_out", "startup_failure"}
 PASSED = {"success"}
 # Marks what an issue or comment reported, so a later hour can tell whether
@@ -133,7 +142,7 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         tested = any(
             j["conclusion"] in PASSED | FAILED
             for j in jobs
-            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB)
+            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB) and not j["name"].startswith(HELD_PREFIX)
         )
         if run.get("conclusion") in FAILED and not tested:
             why = f"the run {run['conclusion']} before any test ran"
@@ -157,6 +166,62 @@ def site_alarm(site: str, result: SiteResult | None) -> Alarm:
     clear = f"The browser test passed at {site} in run {result.run_id} (created {result.created_at}): {result.run_url}"
     key = f"{result.created_at[:10]} {result.why}"
     return Alarm(title, not result.passed, key, body, clear)
+
+
+def untested_title(site: str) -> str:
+    return f"{site}: not tested for {int(UNTESTED_AFTER.total_seconds() // 3600)} hours"
+
+
+def untested_alarm(site: str, runs: list[dict], jobs_of, now: datetime) -> Alarm:
+    """Firing when no run created in the last UNTESTED_AFTER tested `site` and a deploy held it at one of them (#66).
+
+    Quiet when a run in that time tested it. None (nothing to say) when none tested it and none was held there:
+    a schedule that stopped is the stale alarm's, a failure the site alarm's.
+    """
+    title = untested_title(site)
+    tested_names = {pattern.format(site=site) for pattern in SITE_JOBS}
+    held_name = HELD_JOB.format(site=site)
+    since = now - UNTESTED_AFTER
+    held, tested = [], None
+    for run in runs:
+        if run.get("status") != "completed":
+            continue
+        jobs = jobs_of(run["id"])
+        if any(j["name"] in tested_names and j["conclusion"] in PASSED | FAILED for j in jobs):
+            tested = run
+            break
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        if created >= since and any(j["name"] == held_name and j["conclusion"] in PASSED | FAILED for j in jobs):
+            held.append(run)
+    footer = (
+        f"\n\nThis issue closes itself when a run tests {site} again. It is kept by "
+        f"`.github/workflows/alarm.yml` (#66)."
+    )
+    if tested is not None:
+        tested_at = datetime.fromisoformat(tested["created_at"].replace("Z", "+00:00"))
+        if tested_at >= since:
+            clear = f"{site} was tested again in run {tested['id']} (created {tested['created_at']}): "
+            clear += tested["html_url"]
+            return Alarm(title, False, str(tested["id"]), "", clear)
+    if not held:
+        return Alarm(title, None, "", "", "")
+    newest = (
+        f"The newest run that tested it is run {tested['id']}, created {tested['created_at']}: {tested['html_url']}"
+        if tested is not None
+        else f"None of the newest {RUNS_TO_READ} runs tested it."
+    )
+    listed = "\n".join(f"- run {r['id']} (created {r['created_at']}): {r['html_url']}" for r in held)
+    body = (
+        f"**{site} has not been tested for more than {int(UNTESTED_AFTER.total_seconds() // 3600)} hours: a deploy "
+        f"was in progress there at the runs that would have tested it.** {newest}\n\n"
+        f"Runs in that time that the site's deploy hold kept from testing it (job \"{held_name}\"):\n\n{listed}\n\n"
+        f"The hold ends by itself (fpgas.online-site #277): one that does not end is a stuck root update or a wrong "
+        f"marker, which the fleet watchdog alarms on too. Read {site}'s /fleet/deploy-hold.json."
+        + footer
+    )
+    if site in OUTSIDE_OPERATOR:
+        body += f"\n\n{OUTSIDE_OPERATOR[site]}"
+    return Alarm(title, True, f"{now:%Y-%m-%d}", body, "")
 
 
 def stale_alarm(newest_schedule: dict | None, now: datetime) -> Alarm:
@@ -306,6 +371,7 @@ def main(argv: list[str]) -> int:
 
     scheduled = gh.runs(event="schedule", per_page=1)
     alarms = [site_alarm(site, site_result(site, runs, jobs_of)) for site in SITES]
+    alarms.extend(untested_alarm(site, runs, jobs_of, now) for site in SITES)
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
     lines = []
     for alarm in alarms:
