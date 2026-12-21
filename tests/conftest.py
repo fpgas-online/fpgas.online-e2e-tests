@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from e2e import known_failures
+from e2e import known_failures, observed
 from e2e.audit import NEEDS_DISRUPTIVE
 from e2e.evidence import EvidenceLog
 from e2e.picker import OnDead
@@ -227,3 +227,8 @@ def _require_ground_truth(request, evidence):
 def pytest_runtest_makereport(item, call):
     outcome = yield
     setattr(item, f"rep_{call.when}", outcome.get_result())
+
+
+def pytest_configure(config):
+    # A session that ran live tests and passed none ends "nothing observed", not green (#56).
+    config.pluginmanager.register(observed.Observed(), "e2e-observed")

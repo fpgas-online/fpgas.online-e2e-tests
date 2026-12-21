@@ -111,8 +111,12 @@ jobs:
           uv run playwright install --with-deps chrome ffmpeg
           sudo apt-get install -y xvfb
       - name: Run the suite against ${{ matrix.site }}
+        id: suite
         # Inputs reach the shell as environment variables and are quoted there,
-        # never interpolated into the script text.
+        # never interpolated into the script text. Exit code 6 is "nothing
+        # observed" (e2e/observed.py): live tests ran and none passed. It is
+        # not a board fault, so this step succeeds and says so, and the step
+        # after it fails under its own name.
         env:
           SITE: ${{ matrix.site }}
           ON_DEAD: ${{ inputs.on_dead || 'fail' }}
@@ -124,9 +128,25 @@ jobs:
           if [ -n "$SEED" ]; then args+=(--seed "$SEED"); fi
           if [ "$DISRUPTIVE" = "true" ]; then args+=(--disruptive); fi
           if [ -n "$BOARDS" ]; then args+=(--boards "$BOARDS"); fi
+          rc=0
           xvfb-run -a uv run pytest tests/shared -v -s "${args[@]}" \
             --screenshot on --video retain-on-failure --tracing retain-on-failure \
-            --output test-results
+            --output test-results || rc=$?
+          if [ "$rc" -eq 6 ]; then
+            echo "observed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$rc"
+      - name: Nothing observed
+        # Read by name: the site's status page shows a job that failed here as
+        # "not observed", not as a board fault (fpgas.online-site issue 275).
+        if: ${{ steps.suite.outputs.observed == 'false' }}
+        env:
+          SITE: ${{ matrix.site }}
+        run: |
+          echo "::error title=Nothing observed::nothing observed at $SITE: every live test skipped (the reasons are in the suite step's summary)"
+          echo "**Nothing observed at $SITE:** every live test skipped; see the suite step for each reason." >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Upload artefacts
         if: always()
         uses: actions/upload-artifact@v4

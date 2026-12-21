@@ -376,3 +376,27 @@ def test_a_real_run_also_opens_the_schedule_issue_after_24_hours(monkeypatch):
 def test_an_unknown_argument_is_refused(monkeypatch):
     with pytest.raises(SystemExit, match="usage"):
         run_alarm.main(["--dryrun"])
+
+
+def test_a_site_that_observed_nothing_fails_and_says_so_not_as_a_board_fault():
+    run = _run(7, [("plan", "success"), ("unit", "success"), ("shared (welland)", "failure")])
+    run["jobs"][2]["steps"] = [
+        {"name": "Run the suite against welland", "conclusion": "success"},
+        {"name": "Nothing observed", "conclusion": "failure"},
+    ]
+    runs, jobs_of = _runs([run])
+    result = site_result("welland", runs, jobs_of)
+    assert not result.passed
+    assert result.why == (
+        "job 'shared (welland)' failure: nothing observed, every live test skipped (not a board fault; e2e.observed)"
+    )
+
+
+def test_a_failed_suite_step_is_not_called_nothing_observed():
+    run = _run(8, [("shared (welland)", "failure")])
+    run["jobs"][0]["steps"] = [
+        {"name": "Run the suite against welland", "conclusion": "failure"},
+        {"name": "Nothing observed", "conclusion": "skipped"},
+    ]
+    runs, jobs_of = _runs([run])
+    assert site_result("welland", runs, jobs_of).why == "job 'shared (welland)' failure"
