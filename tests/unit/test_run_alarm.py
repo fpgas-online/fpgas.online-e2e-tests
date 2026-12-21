@@ -400,3 +400,20 @@ def test_a_failed_suite_step_is_not_called_nothing_observed():
     ]
     runs, jobs_of = _runs([run])
     assert site_result("welland", runs, jobs_of).why == "job 'shared (welland)' failure"
+
+
+def test_a_failed_not_due_job_is_not_a_test_so_the_run_failed_before_any_test_ran():
+    name = "When not due: nothing tested"
+    run = _run(9, [("plan", "success"), ("unit", "skipped"), (name, "failure"), ("shared (welland)", "skipped")])
+    run["conclusion"] = "failure"
+    runs, jobs_of = _runs([run])
+    result = site_result("welland", runs, jobs_of)
+    assert not result.passed and result.why == "the run failure before any test ran"
+
+
+def test_a_not_due_run_that_succeeded_is_passed_over():
+    name = "When not due: nothing tested"
+    run = _run(10, [("plan", "success"), ("unit", "skipped"), (name, "success"), ("shared (welland)", "skipped")])
+    run["conclusion"] = "success"
+    runs, jobs_of = _runs([run])
+    assert site_result("welland", runs, jobs_of) is None
