@@ -10,19 +10,14 @@ shell on the Pi that agrees with the page about which board it is.
 import pytest
 
 from e2e import ipv6, journeys
-from e2e.terminal import TerminalBusy
-from tests.busy import skip_for_busy_terminal
+from tests.busy import on_an_idle_board
 
 
 @pytest.mark.live
 def test_ssh_instructions_on_the_page_let_you_log_in(board_page, evidence, known_hosts):
-    session = board_page()
-    try:
-        journeys.direct_ssh_works(session, evidence, known_hosts)
-    except TerminalBusy as exc:
-        # The ssh login lands in the shared tmux session; a visitor's text on
-        # the line means nothing was sent. Skipped with the reason.
-        skip_for_busy_terminal(evidence, exc)
+    # The ssh login lands in the shared tmux session; a visitor's text on the
+    # line means nothing was sent, and the next idle board of its kind is tried.
+    on_an_idle_board(board_page, evidence, lambda session: journeys.direct_ssh_works(session, evidence, known_hosts))
 
 
 @pytest.mark.live
@@ -30,8 +25,6 @@ def test_the_same_command_logs_in_over_ipv6(site, board_page, evidence, known_ho
     """The page names the site, so ssh takes IPv6 wherever a visitor's network has it."""
     if reason := ipv6.why_not(site):  # before a board is opened: nothing of a visitor's is touched only to skip
         pytest.skip(f"ssh over IPv6 was not tried: {reason}")
-    session = board_page()
-    try:
-        journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
-    except TerminalBusy as exc:
-        skip_for_busy_terminal(evidence, exc)
+    on_an_idle_board(
+        board_page, evidence, lambda session: journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
+    )

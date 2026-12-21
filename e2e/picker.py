@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import enum
 import random
+import re
 
 from e2e.board import Board
 
@@ -73,3 +74,22 @@ def why_picked(board: Board, boards: list[Board], seed: int, wanted: set[str] | 
     if board.hostname in wanted:
         reason = f"named by --boards; {reason}"
     return f"picked {board.hostname}: {reason}; seed {seed}; {with_camera} of {len(boards)} boards have a camera"
+
+
+# A serial or chip id the site appends to a board's name ("TT FPGA a2961e5cac65b25f"): not part of what it is.
+_BOARD_ID = re.compile(r"\s+[0-9a-f]{8,}$", re.IGNORECASE)
+
+
+def kind(board: Board) -> tuple[str, bool | None]:
+    """What a board is, for standing in for a busy one (#56): its FPGA and whether it has a camera.
+
+    The FPGA is Board.fpga_type where the site names a known family, else the
+    name the site shows with any trailing id dropped, so the Tiny Tapeout
+    boards are one kind and a Fomu another. A board whose camera is unknown is
+    not the kind of one known to have a camera: a stand-in must be tested for
+    the same things.
+    """
+    family = board.fpga_type
+    if family == "unknown":
+        family = _BOARD_ID.sub("", board.fpga_board.strip()).lower()
+    return family, board.has_camera

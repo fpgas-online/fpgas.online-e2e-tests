@@ -44,6 +44,19 @@ def test_the_helper_fails_instead_of_skipping_when_evidence_already_failed():
 # -- the two scheduled tests -------------------------------------------------------------------------------------
 
 
+class _OneBoard:
+    """board_page with one board and nothing to stand in for it: a busy terminal ends in next_idle's skip."""
+
+    def __init__(self, evidence):
+        self.evidence = evidence
+
+    def __call__(self):
+        return object()
+
+    def next_idle(self, session, exc):
+        skip_for_busy_terminal(self.evidence, exc)
+
+
 def _stub(monkeypatch, name, effect):
     def fake(*_args, **_kwargs):
         if effect is not None:
@@ -56,20 +69,21 @@ def _run_basics(monkeypatch, terminal_effect, evidence=None):
     _stub(monkeypatch, "camera_is_live", None)
     _stub(monkeypatch, "camera_and_terminal_are_large_enough", None)
     _stub(monkeypatch, "terminal_reaches_the_board", terminal_effect)
-    basics.test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(
-        lambda: object(), evidence or EvidenceLog()
-    )
+    evidence = evidence or EvidenceLog()
+    basics.test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(_OneBoard(evidence), evidence)
 
 
 def _run_ssh(monkeypatch, effect, evidence=None):
     _stub(monkeypatch, "direct_ssh_works", effect)
-    ssh.test_ssh_instructions_on_the_page_let_you_log_in(lambda: object(), evidence or EvidenceLog(), None)
+    evidence = evidence or EvidenceLog()
+    ssh.test_ssh_instructions_on_the_page_let_you_log_in(_OneBoard(evidence), evidence, None)
 
 
 def _run_ssh6(monkeypatch, effect, evidence=None):
     monkeypatch.setattr(ipv6, "why_not", lambda site: "")
     _stub(monkeypatch, "direct_ssh_works_over_ipv6", effect)
-    ssh.test_the_same_command_logs_in_over_ipv6(None, lambda: object(), evidence or EvidenceLog(), None)
+    evidence = evidence or EvidenceLog()
+    ssh.test_the_same_command_logs_in_over_ipv6(None, _OneBoard(evidence), evidence, None)
 
 
 def test_without_ipv6_the_login_is_skipped_before_a_board_is_opened(monkeypatch):
@@ -152,14 +166,19 @@ class Page:
 
 
 class Terminal:
+    def __init__(self, board):
+        self.board = board
+
     def wait_for_prompt(self, timeout=60):
+        if self.board.hostname in {busy_hosts!r}:
+            raise TerminalBusy(f"a visitor is using the terminal of {{self.board.hostname}}")
         if {raises!r} != "None":  # "None": a terminal that is ready
             raise {raises}
 
     def leave(self):
         from e2e.terminal import Leaving
 
-        return Leaving({left[0]!r}, {left[1]!r})
+        return Leaving(*{left!r})
 
 
 class Camera:
@@ -175,7 +194,7 @@ class Camera:
 class Session:
     def __init__(self, board):
         self.board = board
-        self.terminal = Terminal()
+        self.terminal = Terminal(board)
         self.camera = Camera(board)
 
     def snapshot(self, path):
@@ -233,6 +252,8 @@ def _nested(
     on_dead="FAIL",
     wanted=(),
     left=(True, "closed window 3; tmux's bar now reads '[default-30:h*'"),
+    busy_hosts=(),
+    test="def test_it(board_page):\n    board_page()\n",
 ):
     pytester.makeconftest(
         CONFTEST.format(
@@ -245,16 +266,23 @@ def _nested(
             on_dead=on_dead,
             wanted=set(wanted),
             left=left,
+            busy_hosts=set(busy_hosts),
         )
     )
-    pytester.makepyfile("def test_it(board_page):\n    board_page()\n")
+    pytester.makepyfile(test)
     return pytester.runpytest("-p", "no:playwright", "-rs", "-s")
 
 
 def test_a_visitor_typing_when_the_fixture_looks_skips_the_test_with_the_reason(pytester):
     result = _nested(pytester, "TerminalBusy('a visitor is using the terminal: it is typing')")
     result.assert_outcomes(skipped=1)
-    result.stdout.fnmatch_lines(["SKIPPED*a visitor is using the terminal: it is typing"])
+    result.stdout.fnmatch_lines(
+        [
+            "SKIPPED*every board of its kind was in use by a visitor:",
+            "  pi-sw2-p47: a visitor is using the terminal: it is typing",
+            "  pi-sw2-p46: a visitor is using the terminal: it is typing",
+        ]
+    )
 
 
 def test_a_terminal_with_no_prompt_still_fails_the_test_in_the_fixture(pytester):
@@ -356,3 +384,80 @@ def test_with_on_dead_retry_the_camera_less_board_is_reached_only_after_the_came
     result = _nested(pytester, READY, camera_live=False, cameras=NO_CAMERA_P46, on_dead="RETRY")
     out = result.stdout.str()
     assert out.index("pi-sw2-p47 is not usable") < out.index("picked pi-sw2-p46")
+
+
+# -- a busy board: the next idle board of its kind stands in (#56) ------------------------------------------------
+
+SAYS_WHICH = "def test_it(board_page):\n    print('ON', board_page().board.hostname)\n"
+
+
+def test_a_busy_board_is_passed_over_for_the_next_idle_board_of_its_kind(pytester):
+    result = _nested(pytester, "None", busy_hosts={"pi-sw2-p47"}, test=SAYS_WHICH)
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(
+        [
+            "*pi-sw2-p47 is in use by a visitor; trying the next idle board of its kind*",
+            "*testing on pi-sw2-p46*",
+            "*ON pi-sw2-p46*",
+        ]
+    )
+
+
+def test_a_board_of_another_kind_never_stands_in(pytester):
+    """p46 has no camera, p47 has one: they are different kinds, so p47 busy is a skip, not a test of p46."""
+    result = _nested(pytester, "None", busy_hosts={"pi-sw2-p47"}, cameras={P46: False}, test=SAYS_WHICH)
+    result.assert_outcomes(skipped=1)
+    result.stdout.fnmatch_lines(["SKIPPED*every board of its kind was in use by a visitor:", "  pi-sw2-p47: *"])
+
+
+def test_a_visitor_arriving_during_the_test_moves_it_to_the_next_idle_board(pytester):
+    test = (
+        "from e2e.terminal import TerminalBusy\n"
+        "from tests.busy import on_an_idle_board\n"
+        "def test_it(board_page, evidence):\n"
+        "    def journey(session):\n"
+        "        if session.board.hostname == 'pi-sw2-p47':\n"
+        "            raise TerminalBusy('a visitor came to pi-sw2-p47')\n"
+        "        print('JOURNEY ON', session.board.hostname)\n"
+        "    on_an_idle_board(board_page, evidence, journey)\n"
+    )
+    result = _nested(pytester, "None", test=test)
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["*pi-sw2-p47 is in use by a visitor*", "*JOURNEY ON pi-sw2-p46*"])
+
+
+def test_a_visitor_on_every_board_during_the_test_skips_naming_each(pytester):
+    test = (
+        "from e2e.terminal import TerminalBusy\n"
+        "from tests.busy import on_an_idle_board\n"
+        "def test_it(board_page, evidence):\n"
+        "    def journey(session):\n"
+        "        raise TerminalBusy(f'a visitor came to {session.board.hostname}')\n"
+        "    on_an_idle_board(board_page, evidence, journey)\n"
+    )
+    result = _nested(pytester, "None", test=test)
+    result.assert_outcomes(skipped=1)
+    result.stdout.fnmatch_lines(
+        ["SKIPPED*every board of its kind*", "*a visitor came to pi-sw2-p47*", "*a visitor came to pi-sw2-p46*"]
+    )
+
+
+def test_a_window_left_only_for_a_visitor_is_reported_not_failed_and_listed_in_the_summary(pytester, monkeypatch):
+    summary = pytester.path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    said = "typed nothing, so window 1 stays: a visitor is using the terminal"
+    result = _nested(pytester, "None", left=(False, said, "sudo apt install pipx"))
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(
+        ["*pi-sw2-p47), * UTC: left for setup-pi's tidy: a visitor was on the line ('sudo apt install pipx')*"]
+    )
+    listed = summary.read_text()
+    assert "Acorn (cle-215+) (host pi-sw2-p47)" in listed and "left for setup-pi's tidy" in listed
+
+
+def test_a_window_left_with_no_visitor_named_still_fails(pytester):
+    """The exemption needs the positive sign: a Leaving without a visitor's text is a window left behind."""
+    said = "typed nothing, so window 1 stays: nothing was typed: the shell's line is unknown"
+    result = _nested(pytester, "None", left=(False, said, ""))
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*WindowLeftBehind*" + said + "*"])

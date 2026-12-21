@@ -1,7 +1,7 @@
 import pytest
 
 from e2e.board import Board
-from e2e.picker import NoSuchBoard, OnDead, choose, why_picked
+from e2e.picker import NoSuchBoard, OnDead, choose, kind, why_picked
 
 BOARDS = [
     Board("pi-sw2-p16", 16, "Digilent Arty A7-35T"),
@@ -90,3 +90,27 @@ def test_why_picked_says_when_a_camera_less_board_was_the_last_resort_or_was_nam
 
 def test_why_picked_does_not_claim_a_camera_the_site_has_not_said():
     assert "does not say whether it has a camera" in why_picked(MIXED[2], MIXED, 1)
+
+
+# -- kind: what may stand in for a busy board (#56) -----------------------------------------------------------------
+
+
+def _board(name, camera=True, host="pi1"):
+    return Board(hostname=host, port=22, fpga_board=name, has_camera=camera)
+
+
+def test_two_tiny_tapeout_boards_are_one_kind_whatever_their_ids():
+    assert kind(_board("TT FPGA a2961e5cac65b25f")) == kind(_board("TT FPGA fd1a167bd863a198"))
+
+
+def test_a_fomu_is_not_the_kind_of_a_tiny_tapeout_board():
+    assert kind(_board("Fomu EVT")) != kind(_board("TT FPGA a2961e5cac65b25f"))
+
+
+def test_acorns_are_one_kind_however_the_site_writes_them():
+    assert kind(_board("Acorn (cle-215+)")) == kind(_board("acorn-olive Acorn CLE-215+"))
+
+
+def test_a_board_with_a_camera_is_not_the_kind_of_one_without_or_unknown():
+    assert kind(_board("Acorn", True)) != kind(_board("Acorn", False))
+    assert kind(_board("Acorn", True)) != kind(_board("Acorn", None))
