@@ -157,9 +157,10 @@ def _status_windows(row: str) -> list[tuple[str, str]] | None:
 def text_status_row(screen: TextScreen) -> str | None:
     """tmux's status line, the bar or a message in its place: the last row, painted as tmux paints it
     (TextScreen.status_line), with the cursor above it. None when there is none: no tmux."""
-    if not screen.status_line or not screen.rows or screen.cursor[1] >= len(screen.rows) - 1:
+    row = screen.status_row if screen.status_row is not None else (len(screen.rows) - 1 if screen.status_line else None)
+    if row is None or not screen.rows or row >= len(screen.rows) or screen.cursor[1] >= row:
         return None
-    return screen.rows[-1]
+    return screen.rows[row]
 
 
 def current_window(status_row: str) -> str | None:
@@ -213,7 +214,7 @@ def read_text_screen(screen: TextScreen) -> ShellLine:
     cx, cy = screen.cursor
     rows = list(screen.rows)
     if text_status_row(screen) is not None:
-        rows = rows[:-1]
+        rows = rows[: screen.status_row if screen.status_row is not None else -1]
     if cy >= len(rows):
         return ShellLine("none", "")
     under = [row.strip() for row in rows[cy + 1 :] if row.strip()]

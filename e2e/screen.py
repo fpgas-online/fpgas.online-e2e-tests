@@ -35,16 +35,27 @@ FIRST_SIZE = (80, 24)
 class TextScreen(NamedTuple):
     """The terminal's rows, right-stripped, and the cursor as (column, row), both from 0.
 
-    status_line: the last row is painted across the whole width in one
-    background colour that is not the terminal's own. That is how tmux draws
-    its status line, the window bar (setup-pi's is green) or a message shown
-    in its place (yellow, such as setup-pi's 15 s hint when a login joins),
-    and no shell prompt or output row looks like it.
+    status_line: tmux's status line is on the screen. status_row: which row it is.
+    It is the lowest row that holds anything, painted from the first column in
+    one background colour that is not the terminal's own, over at least half
+    the width, with nothing after it. That is how tmux draws its status line,
+    the window bar (setup-pi's is green) or a message shown in its place
+    (yellow, such as setup-pi's 15 s hint when a login joins), and no shell
+    prompt or output row looks like it.
+
+    It is not always the last row, nor the whole width: tmux draws for the
+    size of its client, and a client smaller than the page's terminal (another
+    login on the same window, a resize not yet applied) leaves its bar a row
+    or more above the bottom, ending short of the right edge (#57). Read only
+    on the last row, such a bar was not seen: the test took the shell for one
+    outside tmux and called a closed window left behind, and read the bar as
+    text under the prompt, a shell line it could not classify.
     """
 
     rows: list[str]
     cursor: tuple[int, int]
     status_line: bool = False
+    status_row: int | None = None
 
     def describe(self, last: int = 6) -> str:
         """The last rows that hold text, for a message: what a person would read off the screen."""
@@ -147,13 +158,33 @@ class ScreenMirror:
 
     def text(self) -> TextScreen:
         screen = self._screen
-        last = screen.buffer[screen.lines - 1]
-        backgrounds = {last[x].bg for x in range(screen.columns)}
+        bar = self._status_row()
         return TextScreen(
             [row.rstrip() for row in screen.display],
             (screen.cursor.x, screen.cursor.y),
-            status_line=len(backgrounds) == 1 and backgrounds != {"default"},
+            status_line=bar is not None,
+            status_row=bar,
         )
+
+    def _status_row(self) -> int | None:
+        """The row tmux's status line is on (see TextScreen), or None."""
+        screen = self._screen
+
+        def blank(cell) -> bool:
+            return cell.data in (" ", "") and cell.bg == "default"
+
+        for y in range(screen.lines - 1, -1, -1):
+            cells = [screen.buffer[y][x] for x in range(screen.columns)]
+            if all(blank(cell) for cell in cells):
+                continue
+            colour = cells[0].bg
+            if colour == "default":
+                return None
+            painted = next((x for x, cell in enumerate(cells) if cell.bg != colour), screen.columns)
+            if painted * 2 < screen.columns or not all(blank(cell) for cell in cells[painted:]):
+                return None
+            return y
+        return None
 
 
 def replay(events: list[dict]) -> ScreenMirror:
