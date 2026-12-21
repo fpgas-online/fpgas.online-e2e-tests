@@ -34,7 +34,9 @@ quotes the screen it saw.
 ## How often it runs
 
 The schedule asks for a run every two hours. A scheduled run tests only if the last scheduled run that tested
-started five or more hours earlier. GitHub starts far fewer scheduled runs than that asks for.
+started five or more hours earlier. A run that does not test cancels itself, so the run list shows it as cancelled,
+not as a pass ([issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far
+fewer scheduled runs than the schedule asks for.
 
 Measured on 17 Dec 2026 from the Actions API, over the scheduled runs from 5 Nov to 16 Dec 2026: the median gap
 between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. The gaps over 24 hours were 25.3 and 34.8

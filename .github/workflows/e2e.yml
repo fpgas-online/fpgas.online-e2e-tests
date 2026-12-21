@@ -59,7 +59,7 @@ jobs:
     # last tested one does not), and the six-hourly slot it serves.
     runs-on: ubuntu-latest
     permissions:
-      actions: read
+      actions: write  # to cancel its own run when not due (#55); also reads the earlier runs
       contents: read
     outputs:
       sites: ${{ steps.pick.outputs.sites }}
@@ -79,6 +79,23 @@ jobs:
             ps1)     echo 'sites=["ps1"]'     >> "$GITHUB_OUTPUT" ;;
             *)       echo 'sites=["welland","ps1"]' >> "$GITHUB_OUTPUT" ;;
           esac
+      - name: Not due, so this run is cancelled
+        # A run that tests nothing must not read as a pass (#55): cancelled,
+        # not success. Every machine reader already passes over it: the
+        # site's status page reads only a shared job that succeeded or failed,
+        # e2e.schedule_due counts a cancelled job as not tested, and
+        # e2e.run_alarm skips a run that tested no site and did not fail.
+        # The cancel takes the run down with this job; a run still going
+        # after two minutes is a fault, and fails saying so.
+        if: ${{ steps.due.outputs.due == 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Not due (see the Schedule summary): cancelling run $GITHUB_RUN_ID, which tests nothing."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          sleep 120
+          echo "::error title=Not cancelled::run $GITHUB_RUN_ID was asked to cancel itself and is still running"
+          exit 1
 
   shared:
     # The scheduled run and a plain dispatch pass no --disruptive, so the
