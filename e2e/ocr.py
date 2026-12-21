@@ -97,6 +97,24 @@ def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text)
 
 
+# Cursor positioning (CUP, "ESC [ row ; col H" or "f"), which tmux uses to place a row: a new line starts there.
+_CURSOR_PLACED = re.compile(r"\x1b\[[0-9;]*[Hf]")
+# Cursor forward (CUF, "ESC [ n C"), which tmux uses for a run of blanks: that many spaces.
+_CURSOR_FORWARD = re.compile(r"\x1b\[([0-9]*)C")
+
+
+def as_lines(text: str) -> str:
+    """A terminal stream as the lines a user sees: what tmux placed with the cursor stays a line of its own.
+
+    strip_ansi alone deletes cursor positioning, so a row tmux redraws is glued to the row before it: a prompt to
+    the answer above it, tmux's bar to the prompt (#54). Here a cursor placement starts a new line and a cursor
+    forward stands for its blanks, then the other escapes are removed.
+    """
+    text = _CURSOR_PLACED.sub("\n", text)
+    text = _CURSOR_FORWARD.sub(lambda m: " " * int(m.group(1) or 1), text)
+    return strip_ansi(text)
+
+
 def normalise(text: str) -> str:
     """Strip terminal escapes and collapse whitespace, so two readings can be compared."""
     return _WHITESPACE.sub(" ", strip_ansi(text)).strip()

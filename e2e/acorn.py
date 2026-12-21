@@ -183,8 +183,6 @@ def rp1_chip(output: str) -> int | None:
 _LS_ENTRY = re.compile(
     r"^(?P<kind>[cl])[rwxsStT-]{9}\S*\s.*\s/dev/gpiochip0(?: -> (?:/dev/)?gpiochip(?P<target>\d+))?$"
 )
-# Cursor positioning, which tmux uses to place text: read as a line break, so that what it placed stays a line.
-_CURSOR_PLACED = re.compile(r"\x1b\[[0-9;]*[Hf]")
 
 
 def uncut(output) -> str:
@@ -194,7 +192,7 @@ def uncut(output) -> str:
     takes its only line for the echo and cuts it. The echo and the prompt stay in this text, so only a decision that
     cannot mistake them for output may read it (gpiochip0 and rp1_chip, whose lines they never match).
     """
-    return ocr.strip_ansi(_CURSOR_PLACED.sub("\n", output.raw))
+    return ocr.as_lines(output.raw)
 
 
 def gpiochip0(output: str) -> tuple[str, int | None]:
