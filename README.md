@@ -88,14 +88,39 @@ window in a shared tmux session group, which would give our login a fresh
 prompt, but the suite has not observed which of the two happens. The guard
 costs nothing, so it stays. What it does, in plain terms:
 
-- **A visitor is using the terminal: the test is skipped, nothing is typed.**
-  Only this skips: the shell's last prompt line has anything after it other
-  than the cursor block (a lone `|`, `_`, `[` or `l` counts as text), with
-  at most unremarkable output under it, which is what a half-typed or
-  running command looks like. The skip reason reads "a visitor is using the
-  terminal: ..." and quotes the screen it was judged from; `-ra` lists it. This
-  applies in the `board_page` fixture, in the web terminal, and after the ssh
-  login. In the audit the cell reads "skipped" with that reason.
+- **A visitor is using the terminal: nothing is typed, and the next idle
+  board of the same kind is tested instead.** Only this counts as a visitor:
+  the shell's last prompt line has anything after it other than the cursor
+  block (a lone `|`, `_`, `[` or `l` counts as text), with at most
+  unremarkable output under it, which is what a half-typed or running command
+  looks like. The test moves on whether the visitor is there when the board is
+  chosen or arrives during the test (`tests.busy.on_an_idle_board`). "The same
+  kind" is the FPGA and whether the board has a camera (`e2e.picker.kind`).
+  The test skips only when no board of that kind is idle and none was found
+  dead (a dead one is a failure, as ever); the skip reason names each busy
+  board and quotes the screen it was judged from, and `-ra` lists it. A
+  visitor arriving during the test moves it only in the tests that run their
+  journey through `on_an_idle_board` (the board-page test and the two ssh
+  login tests); the upload and power-cycle tests stand in only when the
+  board is chosen. A run given its boards (`--boards`) never moves to another
+  board: a busy named board is a skip naming it. In the audit the cell reads
+  "skipped" with that reason.
+- **A run that observed nothing fails.** If live tests ran and none passed
+  (every one skipped), the session exits with code 6 and says "nothing
+  observed"; in the workflow the step "Nothing observed" then fails, and the
+  site's status page can tell that from a board fault by the step's name
+  (`e2e/observed.py`).
+- **The window of a login is closed when the test ends**, and a window left
+  behind fails the test, with one exception: when nothing was typed only
+  because a visitor's text was on the prompt row the cursor is on, in a tmux
+  window, on the page's only login, and the text is not a command the test
+  typed itself. That window is setup-pi's `tmux-tidy`'s to close once they
+  go. It is printed ("left for setup-pi's tidy: a visitor was on the line")
+  and listed in the job summary with the board's label and the time, never
+  silent. Everything else fails as a window left behind: a line that cannot
+  be read or reads as anything but a visitor typing, no tmux, an earlier
+  login, the test's own command, a prompt-shaped line in output above the
+  cursor.
 - **Everything else that is not a free line fails, quoting the screen.** No
   prompt line at all (a login form, "Authentication failed.", a prompt that
   was there moments ago and is gone), and text under the prompt that is a
@@ -118,7 +143,7 @@ costs nothing, so it stays. What it does, in plain terms:
   just left of it is a typed character even if OCR dropped it, so that line is
   busy. If typed text touches the cursor so that no separate block is found,
   text that reads the same in every look, on the last prompt row with nothing
-  under it that reads as a fault, is a visitor (a skip quoting the screen);
+  under it that reads as a fault, is a visitor (the test moves on, as above);
   text that changes between looks is a failure.
 - The tmux status line is ignored. It is the last row and must have the whole
   shape (session number, at least one `<digit>:<name>` window, host, clock);
@@ -137,7 +162,8 @@ should get its own tmux window, so these should be rare; if one recurs on a
 board, look at the screen quoted in the failure.
 
 **A board that is skipped as busy on every scheduled run needs a look**: a
-suite that always skips tests nothing. Read the screen quoted in the skip
+suite that always skips tests nothing (a run in which every live test skips
+fails at its step "Nothing observed"). Read the screen quoted in the skip
 reason (it is in the job log and the `-ra` summary): it is either a real
 long-running command, or a prompt this suite misreads.
 
