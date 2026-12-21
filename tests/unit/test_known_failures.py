@@ -74,8 +74,23 @@ class Session:
     page = Page()
 
 
+class OneBoard:
+    # One board, nothing of its kind to stand in for it: a busy terminal ends in a skip, as in board_page.
+
+    def __init__(self, evidence):
+        self.evidence = evidence
+
+    def __call__(self):
+        return Session()
+
+    def next_idle(self, session, exc):
+        from tests.busy import skip_for_busy_terminal
+
+        skip_for_busy_terminal(self.evidence, exc)
+
+
 @pytest.fixture
-def board_page():
+def board_page(evidence):
     {board_page}
 
 
@@ -149,7 +164,7 @@ EOF_ = 2
 TIMEOUT = 3
 
 
-def _run(pytester, site, setup, extra="", board_page="return lambda: Session()", raises="SshPortUnreachable"):
+def _run(pytester, site, setup, extra="", board_page="return OneBoard(evidence)", raises="SshPortUnreachable"):
     pytester.makeconftest(CONFTEST.format(real=REAL, issue=ISSUE, extra=extra, board_page=board_page, raises=raises))
     pytester.makeini("[pytest]\naddopts = -ra --strict-markers\nmarkers =\n    live: x\n    claim_only: x\n")
     test = TEST.format(real=REAL, setup=setup)

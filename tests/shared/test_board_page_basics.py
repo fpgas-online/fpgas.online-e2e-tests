@@ -9,18 +9,17 @@ which FPGA is fitted, so it runs on any board on any site.
 import pytest
 
 from e2e import journeys
-from e2e.terminal import TerminalBusy
-from tests.busy import skip_for_busy_terminal
+from tests.busy import on_an_idle_board
 
 
 @pytest.mark.live
 def test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(board_page, evidence):
-    session = board_page()
-    journeys.camera_is_live(session, evidence)
-    journeys.camera_and_terminal_are_large_enough(session, evidence)
-    try:
+    def journey(session):
+        journeys.camera_is_live(session, evidence)
+        journeys.camera_and_terminal_are_large_enough(session, evidence)
         journeys.terminal_reaches_the_board(session, evidence)
-    except TerminalBusy as exc:
-        # A visitor on the shared terminal: skipped with the reason, nothing
-        # typed. A dead terminal is not this: it fails as it always did.
-        skip_for_busy_terminal(evidence, exc)
+
+    # A visitor on the shared terminal: nothing typed, and the next idle board
+    # of the same kind is tested; a skip only when there is none. A dead
+    # terminal is not this: it fails as it always did.
+    on_an_idle_board(board_page, evidence, journey)

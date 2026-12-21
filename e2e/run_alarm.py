@@ -37,6 +37,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from e2e import observed
 from e2e.site import SITES
 
 WORKFLOW = "e2e.yml"
@@ -115,6 +116,9 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
             if job["name"] in names and job["conclusion"] in PASSED | FAILED:
                 passed = job["conclusion"] in PASSED
                 why = f"job '{job['name']}' {job['conclusion']}"
+                steps = job.get("steps") or []
+                if any(st.get("name") == observed.STEP and st.get("conclusion") in FAILED for st in steps):
+                    why += f": {observed.MESSAGE}, every live test skipped (not a board fault; e2e.observed)"
                 return SiteResult(passed, run["id"], run["html_url"], run["created_at"], why)
         unit = next((j for j in jobs if j["name"] == UNIT_JOB), None)
         if unit is not None and unit["conclusion"] in FAILED:

@@ -923,7 +923,7 @@ def test_leave_sees_the_connection_close_when_there_is_no_tmux():
 
     leaving = term.leave(wait=1)
 
-    assert leaving == (True, "exited its shell (no tmux); the connection closed")
+    assert leaving[:2] == (True, "exited its shell (no tmux); the connection closed")
 
 
 def test_leave_types_nothing_when_a_visitor_is_on_the_line():
@@ -933,6 +933,90 @@ def test_leave_types_nothing_when_a_visitor_is_on_the_line():
 
     assert page.keyboard.pressed == []
     assert not leaving.closed and leaving.said.startswith("typed nothing, so window 1 stays")
+    assert leaving.visitor == "sudo apt install pipx"  # the positive sign, the only reason: setup-pi's tidy (#56)
+
+
+# The exemption (#56) rests only on a visitor's text on the prompt row: nothing unreadable or ours earns it.
+
+
+def test_leave_on_a_line_it_cannot_classify_names_no_visitor():
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ \nsomething it does not recognise", BAR))
+
+    leaving = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [] and not leaving.closed
+    assert "unknown" in leaving.said and leaving.visitor == ""
+
+
+def test_leave_on_a_broken_line_names_no_visitor():
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ \nConnection to pi closed at 10:50", BAR))
+
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed and "broken" in leaving.said and leaving.visitor == ""
+
+
+def test_leave_on_its_own_command_still_running_names_no_visitor():
+    """A command the test typed that never returned is on the prompt row too: busy, but not a visitor."""
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ openFPGALoader --cable libgpiod top.bit", BAR))
+    term._typed = ("openFPGALoader --cable libgpiod top.bit",)
+
+    leaving = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [] and not leaving.closed and leaving.visitor == ""
+
+
+def test_leave_on_the_start_of_its_own_wrapped_command_names_no_visitor():
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ openFPGALoader --cable", BAR))
+    term._typed = ("openFPGALoader --cable libgpiod top.bit",)
+
+    assert term.leave(wait=0.3).visitor == ""
+
+
+def test_leave_after_several_logins_names_no_visitor_even_on_a_visitors_line():
+    """An earlier login's window cannot be reached at all: that is left behind whatever is on this line."""
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ sudo apt install pipx", BAR))
+    term._logins = 2
+
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed and leaving.visitor == ""
+
+
+def test_leave_on_a_closed_connection_names_no_visitor_even_with_text_on_the_line():
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ sudo apt install pipx", BAR), closed=True)
+    term._connection_closed = lambda: True
+
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed and leaving.visitor == ""
+
+
+def test_leave_under_its_own_running_command_whose_output_looks_like_a_prompt_names_no_visitor():
+    """journalctl -f printing a prompt-shaped line: the text after it is output, not a visitor (review of #61)."""
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ journalctl -f\nDec 21 pi@pi7:~ $ sudo reboot\n", BAR))
+    term._typed = ("journalctl -f",)
+
+    leaving = term.leave(wait=0.3)
+
+    assert page.keyboard.pressed == [] and not leaving.closed and leaving.visitor == ""
+
+
+def test_leave_with_no_tmux_names_no_visitor_even_on_a_line_with_text():
+    """Without tmux nobody else can type into the login's shell, and setup-pi's tidy does not apply."""
+    page, term = _leaving_terminal(_mirror("03:26:04 pi@pi7:~ $ sudo apt install pipx"))
+
+    leaving = term.leave(wait=0.3, bar_wait=0.3)
+
+    assert page.keyboard.pressed == [] and not leaving.closed
+    assert "its shell (no tmux)" in leaving.said and leaving.visitor == ""
+
+
+def test_run_remembers_what_it_typed_for_telling_its_own_line_from_a_visitors():
+    page, term = _ready_terminal(PROMPT)
+    term.page.keyboard = _AnsweringKeyboard(term, f"hostname\r\npi7\r\n{PROMPT}".encode())
+    term.run("hostname", settle=0)
+    assert term._typed == ("hostname",)
 
 
 def test_leave_waits_for_the_bar_and_types_nothing_while_only_setup_pis_hint_shows():

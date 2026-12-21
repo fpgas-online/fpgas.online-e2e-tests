@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import datetime
+import os
+
 import pytest
 
-from e2e.picker import OnDead, choose, why_picked
+from e2e.picker import OnDead, choose, kind, why_picked
 from e2e.session import BoardSession, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
@@ -35,11 +38,20 @@ def board_page(
     every failure happens on ours.
     """
     opened: list[BoardSession] = []
+    tried: set[str] = set()
+    busy: list[str] = []  # "hostname: why", every board passed over because a visitor was on its terminal
+    listed: list = []  # the boards the index listed, read once per fresh board_page() call
     disruptive_test = request.node.get_closest_marker("disruptive") is not None
 
-    def _open() -> BoardSession:
-        page.goto(site.index_url, wait_until="domcontentloaded")
-        boards = detect_cameras(parse_boards(page.content()), page_fetcher(page, site))
+    def _open(of_kind=None) -> BoardSession:
+        """A working board; with `of_kind`, only one of that kind (picker.kind) not tried yet, from the list
+        the fresh call read: read again, an unreadable registry would change every board's kind (#56)."""
+        if of_kind is None:
+            tried.clear()
+            busy.clear()
+            page.goto(site.index_url, wait_until="domcontentloaded")
+            listed[:] = detect_cameras(parse_boards(page.content()), page_fetcher(page, site))
+        boards = listed
         # A claim, not ground truth: this is the site talking about itself.
         # Recording it as ground truth satisfied has_ground_truth for every
         # live test before its body ran, which disarmed the one guard the
@@ -55,6 +67,9 @@ def board_page(
         candidates = choose(boards, seed, wanted=boards_wanted)
         problems = []
         for board in candidates:
+            if board.hostname in tried or (of_kind is not None and kind(board) != of_kind):
+                continue
+            tried.add(board.hostname)
             if disruptive_test:
                 # Before the board's page is even opened, and for a board that was named explicitly too.
                 refusal = disruption_guard.refusal(board)
@@ -68,9 +83,19 @@ def board_page(
             try:
                 ok, why = _is_working(session)
             except TerminalBusy as exc:
-                # A visitor is typing: skip with the reason. A terminal with no
+                # A visitor is typing: not a fault, and not a reason to observe
+                # nothing. The next idle board of the same kind stands in (#56);
+                # the test skips only when there is none. A terminal with no
                 # prompt at all is dead, and still lands in `problems` below.
-                skip_for_busy_terminal(evidence, exc)
+                busy.append(f"{board.hostname}: {exc}")
+                if boards_wanted:
+                    # A run given its boards (--boards) tests those and no other: a stand-in would report a
+                    # board fine that was never looked at. It ends with the busy board named (#56).
+                    print(f"[e2e] {board.hostname} is in use by a visitor; named by --boards, so no other stands in")
+                    break
+                of_kind = kind(board) if of_kind is None else of_kind
+                print(f"[e2e] {board.hostname} is in use by a visitor; trying the next idle board of its kind")
+                continue
             if ok:
                 print(f"[e2e] testing on {board.hostname} ({board.fpga_board})")
                 if problems:
@@ -88,7 +113,26 @@ def board_page(
             print(f"[e2e] {board.hostname} is not usable: {why}")
             if on_dead is OnDead.FAIL:
                 break
+        if busy and not problems:
+            what = "the board named by --boards was" if boards_wanted else "every board of its kind was"
+            skip_for_busy_terminal(evidence, TerminalBusy(f"{what} in use by a visitor:\n  " + "\n  ".join(busy)))
+        if busy:
+            problems += [f"in use by a visitor, passed over: {b}" for b in busy]
         raise AssertionError("no usable board.\n  " + "\n  ".join(problems) + f"\n(--on-dead={on_dead.value})")
+
+    def next_idle(session: BoardSession, exc: TerminalBusy) -> BoardSession:
+        """A visitor came to `session`'s terminal during the test: the next idle board of its kind, or a skip."""
+        busy.append(f"{session.board.hostname}: {exc}")
+        if boards_wanted:
+            # Pinned by --boards: never another board (see _open).
+            skip_for_busy_terminal(
+                evidence,
+                TerminalBusy("the board named by --boards was in use by a visitor:\n  " + "\n  ".join(busy)),
+            )
+        print(f"[e2e] {session.board.hostname} is in use by a visitor; trying the next idle board of its kind")
+        return _open(of_kind=kind(session.board))
+
+    _open.next_idle = next_idle
 
     def _is_working(session) -> tuple[bool, str]:
         """The glance a person gives a board before deciding to use it.
@@ -136,8 +180,26 @@ def board_page(
         except Exception as exc:  # noqa: BLE001 - the page still has to be closed
             leaving = Leaving(False, f"leaving raised {exc!r}")
         print(f"[e2e] {session.board.hostname}: the web terminal {leaving.said}")
-        if not leaving.closed:
+        if not leaving.closed and leaving.visitor:
+            # Nothing typed on a visitor's line, the only reason: setup-pi's
+            # tidy closes the window once they go. Never silent (#56).
+            _report_left_for_tidy(session.board, leaving)
+        elif not leaving.closed:
             left_behind.append(f"{session.board.hostname}: {leaving.said}")
         session.close()
     if left_behind:
         raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))
+
+
+def _report_left_for_tidy(board, leaving: Leaving) -> None:
+    """Print, and list in the job summary, a window left only because a visitor's text was on its line."""
+    when = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    line = (
+        f"{board.named}, {when}: left for setup-pi's tidy: a visitor was on the line "
+        f"({leaving.visitor!r})"
+    )
+    print(f"[e2e] {line}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(f"- Web terminal window {line}\n")

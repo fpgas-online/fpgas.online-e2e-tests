@@ -17,6 +17,16 @@ class Board:
     # read. The index and board pages show a video player for every board,
     # camera or not, so they cannot say.
     has_camera: bool | None = None
+    # What the board and its Pi are called on their generated labels, from the fleet registry
+    # (e2e.site.detect_cameras), e.g. "acorn-olive 0x0054e48664b04854 on Pi 5 2 GB 285df3f84af242d0".
+    # None when the registry gives no label. Hardware is named by its label, never by its port.
+    label: str | None = None
+
+    @property
+    def named(self) -> str:
+        """The board for a person reading a report: its label, else what the site shows, and its host."""
+        name = self.label or self.fpga_board.strip() or "a board the registry gives no label for"
+        return f"{name} (host {self.hostname})"
 
     @property
     def page_path(self) -> str:
