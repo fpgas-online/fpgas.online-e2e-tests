@@ -100,9 +100,10 @@ costs nothing, so it stays. What it does, in plain terms:
   dead (a dead one is a failure, as ever); the skip reason names each busy
   board and quotes the screen it was judged from, and `-ra` lists it. A
   visitor arriving during the test moves it only in the tests that run their
-  journey through `on_an_idle_board` (the two scheduled ones); the others
-  stand in only when the board is chosen. A run given its boards (`--boards`) never moves to another board:
-  a busy named board is a skip naming it. In the audit the cell reads
+  journey through `on_an_idle_board` (the board-page test and the two ssh
+  login tests); the upload and power-cycle tests stand in only when the
+  board is chosen. A run given its boards (`--boards`) never moves to another
+  board: a busy named board is a skip naming it. In the audit the cell reads
   "skipped" with that reason.
 - **A run that observed nothing fails.** If live tests ran and none passed
   (every one skipped), the session exits with code 6 and says "nothing
