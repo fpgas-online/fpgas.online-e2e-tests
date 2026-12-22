@@ -746,3 +746,39 @@ def test_a_real_unreadable_hold_is_named_before_a_unit_failure_in_the_same_run()
     runs, jobs_of = _runs([run])
     ps1 = site_result("ps1", runs, jobs_of)
     assert ps1.unreadable and ps1.why == REAL_WHY  # the cause at ps1's own address, the more specific of the two
+
+
+# --- the real proof run of simulate_unreadable_hold_at (run 51181482710, from PR 76's branch, #68) ---
+
+UNREADABLE_FIXTURE = json.loads(
+    (ROOT / "fixtures/actions/e2e-run-simulated-unreadable-hold-51181482710.json").read_text())
+
+
+def test_github_named_the_unreadable_job_and_the_run_as_the_alarm_expects():
+    from e2e.deploy_hold import SIMULATED_UNREADABLE
+    from e2e.run_alarm import SIMULATED_UNREADABLE_RUN, UNREADABLE_JOB, simulated_unreadable_at, unreadable_kind
+
+    run, jobs = UNREADABLE_FIXTURE["run"], UNREADABLE_FIXTURE["jobs"]
+    assert run["display_title"] == SIMULATED_UNREADABLE_RUN.format(site="ps1") and simulated_unreadable_at(run) == "ps1"
+    assert run["conclusion"] == "failure"  # by design: ps1's simulated job failed
+    names = {j["name"]: j for j in jobs}
+    job = names[UNREADABLE_JOB.format(site="ps1")]  # GitHub's matrix suffix, as UNREADABLE_JOB has it
+    assert job["conclusion"] == "failure"
+    assert [s["name"] for s in job["steps"]][1].startswith(f"ps1: {SIMULATED_UNREADABLE}")
+    kind, words = unreadable_kind(job, "ps1", run)
+    assert kind == "simulated" and words.startswith("ps1: SIMULATED")
+    assert unreadable_kind(job, "ps1", dict(run, display_title="e2e"))[0] == "simulated"  # the step alone marks it
+    assert names["shared (welland)"]["conclusion"] == "success" and "shared (ps1)" not in names  # ps1 not tested
+
+
+def test_the_real_unreadable_proof_run_is_welland_s_pass_and_nothing_at_ps1():
+    """Its failed conclusion is ps1's simulated job: no failure listed at welland, no result at ps1, no alarm."""
+    run = dict(UNREADABLE_FIXTURE["run"], jobs=UNREADABLE_FIXTURE["jobs"])
+    runs, jobs_of = _runs([run])
+    welland = site_result("welland", runs, jobs_of)
+    assert welland.passed and welland.run_id == 51181482710 and welland.why == "job 'shared (welland)' success"
+    assert site_alarm("welland", welland).firing is False
+    assert site_result("ps1", runs, jobs_of) is None
+    now = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) + timedelta(hours=1)
+    assert untested_alarm("welland", runs, jobs_of, now).firing is False  # tested in this run: quiet
+    assert untested_alarm("ps1", runs, jobs_of, now).firing is None  # the simulation is no deploy hold
