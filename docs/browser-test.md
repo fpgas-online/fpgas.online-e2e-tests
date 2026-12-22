@@ -43,8 +43,11 @@ when due ([issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issu
 scheduled runs than that asks for.
 
 A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops
-a held site, and the job "When a deploy holds a site: not tested (<site>)" says why. A hold that cannot be read fails
-the run; a site without the hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with
+a held site, and the job "When a deploy holds a site: not tested (<site>)" says why. A hold that cannot be read is
+never "not held": that site is not tested, and its own job "When a site's deploy hold cannot be read: not tested
+(<site>)" fails, while the other site is tested. The alarm counts it at that site only, and its issue says the hold
+could not be read ([issue 68](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/68)). A site without the
+hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with
 the hold's text; when every test ends so, the job fails at "Nothing observed", which the alarm marks as not a board
 fault ([issue 66](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/66)).
 
@@ -90,11 +93,13 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
 ## Running it by hand
 
 - In GitHub, open the Actions tab, pick the `e2e` workflow and use "Run workflow". A dispatched run always tests,
-  unless a deploy holds every site it asks for.
+  unless a deploy holds every site it asks for, or no site's hold can be read.
   Its inputs choose the site, the board (`boards`), the seed, and an audit of every board. `ignore_deploy_hold` tests
   a site even while a deploy is in progress there, and keeps its failures: for a canary run during a deploy.
   `simulate_hold_at` treats one site as held without reading its hold, so the run shows the held job for it and
   tests nothing there; the job's step says "SIMULATED", and the alarm does not count it as a real hold.
+  `simulate_unreadable_hold_at` likewise treats one site's hold as unreadable without reading it: that site's job
+  fails, marked "SIMULATED", the other site is tested, and the alarm counts the simulated site as no result.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:

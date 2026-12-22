@@ -204,7 +204,8 @@ that broke before testing (failed unit tests, a failed plan job, a workflow
 that did not start) counts as a failure at every site. A scheduled run that
 skips its tests (within five hours of the last tested one) counts as a start,
 not as a pass. A site the plan finds held by a deploy (below) gives no result: its
-issue is neither opened nor closed. An open issue gets at most one comment a day per reason, and
+issue is neither opened nor closed. A site whose hold could not be read is a failure at that site only, and its issue
+says that the site was not tested because its hold could not be read, not that it failed its test (#68). An open issue gets at most one comment a day per reason, and
 an alarm that fires again reopens its old issue. ps1 is run by its own
 operator; its issue records what the test sees there.
 
@@ -231,8 +232,10 @@ fleet watchdog reads it. The plan job reads it for each site (`e2e/deploy_hold.p
 - **held**: the site is not tested in this run. The job "When a deploy holds a site: not tested (<site>)" says why
   and until when. If every site is held, the run is not due.
 - **not held**, or **404** (a site without the feature, such as ps1): tested.
-- **anything else** (state `unknown`, an error, no answer, a document that is not the hold's): the plan job fails,
-  and the run with it. A hold that cannot be read is never "not held".
+- **anything else** (state `unknown`, an error, no answer, a document that is not the hold's): the site is not
+  tested, and the job "When a site's deploy hold cannot be read: not tested (<site>)" fails for it, its step naming
+  what the hold's address answered. The other site is still tested (#68). A hold that cannot be read is never "not
+  held". If no site can be tested, the run tests nothing, and fails.
 
 A deploy can start while the suite runs. A live test that fails then re-reads the hold
 (`e2e/hold_plugin.py`): if the site is held now, the failure is a skip with the hold's text; if not, or if the hold
@@ -243,7 +246,10 @@ dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its failur
 reading its hold: nothing is tested there, its held job's step begins "SIMULATED hold, no deploy is in progress", and
 the untested alarm does not count it. It shows the held path on GitHub without a deploy and without touching a board.
 The run is named "e2e (SIMULATED deploy hold at <site>)". The plan refuses it on a scheduled run, with
-`ignore_deploy_hold`, and for a site the run does not test.
+`ignore_deploy_hold`, and for a site the run does not test. `simulate_unreadable_hold_at` does the same for a hold that
+cannot be read: that site's unreadable job fails, its step begins "SIMULATED unreadable deploy hold", the run is named
+"e2e (SIMULATED unreadable deploy hold at <site>)", the other site is tested, and the alarm counts the simulated site
+as no result. The two simulations cannot be asked for together.
 
 ## Auditing a whole site
 

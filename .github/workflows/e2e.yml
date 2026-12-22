@@ -5,8 +5,9 @@ name: e2e
 # it starts, before the plan job decides, so it cannot say which this run is.
 # A dispatch with simulate_hold_at says so in its name, which is the run's
 # display_title in the API: e2e.run_alarm reads it, so such a run is never taken
-# for a deploy hold or a site fault (#66).
-run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due runs the job When not due: nothing tested' || (inputs.simulate_hold_at && inputs.simulate_hold_at != 'none') && format('e2e (SIMULATED deploy hold at {0})', inputs.simulate_hold_at) || 'e2e' }}"
+# for a deploy hold or a site fault (#66). So does one with
+# simulate_unreadable_hold_at, never taken for a hold that cannot be read (#68).
+run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due runs the job When not due: nothing tested' || (inputs.simulate_hold_at && inputs.simulate_hold_at != 'none') && format('e2e (SIMULATED deploy hold at {0})', inputs.simulate_hold_at) || (inputs.simulate_unreadable_hold_at && inputs.simulate_unreadable_hold_at != 'none') && format('e2e (SIMULATED unreadable deploy hold at {0})', inputs.simulate_unreadable_hold_at) || 'e2e' }}"
 
 on:
   schedule:
@@ -54,6 +55,11 @@ on:
         default: none
         type: choice
         options: [none, welland, ps1]
+      simulate_unreadable_hold_at:
+        description: "Treat this site's deploy hold as unreadable WITHOUT reading it, to show that path on GitHub: its job fails, nothing is tested there, the other site is (the scheduled run never does)"
+        default: none
+        type: choice
+        options: [none, welland, ps1]
 
 jobs:
   unit:
@@ -86,6 +92,8 @@ jobs:
       reason: ${{ steps.hold.outputs.reason }}
       held: ${{ steps.hold.outputs.held }}
       held_why: ${{ steps.hold.outputs.held_why }}
+      unreadable: ${{ steps.hold.outputs.unreadable }}
+      unreadable_why: ${{ steps.hold.outputs.unreadable_why }}
     steps:
       - uses: actions/checkout@v4
       - id: due
@@ -104,8 +112,9 @@ jobs:
       - id: hold
         name: Is a deploy in progress at a site
         # Reads each site's /fleet/deploy-hold.json (fpgas.online-site #277). A
-        # hold that cannot be read ("unknown", an error, no answer) fails this
-        # job, and with it the run: never read as "not held" (e2e/deploy_hold.py).
+        # hold that cannot be read ("unknown", an error, no answer) is never read
+        # as "not held": that site is not tested, and its own job below fails
+        # (#68). The other site is still tested (e2e/deploy_hold.py).
         env:
           DUE: ${{ steps.due.outputs.due }}
           REASON: ${{ steps.due.outputs.reason }}
@@ -115,11 +124,14 @@ jobs:
           # ignore_deploy_hold. The run's name and its held job's step say
           # SIMULATED, and e2e.run_alarm counts it apart from a real hold (#66).
           SIMULATE: ${{ inputs.simulate_hold_at }}
+          SIMULATE_UNREADABLE: ${{ inputs.simulate_unreadable_hold_at }}
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:
     # A run that is not due (a scheduled run within 5 hours of the last tested
-    # one, or any run whose every site a deploy holds, #66) tests nothing, and still ends as success:
+    # one, or any run whose every site a deploy holds, #66) tests nothing, and
+    # ends as success, unless a site's hold could not be read: then that site's
+    # unreadable job fails, and the run with it (#68). Otherwise, as success:
     # every machine reader passes over it (the site's status page reads only a
     # shared job that succeeded or failed, e2e.schedule_due counts a skipped
     # unit job as not tested, e2e.run_alarm skips a run that tested no site and
@@ -167,6 +179,34 @@ jobs:
           echo "Held: $WHY"
           printf '## Deploy hold\n\n%s\n\nNot tested in this run: no result here, neither a pass nor a failure.\n' \
             "$WHY" >> "$GITHUB_STEP_SUMMARY"
+
+  unreadable:
+    # A site whose deploy hold cannot be read is not tested, and this job fails
+    # for it (#68): a failure at that site only, whose step says that the hold
+    # could not be read, not that the site failed its test. e2e.run_alarm reads
+    # it by name. fail-fast off: each such site fails, none is cancelled. Like
+    # the held job, its name holds no expression; GitHub adds the site.
+    needs: plan
+    if: ${{ needs.plan.outputs.unreadable != '' && needs.plan.outputs.unreadable != '[]' }}
+    name: "When a site's deploy hold cannot be read: not tested"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        site: ${{ fromJSON(needs.plan.outputs.unreadable) }}
+    steps:
+      - name: "${{ fromJSON(needs.plan.outputs.unreadable_why)[matrix.site] }}"
+        env:
+          WHY: ${{ fromJSON(needs.plan.outputs.unreadable_why)[matrix.site] }}
+        run: |
+          # A workflow command's text escapes % first, then CR and LF.
+          msg="${WHY//%/%25}"; msg="${msg//$'\r'/%0D}"; msg="${msg//$'\n'/%0A}"
+          echo "::error title=Deploy hold unreadable::$msg"
+          printf '## Deploy hold\n\n%s\n\nNot tested in this run, and failed: a hold that cannot be read is never read as not held.\n' \
+            "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
   shared:
     # The scheduled run and a plain dispatch pass no --disruptive, so the

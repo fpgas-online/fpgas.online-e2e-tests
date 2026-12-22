@@ -1,0 +1,177 @@
+{
+  "_source": "GET actions/runs/51181482710 and its /jobs, 2026-12-23, trimmed to the fields e2e.run_alarm reads (PR 76, #68): the proof dispatch of simulate_unreadable_hold_at=ps1, site=both",
+  "run": {
+    "id": 51181482710,
+    "display_title": "e2e (SIMULATED unreadable deploy hold at ps1)",
+    "event": "workflow_dispatch",
+    "head_branch": "unreadable-hold-68",
+    "status": "completed",
+    "conclusion": "failure",
+    "created_at": "2026-12-22T22:03:09Z",
+    "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/51181482710"
+  },
+  "jobs": [
+    {
+      "name": "plan",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run python3 -m e2e.schedule_due >> \"$GITHUB_OUTPUT\"",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run case \"$WANTED\" in",
+          "conclusion": "success"
+        },
+        {
+          "name": "Is a deploy in progress at a site",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "When a site's deploy hold cannot be read: not tested (ps1)",
+      "status": "completed",
+      "conclusion": "failure",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "ps1: SIMULATED unreadable deploy hold, the hold was not read (simulate_unreadable_hold_at, a dispatched run that shows the unreadable path; no outage): not tested",
+          "conclusion": "failure"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "unit",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run astral-sh/setup-uv@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install the OCR engine, and tmux for the leave tests",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run uv run pytest tests/unit -v",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run astral-sh/setup-uv@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "When a deploy holds a site: not tested",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    },
+    {
+      "name": "When not due: nothing tested",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    },
+    {
+      "name": "shared (welland)",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run astral-sh/setup-uv@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install the OCR engine",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install the browser and ffmpeg",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run the suite against welland",
+          "conclusion": "success"
+        },
+        {
+          "name": "Nothing observed",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Upload artefacts",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run astral-sh/setup-uv@v5",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "audit",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    }
+  ]
+}

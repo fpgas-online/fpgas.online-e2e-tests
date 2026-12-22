@@ -589,3 +589,196 @@ def test_a_simulating_run_still_counts_the_other_sites_failure():
     ps1 = site_result("ps1", runs, jobs_of)
     assert not ps1.passed and ps1.run_id == 10
     assert site_result("welland", runs, jobs_of).run_id == 8
+
+
+# --- an unreadable deploy hold: a failure at that site only (#68) ---
+
+from e2e.deploy_hold import unreadable_words  # noqa: E402
+from e2e.deploy_hold import url as hold_url  # noqa: E402
+
+UNREADABLE = "When a site's deploy hold cannot be read: not tested ({site})"
+
+
+def _unreadable_job(site, step, conclusion="failure"):
+    return {"name": UNREADABLE.format(site=site), "conclusion": conclusion,
+            "steps": [{"name": "Set up job"}, {"name": step}, {"name": "Complete job"}]}
+
+
+REAL_WHY = unreadable_words("ps1", f"{hold_url('ps1')} answered HTTP 502")
+
+
+def test_a_real_unreadable_hold_is_a_failure_at_that_site_only():
+    run = _run(12, [("plan", "success"), ("unit", "success"), ("shared (welland)", "success")],
+               created="2026-12-23T02:00:00Z")
+    run["jobs"].append(_unreadable_job("ps1", REAL_WHY))
+    run["conclusion"] = "failure"
+    older = _run(8, [("plan", "success"), ("shared (welland)", "failure"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert not ps1.passed and ps1.unreadable and ps1.run_id == 12 and ps1.why == REAL_WHY
+    welland = site_result("welland", runs, jobs_of)
+    assert welland.passed and welland.run_id == 12 and not welland.unreadable  # not the run failure
+
+
+def test_every_site_unreadable_fails_each_with_its_own_reason():
+    run = _run(13, [("plan", "success"), ("unit", "skipped"), ("When not due: nothing tested", "success")])
+    run["jobs"] += [_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: timed out"),
+                    _unreadable_job("ps1", REAL_WHY)]
+    run["conclusion"] = "failure"
+    runs, jobs_of = _runs([run])
+    assert site_result("welland", runs, jobs_of).why.endswith("could not be read: timed out")
+    assert site_result("ps1", runs, jobs_of).why == REAL_WHY
+
+
+def test_the_alarm_issue_says_the_hold_could_not_be_read_not_that_the_site_failed_its_test():
+    run = _run(12, [("plan", "success")], created="2026-12-23T02:00:00Z")
+    run["jobs"].append(_unreadable_job("ps1", REAL_WHY))
+    runs, jobs_of = _runs([run])
+    alarm = site_alarm("ps1", site_result("ps1", runs, jobs_of))
+    assert alarm.firing is True and alarm.title == "ps1: the browser test failed"
+    assert alarm.body.startswith("**ps1 was not tested: its deploy hold could not be read** in run 12 ")
+    assert "No test ran at ps1's boards." in alarm.body and REAL_WHY in alarm.body
+    assert "The browser test failed at ps1" not in alarm.body
+    result = run_alarm.SiteResult(False, 1, "u", "2026-12-23T00:00:00Z", "job 'shared (ps1)' failure")
+    failed = site_alarm("ps1", result)
+    assert failed.body.startswith("**The browser test failed at ps1** in run 1")
+
+
+def test_a_simulated_unreadable_hold_is_no_result_and_the_other_sites_real_result_counts():
+    from e2e.deploy_hold import simulated_unreadable
+    from e2e.run_alarm import SIMULATED_UNREADABLE_RUN, simulated_unreadable_at, unreadable_kind
+
+    run = _run(14, [("plan", "success"), ("unit", "success"), ("shared (welland)", "failure")],
+               event="workflow_dispatch", created="2026-12-23T03:00:00Z")
+    run["jobs"].append(_unreadable_job("ps1", simulated_unreadable("ps1")))
+    run |= {"conclusion": "failure", "display_title": SIMULATED_UNREADABLE_RUN.format(site="ps1")}
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    assert simulated_unreadable_at(run) == "ps1"
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert ps1.passed and ps1.run_id == 8  # the simulation is passed over, to the older real result
+    welland = site_result("welland", runs, jobs_of)
+    assert not welland.passed and welland.run_id == 14  # the simulating run's real failure at welland counts
+    # Either mark alone makes it simulated: the run's name, or the step's words.
+    job = _unreadable_job("ps1", REAL_WHY)
+    assert unreadable_kind(job, "ps1", run)[0] == "simulated"
+    assert unreadable_kind(_unreadable_job("ps1", simulated_unreadable("ps1")), "ps1", {"display_title": "e2e"})[0] == (
+        "simulated")
+    assert unreadable_kind(job, "ps1", {"display_title": "e2e"})[0] == "real"
+    assert unreadable_kind(job, "welland", run) is None  # another site's job
+    assert unreadable_kind(_unreadable_job("ps1", REAL_WHY, "cancelled"), "ps1") is None
+
+
+def test_a_refused_unreadable_simulation_is_not_a_site_failure():
+    refused = _run(15, [("plan", "failure"), ("unit", "skipped")], event="workflow_dispatch",
+                   created="2026-12-23T04:00:00Z")
+    refused |= {"conclusion": "failure", "display_title": "e2e (SIMULATED unreadable deploy hold at ps1)"}
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([refused, older])
+    assert site_result("welland", runs, jobs_of).run_id == 8 and site_result("ps1", runs, jobs_of).run_id == 8
+
+
+def test_an_unreadable_hold_does_not_fire_the_untested_alarm():
+    run = _at(3, 2, [("plan", "success")])
+    run["jobs"].append(_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: x"))
+    runs, jobs_of = _runs([run, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is None  # the site alarm says it, once
+
+
+def test_an_unreadable_hold_in_a_run_for_one_site_is_nothing_at_the_other():
+    """site=welland, and welland's hold could not be read: ps1 was neither tested nor failed in this run."""
+    run = _run(16, [("plan", "success"), ("unit", "skipped"), ("When not due: nothing tested", "success")],
+               event="workflow_dispatch", created="2026-12-23T05:00:00Z")
+    run["jobs"].append(_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: x"))
+    run["conclusion"] = "failure"
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    assert site_result("ps1", runs, jobs_of).run_id == 8
+    assert site_result("welland", runs, jobs_of).run_id == 16
+
+
+def test_the_unreadable_issue_claims_nothing_about_the_other_site():
+    """Review of #76: "the other site was still tested" was false when both were unreadable, or unit failed."""
+    run = _run(17, [("plan", "success"), ("unit", "skipped")], created="2026-12-23T06:00:00Z")
+    run["jobs"] += [_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: timed out."),
+                    _unreadable_job("ps1", REAL_WHY)]
+    runs, jobs_of = _runs([run])
+    body = site_alarm("welland", site_result("welland", runs, jobs_of)).body
+    assert "still tested" not in body and "This says nothing about the other site" in body
+    assert "timed out.." not in body and "timed out." in body  # no double full stop
+
+
+def test_a_simulated_unreadable_site_still_takes_the_runs_unit_failure_as_a_simulated_hold_does():
+    from e2e.deploy_hold import simulated_unreadable
+
+    run = _run(18, [("plan", "success"), ("unit", "failure")], event="workflow_dispatch",
+               created="2026-12-23T07:00:00Z")
+    run["jobs"].append(_unreadable_job("ps1", simulated_unreadable("ps1")))
+    run |= {"conclusion": "failure", "display_title": "e2e (SIMULATED unreadable deploy hold at ps1)"}
+    older = _run(8, [("plan", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert not ps1.passed and ps1.run_id == 18 and "unit tests failure" in ps1.why
+
+
+def test_an_unreadable_job_with_no_step_named_is_still_a_real_failure_at_its_site():
+    from e2e.run_alarm import unreadable_kind
+
+    job = {"name": UNREADABLE.format(site="ps1"), "conclusion": "failure", "steps": [{"name": "Set up job"}]}
+    assert unreadable_kind(job, "ps1", {"display_title": "e2e"}) == ("real", "no step named why")
+    runs, jobs_of = _runs([dict(_run(19, [("plan", "success")]), jobs=[job])])
+    assert site_result("ps1", runs, jobs_of).unreadable
+
+
+def test_a_reason_cut_short_keeps_its_ellipsis_in_the_issue():
+    from e2e.deploy_hold import unreadable_words
+
+    why = unreadable_words("ps1", "y" * 5000)
+    run = _run(20, [("plan", "success")])
+    run["jobs"].append(_unreadable_job("ps1", why))
+    runs, jobs_of = _runs([run])
+    assert why.endswith("...") and f"{why}\n\n" in site_alarm("ps1", site_result("ps1", runs, jobs_of)).body
+
+
+def test_a_real_unreadable_hold_is_named_before_a_unit_failure_in_the_same_run():
+    run = _run(21, [("plan", "success"), ("unit", "failure")])
+    run["jobs"].append(_unreadable_job("ps1", REAL_WHY))
+    runs, jobs_of = _runs([run])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert ps1.unreadable and ps1.why == REAL_WHY  # the cause at ps1's own address, the more specific of the two
+
+
+# --- the real proof run of simulate_unreadable_hold_at (run 51181482710, from PR 76's branch, #68) ---
+
+UNREADABLE_FIXTURE = json.loads(
+    (ROOT / "fixtures/actions/e2e-run-simulated-unreadable-hold-51181482710.json").read_text())
+
+
+def test_github_named_the_unreadable_job_and_the_run_as_the_alarm_expects():
+    from e2e.deploy_hold import SIMULATED_UNREADABLE
+    from e2e.run_alarm import SIMULATED_UNREADABLE_RUN, UNREADABLE_JOB, simulated_unreadable_at, unreadable_kind
+
+    run, jobs = UNREADABLE_FIXTURE["run"], UNREADABLE_FIXTURE["jobs"]
+    assert run["display_title"] == SIMULATED_UNREADABLE_RUN.format(site="ps1") and simulated_unreadable_at(run) == "ps1"
+    assert run["conclusion"] == "failure"  # by design: ps1's simulated job failed
+    names = {j["name"]: j for j in jobs}
+    job = names[UNREADABLE_JOB.format(site="ps1")]  # GitHub's matrix suffix, as UNREADABLE_JOB has it
+    assert job["conclusion"] == "failure"
+    assert [s["name"] for s in job["steps"]][1].startswith(f"ps1: {SIMULATED_UNREADABLE}")
+    kind, words = unreadable_kind(job, "ps1", run)
+    assert kind == "simulated" and words.startswith("ps1: SIMULATED")
+    assert unreadable_kind(job, "ps1", dict(run, display_title="e2e"))[0] == "simulated"  # the step alone marks it
+    assert names["shared (welland)"]["conclusion"] == "success" and "shared (ps1)" not in names  # ps1 not tested
+
+
+def test_the_real_unreadable_proof_run_is_welland_s_pass_and_nothing_at_ps1():
+    """Its failed conclusion is ps1's simulated job: no failure listed at welland, no result at ps1, no alarm."""
+    run = dict(UNREADABLE_FIXTURE["run"], jobs=UNREADABLE_FIXTURE["jobs"])
+    runs, jobs_of = _runs([run])
+    welland = site_result("welland", runs, jobs_of)
+    assert welland.passed and welland.run_id == 51181482710 and welland.why == "job 'shared (welland)' success"
+    assert site_alarm("welland", welland).firing is False
+    assert site_result("ps1", runs, jobs_of) is None
+    now = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) + timedelta(hours=1)
+    assert untested_alarm("welland", runs, jobs_of, now).firing is False  # tested in this run: quiet
+    assert untested_alarm("ps1", runs, jobs_of, now).firing is None  # the simulation is no deploy hold
