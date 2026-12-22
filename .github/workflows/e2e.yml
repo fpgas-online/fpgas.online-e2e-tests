@@ -3,7 +3,10 @@ name: e2e
 # ends as success with every test skipped, so its name says so up front and
 # its job "When not due: nothing tested" says why (#55). A run's name is fixed when
 # it starts, before the plan job decides, so it cannot say which this run is.
-run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due runs the job When not due: nothing tested' || 'e2e' }}"
+# A dispatch with simulate_hold_at says so in its name, which is the run's
+# display_title in the API: e2e.run_alarm reads it, so such a run is never taken
+# for a deploy hold or a site fault (#66).
+run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only when due; a run that is not due runs the job When not due: nothing tested' || (inputs.simulate_hold_at && inputs.simulate_hold_at != 'none') && format('e2e (SIMULATED deploy hold at {0})', inputs.simulate_hold_at) || 'e2e' }}"
 
 on:
   schedule:
@@ -109,10 +112,9 @@ jobs:
           SITES: ${{ steps.pick.outputs.sites }}
           IGNORE: ${{ inputs.ignore_deploy_hold }}
           # Empty on a schedule; e2e.deploy_hold also refuses it there, and with
-          # an audit or ignore_deploy_hold. Its held job's step says SIMULATED,
-          # and e2e.run_alarm counts it apart from a real hold (#66).
+          # ignore_deploy_hold. The run's name and its held job's step say
+          # SIMULATED, and e2e.run_alarm counts it apart from a real hold (#66).
           SIMULATE: ${{ inputs.simulate_hold_at }}
-          AUDIT: ${{ inputs.audit }}
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:

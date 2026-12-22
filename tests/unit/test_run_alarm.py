@@ -510,6 +510,33 @@ def test_held_kind_tells_a_simulated_hold_from_a_real_one():
     assert held_kind(_held_job(simulated("welland").why), "ps1") is None  # another site's job
 
 
+def test_the_runs_name_alone_marks_a_simulated_hold():
+    from e2e.run_alarm import held_kind, simulated_at
+
+    named = {"display_title": "e2e (SIMULATED deploy hold at welland)"}
+    assert simulated_at(named) == "welland"
+    assert simulated_at({"display_title": "e2e"}) is None and simulated_at({}) is None
+    job = _held_job("welland: held by the deploy marker: not tested")  # even with a real hold's step text
+    assert held_kind(job, "welland", named) == "simulated"
+    assert held_kind(job, "welland", {"display_title": "e2e (SIMULATED deploy hold at ps1)"}) == "real"
+
+
+def test_a_refused_simulation_is_not_a_site_failure():
+    """The plan refused simulate_hold_at (e2e.deploy_hold.BadSimulation): a wrong input, no alarm anywhere."""
+    refused = _run(9, [("plan", "failure"), ("unit", "skipped"), ("shared (ps1)", "skipped")],
+                   event="workflow_dispatch", created="2026-12-23T00:00:00Z")
+    refused |= {"conclusion": "failure", "display_title": "e2e (SIMULATED deploy hold at welland)"}
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([refused, older])
+    for site in ("welland", "ps1"):
+        result = site_result(site, runs, jobs_of)
+        assert result.passed and result.run_id == 8, site
+
+    plain = dict(refused, display_title="e2e")  # the same failure in a run that simulated nothing still counts
+    runs, jobs_of = _runs([plain, older])
+    assert not site_result("welland", runs, jobs_of).passed
+
+
 def test_a_simulated_hold_does_not_fire_the_untested_alarm():
     from e2e.deploy_hold import simulated
 

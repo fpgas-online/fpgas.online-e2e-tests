@@ -66,17 +66,6 @@ NOT_DUE_JOB = "When not due: nothing tested"
 HELD_JOB = "When a deploy holds a site: not tested ({site})"
 HELD_PREFIX = HELD_JOB.split(" ({site})")[0]
 
-
-def held_kind(job: dict, site: str) -> str | None:
-    """"real" or "simulated" when `job` is the held job of `site` that ran, else None (#66).
-
-    A dispatch with simulate_hold_at names its held job's step "<site>: SIMULATED hold, ..." (e2e.deploy_hold);
-    that is no deploy, so the untested alarm does not count it.
-    """
-    if job.get("name") != HELD_JOB.format(site=site) or job.get("conclusion") not in PASSED | FAILED:
-        return None
-    steps = [s.get("name", "") for s in job.get("steps") or []]
-    return "simulated" if any(s.startswith(f"{site}: {SIMULATED}") for s in steps) else "real"
 # A site that no run has tested for this long, while a deploy held it at a run in that time, has its own alarm:
 # a hold ends by itself, so one that keeps a site untested this long is a fault (#66).
 UNTESTED_AFTER = timedelta(hours=24)
@@ -94,6 +83,33 @@ OUTSIDE_OPERATOR = {
         "there; we do not act on that site from here."
     ),
 }
+
+# The name of a dispatched run with simulate_hold_at (e2e.yml's run-name), its display_title in the API (#66).
+SIMULATED_RUN = "e2e (SIMULATED deploy hold at {site})"
+
+
+def simulated_at(run: dict) -> str | None:
+    """The site a dispatched run simulated a deploy hold at, from its name; None for any other run."""
+    title = run.get("display_title") or ""
+    prefix, suffix = SIMULATED_RUN.split("{site}")
+    if title.startswith(prefix) and title.endswith(suffix):
+        return title[len(prefix):-len(suffix)] or None
+    return None
+
+
+def held_kind(job: dict, site: str, run: dict | None = None) -> str | None:
+    """"real" or "simulated" when `job` is the held job of `site` that ran, else None (#66).
+
+    A dispatch with simulate_hold_at says so in the run's name (simulated_at) and in its held job's step
+    ("<site>: SIMULATED hold, ...", e2e.deploy_hold); either marks it. That is no deploy, so the untested alarm
+    does not count it.
+    """
+    if job.get("name") != HELD_JOB.format(site=site) or job.get("conclusion") not in PASSED | FAILED:
+        return None
+    if run is not None and simulated_at(run) == site:
+        return "simulated"
+    steps = [st.get("name", "") for st in job.get("steps") or []]
+    return "simulated" if any(st.startswith(f"{site}: {SIMULATED}") for st in steps) else "real"
 
 
 def site_title(site: str) -> str:
@@ -158,6 +174,10 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
             if j["name"] not in (PLAN_JOB, NOT_DUE_JOB) and not j["name"].startswith(HELD_PREFIX)
         )
         if run.get("conclusion") in FAILED and not tested:
+            if simulated_at(run):
+                # A dispatch that simulated a hold and failed before any test (the plan refused the
+                # simulation, e2e.deploy_hold.BadSimulation): a wrong input, not a site's fault (#66).
+                continue
             why = f"the run {run['conclusion']} before any test ran"
             return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
     return None
@@ -204,7 +224,7 @@ def untested_alarm(site: str, runs: list[dict], jobs_of, now: datetime) -> Alarm
             tested = run
             break
         created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-        if created >= since and any(held_kind(j, site) == "real" for j in jobs):
+        if created >= since and any(held_kind(j, site, run) == "real" for j in jobs):
             held.append(run)
     footer = (
         f"\n\nThis issue closes itself when a run tests {site} again. It is kept by "

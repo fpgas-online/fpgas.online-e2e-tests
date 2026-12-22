@@ -22,7 +22,9 @@ Three answers, and nothing in between:
 Standard library only: the plan job runs this with the runner's bare python3.
 
 usage (in the workflow's plan job, after e2e.schedule_due, with DUE, REASON,
-SITES (a JSON list) and IGNORE ("true" or empty) set):
+SITES (a JSON list) and IGNORE ("true" or empty) set, and on a dispatch
+SIMULATE (simulate_hold_at: "none" or a site) with GITHUB_EVENT_NAME, which
+GitHub sets):
     python3 -m e2e.deploy_hold
 prints `due=`, `reason=`, `sites=` (the sites to test, JSON), `held=` (the held
 sites, JSON) and `held_why=` (JSON, site -> reason) for $GITHUB_OUTPUT, and
@@ -140,7 +142,6 @@ def simulated(site: str) -> Hold:
 
 def decide(
     due: bool, reason: str, sites: list[str], ignore: bool, reader=None, simulate: str = "", event: str = "",
-    audit: bool = False,
 ) -> dict:
     """The plan's outputs and summary lines, given what e2e.schedule_due decided. HoldUnreadable propagates.
 
@@ -154,8 +155,6 @@ def decide(
             raise BadSimulation(
                 f"simulate_hold_at={simulate} on a {event or 'unknown'} run: only a dispatch may simulate a hold"
             )
-        if audit:
-            raise BadSimulation("simulate_hold_at and audit together: an audit does not read holds")
         if ignore:
             raise BadSimulation("simulate_hold_at and ignore_deploy_hold together: a held site cannot be ignored")
         if simulate not in sites:
@@ -180,7 +179,8 @@ def decide(
     out["sites"] = kept
     if not kept:
         out["due"] = False
-        out["reason"] = "every site wanted is held by a deploy: " + "; ".join(out["held_why"].values())
+        by = "held" if simulate else "held by a deploy"  # a simulated hold is no deploy
+        out["reason"] = f"every site wanted is {by}: " + "; ".join(out["held_why"].values())
     return out
 
 
@@ -195,7 +195,6 @@ def main() -> int:
     try:
         out = decide(
             due, reason, sites, ignore, simulate=simulate, event=os.environ.get("GITHUB_EVENT_NAME", ""),
-            audit=os.environ.get("AUDIT") == "true",
         )
     except BadSimulation as exc:
         print(f"::error title=Simulated deploy hold::{exc}", file=sys.stderr)
