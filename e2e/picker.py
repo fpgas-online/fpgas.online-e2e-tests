@@ -62,6 +62,14 @@ def _camera_rank(board: Board) -> int:
     return {True: 0, None: 1, False: 2}[board.has_camera]
 
 
+def named(board: Board) -> str:
+    """The board as the run's messages name it: by its label first, the hostname where it is now after it (#62).
+
+    A board the registry gave no label is named by its hostname alone.
+    """
+    return f"{board.label} at {board.hostname}" if board.label else board.hostname
+
+
 def why_picked(board: Board, boards: list[Board], seed: int, wanted: set[str] | frozenset[str] = frozenset()) -> str:
     """One line saying why `board` was tried, for the test output and the job summary."""
     with_camera = sum(1 for b in boards if b.has_camera)
@@ -73,7 +81,7 @@ def why_picked(board: Board, boards: list[Board], seed: int, wanted: set[str] | 
         reason = "the site does not say whether it has a camera"
     if board.hostname in wanted:
         reason = f"named by --boards; {reason}"
-    return f"picked {board.hostname}: {reason}; seed {seed}; {with_camera} of {len(boards)} boards have a camera"
+    return f"picked {named(board)}: {reason}; seed {seed}; {with_camera} of {len(boards)} boards have a camera"
 
 
 # A serial or chip id the site appends to a board's name ("TT FPGA a2961e5cac65b25f"): not part of what it is.

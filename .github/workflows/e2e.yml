@@ -32,7 +32,7 @@ on:
         type: choice
         options: [fail, retry]
       boards:
-        description: "Run only on these boards (hostnames, comma separated; pick one site, not both). Required with either disruptive box"
+        description: "Run only on these boards: their labels (a board's or its Pi's, as on the hardware), comma separated; pick one site, not both. Required with either disruptive box"
         default: ""
       disruptive:
         description: "Also upload a bitstream to and power-cycle the chosen board (a public board; the scheduled run never does)"

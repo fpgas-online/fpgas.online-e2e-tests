@@ -147,7 +147,7 @@ def disruption_refusal(board: Board, registry: dict[str, str], protected: dict[s
 
 
 def parse_boards_option(raw: str) -> set[str]:
-    """The hostnames in --boards (comma separated, spaces around the commas allowed).
+    """The names in --boards (comma separated, spaces around the commas allowed): labels or hostnames (#62).
 
     "" is the option not given: no restriction. Anything else that names no
     board (" ", ",") is an error, never a quiet "no restriction".
@@ -156,7 +156,7 @@ def parse_boards_option(raw: str) -> set[str]:
         return set()
     names = {name.strip() for name in raw.split(",") if name.strip()}
     if not names:
-        raise ValueError(f"--boards {raw!r} names no board; give hostnames separated by commas, or leave it out")
+        raise ValueError(f"--boards {raw!r} names no board; give labels separated by commas, or leave it out")
     return names
 
 

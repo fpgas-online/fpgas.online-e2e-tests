@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from e2e import known_failures, observed
+from e2e import board_names, known_failures, observed
 from e2e.audit import NEEDS_DISRUPTIVE
 from e2e.evidence import EvidenceLog
 from e2e.hold_plugin import DeployHoldPlugin
 from e2e.picker import OnDead
-from e2e.protection import DisruptionGuard, parse_boards_option, require_named_boards
+from e2e.protection import DisruptionGuard, http_get, parse_boards_option, require_named_boards
 from e2e.site import Site
 
 
@@ -99,11 +99,24 @@ def disruptive(pytestconfig) -> bool:
 
 
 @pytest.fixture(scope="session")
-def boards_wanted(pytestconfig) -> set[str]:
+def boards_wanted(pytestconfig, site) -> set[str]:
+    """The hostnames where the machines named by --boards are now, read from the site's registry (#62).
+
+    --boards names hardware by its label (a hostname is a switch port, and another Pi can take it); each name is
+    looked up once, when the run starts, and what was found is printed with the time it was read. A name that is
+    not exactly one present machine stops the run.
+    """
     try:
-        return parse_boards_option(pytestconfig.getoption("--boards"))
+        names = parse_boards_option(pytestconfig.getoption("--boards"))
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
+    try:
+        resolved = board_names.wanted(names, site.base_url, http_get)
+    except board_names.BoardNameError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    for line in resolved.lines:
+        print(f"\n[e2e] {line}")
+    return set(resolved.hostnames)
 
 
 @pytest.fixture(scope="session")
