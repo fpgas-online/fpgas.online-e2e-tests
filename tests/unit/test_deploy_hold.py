@@ -132,9 +132,29 @@ def test_every_site_held_makes_the_run_not_due_with_the_holds_as_its_reason():
     assert out["reason"] == "every site wanted is held by a deploy: welland why"
 
 
-def test_one_unreadable_site_stops_the_run():
-    with pytest.raises(HoldUnreadable):
-        decide(True, "due", ["welland", "ps1"], False, _reader(ps1="unreadable"))
+def test_one_unreadable_site_is_not_tested_and_the_other_still_is():
+    """#68: an unreadable hold at one site fails that site only, under its own job; the other site is tested."""
+    out = decide(True, "due", ["welland", "ps1"], False, _reader(ps1="unreadable"))
+    assert out["due"] and out["sites"] == ["welland"] and out["held"] == []
+    assert out["unreadable"] == ["ps1"]
+    assert out["unreadable_why"] == {"ps1": "ps1: not tested, its deploy hold could not be read: ps1: unknown"}
+
+
+def test_unknown_is_never_not_held():
+    """The site's own "unknown", read through parse and decide: never tested, never held, always unreadable."""
+    body = _doc(state="unknown", held=None, error="the root's marker could not be read")
+    with pytest.raises(HoldUnreadable, match="cannot tell whether a deploy is in progress"):
+        parse("welland", 200, body)
+    out = decide(True, "due", ["welland", "ps1"], False, lambda site: parse(site, 200, body.replace(
+        '"welland"', f'"{site}"')))
+    assert out["sites"] == [] and out["held"] == [] and out["unreadable"] == ["welland", "ps1"]
+    assert not out["due"] and out["reason"].startswith("no site wanted can be tested: welland: not tested, its")
+
+
+def test_every_site_unreadable_tests_nothing_and_is_not_called_held():
+    out = decide(True, "due", ["welland"], False, _reader(welland="unreadable"))
+    assert not out["due"] and out["sites"] == [] and out["unreadable"] == ["welland"]
+    assert "held" not in out["reason"].split(":")[0]
 
 
 def test_a_run_that_is_not_due_and_a_dispatch_that_ignores_the_hold_read_nothing():
@@ -155,21 +175,29 @@ def test_main_prints_the_outputs_on_one_line_each(monkeypatch, capsys, tmp_path)
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert deploy_hold.main() == 0
-    lines = capsys.readouterr().out.splitlines()
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
     assert lines == ["due=true", "reason=schedule: due", 'sites=["ps1"]', 'held=["welland"]',
-                     'held_why={"welland": "welland why"}']
+                     'held_why={"welland": "welland why"}', "unreadable=[]", "unreadable_why={}"]
     assert summary.read_text() == "## Deploy hold\n\n- welland why\n- ps1 why\n"
+    # The same readings in the job's log, where a check of a run can read them (the API gives no summary).
+    assert captured.err.splitlines() == ["[deploy hold] welland why", "[deploy hold] ps1 why"]
 
 
-def test_main_fails_loud_on_an_unreadable_hold(monkeypatch, capsys, tmp_path):
+def test_main_hands_an_unreadable_hold_to_its_own_job(monkeypatch, capsys, tmp_path):
+    """The plan succeeds and says which site could not be read; the unreadable job fails for it (#68)."""
     monkeypatch.setattr(deploy_hold, "read", _reader(welland="unreadable"))
     monkeypatch.setenv("DUE", "true")
-    monkeypatch.setenv("SITES", '["welland"]')
+    monkeypatch.setenv("REASON", "schedule: due")
+    monkeypatch.setenv("SITES", '["welland", "ps1"]')
     monkeypatch.delenv("IGNORE", raising=False)
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "s.md"))
-    assert deploy_hold.main() == 1
-    captured = capsys.readouterr()
-    assert captured.out == "" and "::error title=Deploy hold unreadable::welland: unknown" in captured.err
+    assert deploy_hold.main() == 0
+    lines = capsys.readouterr().out.splitlines()
+    why = "welland: not tested, its deploy hold could not be read: welland: unknown"
+    assert lines[2:] == ['sites=["ps1"]', "held=[]", "held_why={}", 'unreadable=["welland"]',
+                         "unreadable_why=" + json.dumps({"welland": why})]
+    assert f"cannot be read, so welland is not tested and its job fails**: {why}" in (tmp_path / "s.md").read_text()
 
 
 # --- the workflow (no PyYAML here: the text, as tests/unit/test_schedule_due.py reads it) ---
@@ -242,7 +270,7 @@ def test_simulating_the_only_site_tests_nothing():
 @pytest.mark.parametrize(("kwargs", "says"), [
     ({"event": "schedule"}, "on a schedule run: only a dispatch may simulate"),
     ({"event": ""}, "on a unknown run"),
-    ({"event": "workflow_dispatch", "ignore": True}, "a held site cannot be ignored"),
+    ({"event": "workflow_dispatch", "ignore": True}, "a hold that is ignored is not read"),
     ({"event": "workflow_dispatch", "sites": ["ps1"]}, "this run tests only ps1"),
     ({"event": "workflow_dispatch", "due": False}, "the run is not due"),
 ])
@@ -298,3 +326,85 @@ def test_a_simulating_dispatch_says_so_in_the_runs_name_as_run_alarm_reads_it():
 def test_the_held_jobs_step_is_named_by_its_why_as_run_alarm_reads_it():
     # e2e.run_alarm.held_kind reads a simulated hold off this step's name (and the run's name).
     assert '      - name: "${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}"\n' in _job("held")
+
+
+# --- an unreadable hold: its own job, and a dispatch that simulates it (#68) ---
+
+
+def test_a_simulated_unreadable_hold_is_not_read_and_says_simulated():
+    def only_welland(site):
+        assert site == "welland", "the simulated site's hold was read"
+        return Hold(site, False, "welland why")
+
+    out = decide(True, "dispatch", ["welland", "ps1"], False, only_welland, simulate_unreadable="ps1", **DISPATCH)
+    assert out["due"] and out["sites"] == ["welland"] and out["unreadable"] == ["ps1"] and out["held"] == []
+    why = out["unreadable_why"]["ps1"]
+    assert why.startswith("ps1: SIMULATED unreadable deploy hold, the hold was not read") and "no outage" in why
+
+
+@pytest.mark.parametrize(("kwargs", "says"), [
+    ({"event": "schedule"}, "simulate_unreadable_hold_at=ps1 on a schedule run: only a dispatch may simulate"),
+    ({"event": "workflow_dispatch", "ignore": True}, "a hold that is ignored is not read"),
+    ({"event": "workflow_dispatch", "sites": ["welland"]}, "this run tests only welland"),
+    ({"event": "workflow_dispatch", "due": False}, "the run is not due"),
+    ({"event": "workflow_dispatch", "simulate": "welland"}, "simulate_hold_at and simulate_unreadable_hold_at"),
+])
+def test_a_simulated_unreadable_hold_that_cannot_show_its_path_stops_the_run(kwargs, says):
+    args = {"due": True, "sites": ["welland", "ps1"], "ignore": False} | kwargs
+    with pytest.raises(deploy_hold.BadSimulation, match=re.escape(says)):
+        decide(args.pop("due"), "r", args.pop("sites"), args.pop("ignore"), _reader(), simulate_unreadable="ps1",
+               **args)
+
+
+def test_main_passes_simulate_unreadable_on_a_dispatch(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(deploy_hold, "read", _reader())
+    for name, value in {"DUE": "true", "REASON": "dispatch", "SITES": '["welland", "ps1"]', "IGNORE": "false",
+                        "SIMULATE": "none", "SIMULATE_UNREADABLE": "ps1", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                        "GITHUB_STEP_SUMMARY": str(tmp_path / "s.md")}.items():
+        monkeypatch.setenv(name, value)
+    assert deploy_hold.main() == 0
+    out = capsys.readouterr().out
+    assert 'sites=["welland"]' in out and 'unreadable=["ps1"]' in out
+
+
+def test_the_unreadable_job_fails_for_each_site_and_names_its_step_by_why():
+    job = _job("unreadable")
+    assert "    needs: plan\n" in job and "    permissions: {}\n" in job
+    assert "    if: ${{ needs.plan.outputs.unreadable != '' && needs.plan.outputs.unreadable != '[]' }}\n" in job
+    assert "      fail-fast: false\n" in job  # each unreadable site fails; none is cancelled
+    assert "        site: ${{ fromJSON(needs.plan.outputs.unreadable) }}\n" in job
+    assert '      - name: "${{ fromJSON(needs.plan.outputs.unreadable_why)[matrix.site] }}"\n' in job
+    assert "          exit 1\n" in job
+    from e2e.run_alarm import UNREADABLE_JOB
+    assert f'    name: "{UNREADABLE_JOB.split(" ({site})")[0]}"\n' in job
+    plan = _job("plan")
+    for output in ("unreadable", "unreadable_why"):
+        assert f"      {output}: ${{{{ steps.hold.outputs.{output} }}}}\n" in plan, output
+    assert "SIMULATE_UNREADABLE: ${{ inputs.simulate_unreadable_hold_at }}" in plan
+
+
+def test_a_dispatch_simulating_an_unreadable_hold_says_so_in_the_runs_name():
+    from e2e.run_alarm import SIMULATED_UNREADABLE_RUN
+
+    run_name = re.search(r"^run-name: (.*)$", WORKFLOW.read_text(), re.MULTILINE).group(1)
+    expr = "(inputs.simulate_unreadable_hold_at && inputs.simulate_unreadable_hold_at != 'none') && format('"
+    assert expr in run_name
+    assert f"format('{SIMULATED_UNREADABLE_RUN.format(site='{0}')}', inputs.simulate_unreadable_hold_at)" in run_name
+    pattern = (r"^      simulate_unreadable_hold_at:\n        description: .*WITHOUT reading it.*\n"
+               r"        default: none\n        type: choice\n        options: \[none, welland, ps1\]\n")
+    assert re.search(pattern, WORKFLOW.read_text(), re.MULTILINE)
+
+
+def test_the_unreadable_words_are_kept_short_for_a_step_name():
+    """Review of #76: part of the words is what the site answered, and they name a step on GitHub."""
+    words = deploy_hold.unreadable_words("ps1", "x" * 5000)
+    assert len(words) == deploy_hold.WORDS_MAX and words.endswith("...")
+    assert words.startswith("ps1: not tested, its deploy hold could not be read: ")
+    short = deploy_hold.unreadable_words("ps1", "a\n  502")
+    assert short == "ps1: not tested, its deploy hold could not be read: a 502"
+
+
+def test_the_unreadable_jobs_error_line_escapes_the_workflow_command():
+    job = _job("unreadable")
+    assert '''msg="${WHY//%/%25}"; msg="${msg//$'\\r'/%0D}"; msg="${msg//$'\\n'/%0A}"''' in job
+    assert 'echo "::error title=Deploy hold unreadable::$msg"' in job
