@@ -163,3 +163,13 @@ def test_without_boards_the_registry_is_not_read_and_nothing_is_pinned(wiring, r
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(["*WANTED [[][]]", "PINNED [[][]]"])
     assert registry_reads == []
+
+
+def test_an_unknown_site_is_a_usage_error_only_when_boards_must_be_resolved(wiring, registry_reads):
+    """Review of #62 (LOW 1): without --boards the site is not looked up at collection."""
+    result = wiring.runpytest("--site", "nowhere", "--boards", "acorn-willow 0x0054b48664b04854", "-p", "no:playwright")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert "unknown site 'nowhere'" in result.stderr.str()
+    assert registry_reads == []
+    plain = wiring.runpytest("--site", "nowhere", "-p", "no:playwright", "-k", "nothing_matches_this")
+    assert plain.ret == pytest.ExitCode.NO_TESTS_COLLECTED  # collection itself is fine

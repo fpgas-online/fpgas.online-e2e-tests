@@ -69,10 +69,13 @@ def pytest_collection_modifyitems(config, items):
         raise pytest.UsageError(str(exc)) from exc
     # --boards names hardware by its label (#62): resolved here, once, so a name that is not exactly one present
     # machine stops the run before any test starts. The registry is read through e2e.protection.http_get.
-    try:
-        resolved = board_names.wanted(names, Site.from_name(config.getoption("--site")).base_url, protection.http_get)
-    except board_names.BoardNameError as exc:
-        raise pytest.UsageError(str(exc)) from exc
+    resolved = board_names.Resolved(frozenset())
+    if names:
+        try:
+            base_url = Site.from_name(config.getoption("--site")).base_url
+            resolved = board_names.wanted(names, base_url, protection.http_get)
+        except (board_names.BoardNameError, ValueError) as exc:  # ValueError: an unknown --site
+            raise pytest.UsageError(str(exc)) from exc
     for line in resolved.lines:
         print(f"\n[e2e] {line}")
     config.stash[BOARDS_RESOLVED] = resolved

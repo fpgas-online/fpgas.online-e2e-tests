@@ -161,3 +161,20 @@ def mismatch(resolved: Resolved, hostname: str, label_now: str | None) -> str:
     now = repr(label_now) if label_now else "no single label"
     return (f"--boards named {machine.described}, at {hostname} when the run started; the site's registry now gives "
             f"{hostname} {now}, so it is not tested as that machine")
+
+
+def mismatch_now(resolved: Resolved, hostname: str, fetch: Callable[[str], str]) -> str:
+    """`mismatch` against the site's registry read now through `fetch(path)`, for a board about to be opened.
+
+    Not a hostname --boards resolved: "" and no read. A registry that cannot be read refuses the board.
+    """
+    if hostname not in resolved.machines:
+        return ""
+    from e2e.site import labels_by_hostname  # here: e2e.site imports the browser side
+
+    try:
+        text = fetch("/fleet/registry.json")
+    except Exception as exc:  # noqa: BLE001 - whatever stopped the read is the reason the board is refused
+        return (f"the site's registry could not be read to check that {hostname} is still "
+                f"{resolved.machines[hostname].described}: {exc}")
+    return mismatch(resolved, hostname, labels_by_hostname(text).get(hostname))

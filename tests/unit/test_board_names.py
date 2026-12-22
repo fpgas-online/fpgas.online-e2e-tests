@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from e2e import board_names
-from e2e.board_names import BoardNameError, mismatch, resolve, wanted
+from e2e.board_names import BoardNameError, mismatch, mismatch_now, resolve, wanted
 
 ROOT = Path(__file__).resolve().parents[2]
 # welland's /fleet/registry.json of 23 Dec 2026, trimmed to the fields board_names reads.
@@ -157,3 +157,27 @@ def test_a_board_whose_label_changed_since_the_start_is_not_tested_as_the_one_na
     assert said.startswith("--boards named acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20, at "
                            "pi-sw2-p43 when the run started; the site's registry now gives pi-sw2-p43 'Pi 4 Model B")
     assert "now gives pi-sw2-p43 no single label" in mismatch(out, "pi-sw2-p43", None)
+
+
+def test_mismatch_now_reads_the_registry_again_and_refuses_a_changed_or_unreadable_one():
+    """The audit's check before each named board is opened (review of #62, LOW 2)."""
+    out = resolve({"acorn-sycamore 0x0058cc8664b04854"}, REGISTRY, AT)
+    reads = []
+
+    def fetch(path):
+        reads.append(path)
+        return REGISTRY
+
+    assert mismatch_now(out, "pi-sw2-p43", fetch) == "" and reads == ["/fleet/registry.json"]
+    assert mismatch_now(out, "pi-sw2-p10", fetch) == "" and len(reads) == 1  # not named: no read
+
+    def swapped(machines):
+        next(m for m in machines if m["hostname"] == "pi-sw2-p43")["hostname"] = "pi-sw2-p44"
+
+    moved = _doc_with(swapped)
+    assert "now gives pi-sw2-p43 no single label" in mismatch_now(out, "pi-sw2-p43", lambda path: moved)
+
+    def down(path):
+        raise RuntimeError("https://welland.fpgas.online/fleet/registry.json answered 502")
+
+    assert "could not be read to check that pi-sw2-p43 is still acorn-sycamore" in mismatch_now(out, "pi-sw2-p43", down)

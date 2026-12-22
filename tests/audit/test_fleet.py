@@ -57,14 +57,18 @@ def test_every_board_at_the_site(
             f"the machines --boards named were at {sorted(boards_wanted)} when the run started (the site's registry), "
             "and the index lists none of them"
         )
-        # Each must still be the machine named (#62): its label read now against the one resolved at the start.
-        wrong = [w for w in (board_names.mismatch(boards_resolved, b.hostname, b.label) for b in boards) if w]
-        if wrong:
-            pytest.fail("refused: " + "; ".join(wrong), pytrace=False)
 
     rows = []
     print(f"\n[audit] {site.name}: {len(boards)} boards", flush=True)
     for board in boards:
+        # A board --boards named must still be the machine it named (#62): the registry is read again just before
+        # each board is opened, as the audit takes minutes per board. A refusal is that board's row, and fails it.
+        wrong = board_names.mismatch_now(boards_resolved, board.hostname, page_fetcher(page, site))
+        if wrong:
+            row = unopened_board_audit(board, RuntimeError(f"refused: {wrong}"))
+            rows.append(row)
+            print(f"[audit] {board.hostname}: {row.check('page').detail}", flush=True)
+            continue
         try:
             session = open_board(browser, browser_context_args, site, board)
         except Exception as exc:  # noqa: BLE001 - a page that will not open is this board's row, not the run's end
