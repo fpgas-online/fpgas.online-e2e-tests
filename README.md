@@ -88,6 +88,15 @@ window in a shared tmux session group, which would give our login a fresh
 prompt, but the suite has not observed which of the two happens. The guard
 costs nothing, so it stays. What it does, in plain terms:
 
+- **A window the login did not make: nothing is typed at all, and the test
+  fails.** setup-pi's login makes each login a new window and shows its join
+  hint ("Shared session: everybody on this board sees this window ...") in the
+  bar's place; tmux shows the hint only when that new window was made. A
+  connection that shows tmux's bar but never the hint joined a window that is
+  someone else's (seen at ps1, #74). The suite types no command into it, nor
+  the guarded exit at the end, and says "the login joined a window that is not
+  its own: the site's tmux does not give each login a window". No window of the
+  test's is left behind, so this is not reported as one.
 - **A visitor is using the terminal: nothing is typed, and the next idle
   board of the same kind is tested instead.** Only this counts as a visitor:
   the shell's last prompt line has anything after it other than the cursor

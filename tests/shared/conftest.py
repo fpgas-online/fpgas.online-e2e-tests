@@ -162,6 +162,10 @@ def board_page(
             session.terminal.wait_for_prompt(timeout=45)
         except TimeoutError as exc:
             return False, f"the web terminal never reached a prompt ({exc})"
+        # Before any test types: a window this login did not make is someone else's to type into (#74).
+        joined = session.terminal.joined_window()
+        if joined is not None:
+            return False, f"the web terminal {joined}"
         return True, ok_detail
 
     yield _open

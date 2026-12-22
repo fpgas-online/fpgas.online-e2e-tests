@@ -81,6 +81,10 @@ class TerminalLost(RuntimeError):
     """
 
 
+class TerminalNotOwn(TerminalLost):
+    """The login joined a tmux window it did not make (joined_window): nothing is typed into it. A failure (#74)."""
+
+
 _PROMPT_LINE = re.compile(r"[\w.-]+@[\w.-]+:[^\r\n]*?[$#](?:[ \t]+(?P<typed>\S.*?))?[ \t]*$")
 
 # Text under the prompt that is a closed session, an error or a system message.
@@ -170,6 +174,35 @@ def text_status_row(screen: TextScreen) -> str | None:
     if row is None or not screen.rows or row >= len(screen.rows) or screen.cursor[1] >= row:
         return None
     return screen.rows[row]
+
+
+# The first words of the line setup-pi's login shows in the status bar's place for 15 s
+# (onpi/tmux/zprofile, SHARED_SESSION_HINT). Its login runs, as one tmux command sequence,
+# `new-session -t default ; new-window ; set-option -wF @login ... ; display-message HINT`;
+# tmux skips the rest of a sequence when a command fails, so the hint is shown only when
+# new-window made this login a window of its own, and that window is current (#74).
+JOIN_HINT = "Shared session: everybody on this board sees this window"
+
+
+def joined_window(text: str, screen: TextScreen) -> str | None:
+    """Why the current tmux window is not this login's own, or None when it is (or there is no tmux) (#74).
+
+    `text` is everything this connection has received so far, `screen` what it shows now. The window is
+    this login's own when setup-pi's join hint (JOIN_HINT) came on this connection: only its login's
+    `new-window` leads to it. Without tmux the shell is the login itself, so its own too. A tmux bar that
+    marks a current window, on a connection that never showed the hint, is a window the login joined:
+    a site whose tmux does not give each login a window, where the shell may be another person's. Nothing
+    may be typed into it: not a command, not the guarded exit.
+    """
+    if JOIN_HINT in ocr.strip_ansi(text):
+        return None
+    bar = text_status_row(screen)
+    if bar is None or current_window(bar) is None:
+        return None
+    return (
+        "the login joined a window that is not its own: the site's tmux does not give each login a window "
+        f"(tmux's bar reads {bar.strip()!r}, and setup-pi's join hint never came), so nothing was typed"
+    )
 
 
 def current_window(status_row: str) -> str | None:
@@ -425,6 +458,9 @@ class TerminalOutput:
 class Leaving(NamedTuple):
     """What leaving a terminal did: closed, whether this login's window is certainly gone, and what was seen.
 
+    closed is also true when the login never had a window of its own (it joined one, #74): nothing of the
+    test's is left, and nothing was typed into the window that is someone else's.
+
     visitor: set only when nothing was typed for one reason alone, a visitor's
     text on the prompt row (read as refuse_if_busy reads it: ShellLine "busy",
     and not a command this terminal typed itself), in a tmux window (a current
@@ -458,6 +494,11 @@ class WebTerminal:
     # How many connections the page has opened: every one is a login, with its own tmux window.
     _logins = 0
     _typed: tuple[str, ...] = ()  # every command this terminal typed, for telling a visitor's line from its own
+    # The newest connection's received text, kept only until it holds setup-pi's join hint, and when it opened.
+    _seen: dict | None = None
+    # A tmux client draws the hint with the window, in its first frames; wait this long after the connection
+    # opened before reading a bar without it as a joined window (#74).
+    JOIN_HINT_WAIT = 3.0
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
         self.page = page
@@ -480,10 +521,16 @@ class WebTerminal:
             mirror = ScreenMirror()
             self._socket, self._mirror = ws, mirror
             self._logins += 1
+            seen = self._seen = {"text": "", "opened": time.monotonic()}
 
             def received(payload):
                 self._frames.append(payload)
                 mirror.received(payload)
+                if JOIN_HINT not in seen["text"]:
+                    # Kept only until it holds the hint, and only its tail: the hint is drawn in one piece,
+                    # but a frame may end inside it.
+                    text = seen["text"] + decode_wssh_frames([payload])
+                    seen["text"] = JOIN_HINT if JOIN_HINT in ocr.strip_ansi(text) else text[-4096:]
 
             ws.on("framereceived", received)
             ws.on("framesent", mirror.sent)
@@ -692,6 +739,27 @@ class WebTerminal:
                 f"the terminal shows {self._shows(screen)!r}"
             )
 
+    def joined_window(self) -> str | None:
+        """Why this login's current window is not its own (see joined_window), or None. Types nothing.
+
+        Waits up to JOIN_HINT_WAIT after the connection opened for either the hint or the bar, so that a
+        bar drawn a moment before the hint is not misread. None with no connection: nothing can be typed then.
+        """
+        if self._seen is None:
+            return None
+        seen = self._seen
+        while True:
+            reason = joined_window(seen["text"], self.text_screen())
+            if reason is None or time.monotonic() - seen["opened"] >= self.JOIN_HINT_WAIT:
+                return reason
+            self.page.wait_for_timeout(250)
+
+    def ensure_own_window(self) -> None:
+        """Raise TerminalNotOwn, typing nothing, unless the current window is this login's own (#74)."""
+        reason = self.joined_window()
+        if reason is not None:
+            raise TerminalNotOwn(reason)
+
     def run(self, command: str, timeout: float = 30.0, settle: float = 1.5) -> TerminalOutput:
         """Type a command, wait for the prompt, and read the output three ways.
 
@@ -701,6 +769,7 @@ class WebTerminal:
         typing the next one into it would feed a hung process.
         """
         self.wait_for_terminal()
+        self.ensure_own_window()  # never a key into a window this login did not make (#74)
         self._focus()  # a click inside the terminal: types nothing, and the cursor then draws as it does for a person
         self.refuse_if_busy()  # immediately before the keystrokes
         mark = len(self._frames)
@@ -793,6 +862,11 @@ class WebTerminal:
         )
         if self._connection_closed():
             return Leaving(False, f"its connection had already closed, so its window stays{earlier}")
+        joined = self.joined_window()
+        if joined is not None:
+            # No window of this login's to close, and the shell is not ours to end: type nothing (#74). The
+            # test has already failed for it (the board is not usable; run() refuses), not for a window left.
+            return Leaving(True, f"has no window of its own to close: {joined}{earlier}")
         # setup-pi shows a hint in the bar's place for 15 s after a login joins: wait for the bar itself.
         deadline = time.monotonic() + bar_wait
         while True:

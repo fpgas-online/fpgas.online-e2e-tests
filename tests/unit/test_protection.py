@@ -370,6 +370,7 @@ class Page:
 
 class Terminal:
     def wait_for_prompt(self, timeout=60): pass
+    def joined_window(self): return None  # setup-pi's login: a window of its own (#74)
     def leave(self):
         from e2e.terminal import Leaving
         return Leaving(True, "closed its window (fake)")

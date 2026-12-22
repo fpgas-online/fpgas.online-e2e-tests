@@ -180,6 +180,9 @@ class Terminal:
         if {raises!r} != "None":  # "None": a terminal that is ready
             raise {raises}
 
+    def joined_window(self):
+        return {joined!r}  # None: setup-pi's login, a window of its own (#74)
+
     def leave(self):
         from e2e.terminal import Leaving
 
@@ -260,6 +263,7 @@ def _nested(
     busy_hosts=(),
     labels=None,
     test="def test_it(board_page):\n    board_page()\n",
+    joined=None,
 ):
     pytester.makeconftest(
         CONFTEST.format(
@@ -274,6 +278,7 @@ def _nested(
             wanted=set(wanted),
             left=left,
             busy_hosts=set(busy_hosts),
+            joined=joined,
         )
     )
     pytester.makepyfile(test)
@@ -320,6 +325,17 @@ def test_a_window_left_behind_on_the_board_fails_the_test_and_says_which(pyteste
     result = _nested(pytester, "None", left=(False, said))
     result.assert_outcomes(passed=1, errors=1)
     result.stdout.fnmatch_lines(["*WindowLeftBehind*left its web terminal window behind*pi-sw2-p4*: " + said + "*"])
+
+
+def test_a_login_that_joined_a_window_makes_the_board_unusable_and_leaves_nothing_behind(pytester):
+    """ps1, run 51139814306 (#74): the board is not used, the reason is plain, and no WindowLeftBehind."""
+    joined = "the login joined a window that is not its own: the site's tmux does not give each login a window"
+    result = _nested(pytester, "None", joined=joined, left=(True, "has no window of its own to close: " + joined))
+    result.assert_outcomes(failed=1, errors=0)
+    result.stdout.fnmatch_lines(
+        ["*no usable board*", "*the web terminal the login joined a window that is not its own*"]
+    )
+    assert "WindowLeftBehind" not in result.stdout.str()
 
 
 @pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])

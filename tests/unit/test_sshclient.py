@@ -54,6 +54,8 @@ def _bar(text):
 
 BAR = _bar("[default-10:h- 1:bash*                       pi7 03:29AM")
 BAR_AFTER = _bar("[default-10:h*                              pi7 03:29AM")
+# setup-pi's login shows its join hint in the bar's place first (onpi/tmux/zprofile): the window is its own (#74).
+HINT = _bar("Shared session: everybody on this board sees this window. Leave: Ctrl-b d.").replace("30;42", "30;43")
 
 
 def test_an_empty_prompt_line_after_login_is_free():
@@ -120,7 +122,8 @@ def _login(monkeypatch, tmp_path, login_screen, **child_args):
 
 
 def test_login_sends_the_command_and_closes_its_window(monkeypatch, tmp_path):
-    child, result = _login(monkeypatch, tmp_path, "Last login: Sat\r\n03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
+    screen = "Last login: Sat\r\n" + HINT + "03:29:00 pi@pi7:~ $ " + BAR
+    child, result = _login(monkeypatch, tmp_path, screen, on_leave=BAR_AFTER)
     assert child.sent == ["ship7ohT", "hostname", sshclient.WebTerminal.LEAVE_COMMAND]
     assert result.outputs["hostname"] == "pi7"
     assert result.left.closed and result.left.said.startswith("closed window 1")
@@ -137,7 +140,8 @@ def test_a_login_that_is_not_its_own_tmux_window_fails_and_says_it_was_kept(monk
 
     with pytest.raises(WindowLeftBehind, match="kept window 1"):
         _login(
-            monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ " + BAR, on_leave="e2e-kept-its-shell\r\n03:31:00 pi@pi7:~ $ "
+            monkeypatch, tmp_path, HINT + "03:29:00 pi@pi7:~ $ " + BAR,
+            on_leave="e2e-kept-its-shell\r\n03:31:00 pi@pi7:~ $ ",
         )
 
 
@@ -146,7 +150,7 @@ def test_a_login_whose_window_is_still_listed_fails(monkeypatch, tmp_path):
     from e2e.terminal import WindowLeftBehind
 
     with pytest.raises(WindowLeftBehind, match="window 1 is still there"):
-        _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ " + BAR)
+        _login(monkeypatch, tmp_path, HINT + "03:29:00 pi@pi7:~ $ " + BAR)
 
 
 def test_login_checks_the_line_before_its_first_sendline(monkeypatch, tmp_path):
@@ -307,3 +311,29 @@ def test_a_server_without_a_banner_is_told_nothing_but_yes(monkeypatch, tmp_path
 
 def test_the_prompt_of_a_keyboard_interactive_login_is_not_part_of_the_banner():
     assert banner_from("ship7ohT\r\n(pi@ps1.fpgas.online) Password:") == "ship7ohT"
+
+
+# -- a window the login did not make (#74): the ssh login sends nothing into it --
+
+PS1_BAR = _bar("[default-10:bash*" + " " * 52 + "pi3 06:50pm")
+
+
+@pytest.mark.parametrize("typed", ["", "make"])
+def test_a_login_that_joined_a_window_sends_nothing_after_the_password(monkeypatch, tmp_path, typed):
+    from e2e.terminal import TerminalNotOwn, WindowLeftBehind
+
+    child = _FakeChild("03:29:00 pi@pi3:~ $ " + typed + PS1_BAR)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    with pytest.raises(TerminalNotOwn, match="the login joined a window that is not its own") as raised:
+        sshclient.log_in_with_the_printed_command(
+            "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
+        )
+    assert not isinstance(raised.value, WindowLeftBehind)
+    assert child.sent == ["ship7ohT"]  # the password, to ssh; nothing to the shell
+
+
+def test_leave_shell_sends_nothing_into_a_joined_window():
+    child = _FakeChild("")
+    left = sshclient.leave_shell(child, "03:29:00 pi@pi3:~ $ " + PS1_BAR, timeout=0.1, bar_wait=0.1)
+    assert left.closed and left.said.startswith("has no window of its own to close: the login joined")
+    assert child.sent == []

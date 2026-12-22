@@ -7,13 +7,16 @@ import pytest
 from e2e.screen import ScreenMirror, replay
 from e2e.terminal import (
     DEFAULT_PROMPT,
+    JOIN_HINT,
     TerminalBusy,
     TerminalLost,
+    TerminalNotOwn,
     TerminalOutput,
     WebTerminal,
     at_a_prompt,
     current_window,
     decode_wssh_frames,
+    joined_window,
     lists_window,
     read_text_screen,
     strip_prompt_and_echo,
@@ -720,6 +723,9 @@ def test_run_types_on_the_recorded_login():
 
 # -- a closed connection ------------------------------------------------------
 
+# The join hint as setup-pi's login draws it in the bar's place, from the recorded welland session (event 1).
+HINT_FRAME = b"\x1b[30m\x1b[43m\r\nShared session: everybody on this board sees this window. Leave: Ctrl-b d.\x1b[m"
+
 
 class _FakeSocket:
     def __init__(self, url="wss://welland.fpgas.online/wssh/ws?id=1", closed=False):
@@ -748,6 +754,8 @@ def _attached_terminal(screen, *sockets):
     term.attach()
     for socket in sockets:
         term.page.open_socket(socket)
+        if "framereceived" in socket.handlers:  # the terminal's own connection (not another socket of the page)
+            socket.handlers["framereceived"](HINT_FRAME)  # setup-pi's login: its join hint comes first (#74)
     term._mirror = _mirror(screen, BAR)  # what the newest connection shows
     return term
 
@@ -1140,3 +1148,88 @@ def test_the_repaint_is_its_own_line_so_the_prompt_still_ends_its_line():
     text = "uptime -p\r\nup 4 hours\r\n\x1b[32m18:48:00 pi@pi-sw2-p44:~ $ \x1b[0m" + BAR_REPAINT.decode()
     assert at_a_prompt(text)
     assert not at_a_prompt(text.replace("$ \x1b[0m", "\x1b[0m"))  # still no prompt where there is none
+
+
+# -- a window the login did not make (#74) --
+
+# ps1's bar at scheduled run 51139814306 (the artifact's screenshots, 22 Dec 2026): one window, current, no help
+# window, and no join hint on the connection. Only the bar's text is taken; the window's contents were a person's.
+PS1_BAR = "[default-10:bash*" + " " * 52 + "pi3 06:50pm"
+
+
+def _joined(line_after_prompt=""):
+    """A connection as at ps1: a shell's prompt in an existing window, tmux's bar, and never the join hint."""
+    return [b"\x1b[H\x1b[2Jpi@pi3:~ $ " + line_after_prompt.encode(),
+            f"\x1b7\x1b[24;1H\x1b[30;42m{PS1_BAR.ljust(80)}\x1b[0m\x1b8".encode()]
+
+
+def _own():
+    """setup-pi's login: the hint in the bar's place, then a fresh window's prompt."""
+    return [b"\x1b[H\x1b[2J\x1b[24;1H" + HINT_FRAME, b"\x1b[1;1H03:26:04 pi@pi7:~ $ "]
+
+
+def _connected(frames, opened_ago=10.0):
+    """A terminal whose newest connection received `frames`, through attach() as the page delivers them."""
+    import time
+
+    page = _PageWithSockets()
+    term = WebTerminal(page)
+    term.attach()
+    socket = _FakeSocket()
+    page.open_socket(socket)
+    for frame in frames:
+        socket.handlers["framereceived"](frame)
+    term._seen["opened"] = time.monotonic() - opened_ago  # long enough ago that a missing hint is not still coming
+    term.wait_for_terminal = lambda timeout=60.0: None
+    term._focus = lambda: None
+    return page, term
+
+
+def test_the_recorded_welland_login_is_its_own_window():
+    text = decode_wssh_frames([base64.b64decode(e["b64"]) for e in EVENTS if e["dir"] == "recv"])
+    assert JOIN_HINT in text
+    assert joined_window(text, replay(EVENTS).text()) is None
+
+
+@pytest.mark.parametrize("typed", ["", "make"])
+def test_a_bar_without_the_join_hint_is_a_joined_window(typed):
+    page, term = _connected(_joined(typed))
+    reason = term.joined_window()
+    assert reason.startswith("the login joined a window that is not its own: the site's tmux does not give each")
+    assert "[default-10:bash*" in reason and "nothing was typed" in reason
+
+
+def test_own_window_and_no_tmux_are_not_joined():
+    assert _connected(_own())[1].joined_window() is None
+    assert _connected([b"03:26:04 pi@pi7:~ $ "])[1].joined_window() is None  # no tmux: the shell is the login
+
+
+def test_the_hint_cut_between_two_frames_still_counts():
+    cut = len(b"\x1b[30m\x1b[43m\r\nShared session: everybody")
+    frames = [HINT_FRAME[:cut], HINT_FRAME[cut:], f"\x1b7\x1b[24;1H\x1b[30;42m{BAR}\x1b[0m\x1b8".encode()]
+    assert _connected(frames)[1].joined_window() is None
+
+
+@pytest.mark.parametrize("typed", ["", "make"])
+def test_run_types_nothing_into_a_joined_window_free_or_busy(typed):
+    page, term = _connected(_joined(typed))
+    with pytest.raises(TerminalNotOwn, match="the login joined a window that is not its own"):
+        term.run("uptime -p", settle=0)
+    assert page.keyboard.pressed == []
+
+
+@pytest.mark.parametrize("typed", ["", "make"])
+def test_leave_types_nothing_into_a_joined_window_and_leaves_nothing_behind(typed):
+    page, term = _connected(_joined(typed))
+    term._logins = 1
+    leaving = term.leave(wait=0.1, bar_wait=0.1)
+    assert leaving.closed and leaving.said.startswith("has no window of its own to close: the login joined")
+    assert page.keyboard.pressed == []
+
+
+def test_a_joined_window_is_judged_only_after_the_hint_had_time_to_come():
+    page, term = _connected(_joined(), opened_ago=0.0)
+    term.JOIN_HINT_WAIT = 0.3
+    waits = []
+    page.wait_for_timeout = lambda ms: waits.append(ms)
+    assert term.joined_window() is not None and waits  # it waited, then judged

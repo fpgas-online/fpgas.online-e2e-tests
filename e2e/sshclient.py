@@ -27,9 +27,11 @@ from e2e.terminal import (
     Leaving,
     TerminalBusy,
     TerminalLost,
+    TerminalNotOwn,
     WebTerminal,
     WindowLeftBehind,
     current_window,
+    joined_window,
     read_text_screen,
     strip_prompt_and_echo,
     text_status_row,
@@ -112,6 +114,10 @@ def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float =
     window is certainly gone.
     """
     try:
+        joined = joined_window(transcript, screen_of(transcript))
+        if joined is not None:
+            # No window of this login's to close, and the shell is not ours to end (#74).
+            return Leaving(True, f"has no window of its own to close: {joined}")
         bar = text_status_row(screen_of(transcript))
         deadline = time.monotonic() + bar_wait
         while bar is not None and current_window(bar) is None and time.monotonic() < deadline:
@@ -276,6 +282,11 @@ def log_in_with_the_printed_command(
         so_far = transcript
         text = _read_until(child, lambda t: read_text_screen(screen_of(so_far + t)).state != "none", timeout)
         transcript += text
+        # Before anything is sent to the shell: a window this login did not make is someone else's (#74).
+        # The hint comes with the login's first frames, and the read above settled for a second after them.
+        joined = joined_window(transcript, screen_of(transcript))
+        if joined is not None:
+            raise TerminalNotOwn(f"over ssh, {joined}")
         # A prompt line with someone's text after it is a visitor, told apart from "no shell" first.
         refuse_if_line_busy(screen_of(transcript))
         if read_text_screen(screen_of(transcript)).state != "free":
