@@ -145,6 +145,11 @@ costs nothing, so it stays. What it does, in plain terms:
   terminal, and text on its prompt line is not a visitor typing: the test
   fails, quoting the screen. Only the newest connection counts; "reset ssh"
   and navigating back forget the old one.
+- **A terminal on the page with no connection seen fails, and says why.** The
+  suite reads the terminal through its WebSocket on `/wssh/ws`. If the
+  terminal is on the page and no socket on that path came within 10 s, the
+  test fails with "the terminal is on screen but no /wssh/ws socket was seen
+  ...; has its path moved?", rather than reading "never connected" (#70).
 - **The camera is checked before the terminal**, so a busy terminal cannot
   hide a board whose picture is dead.
 - **A skip never hides a failure**: if the test had already recorded evidence
