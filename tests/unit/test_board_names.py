@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from e2e import board_names
-from e2e.board_names import BoardNameError, resolve, wanted
+from e2e.board_names import BoardNameError, mismatch, resolve, wanted
 
 ROOT = Path(__file__).resolve().parents[2]
 # welland's /fleet/registry.json of 23 Dec 2026, trimmed to the fields board_names reads.
@@ -89,8 +89,71 @@ def test_wanted_stops_the_run_when_the_registry_cannot_be_read():
         wanted({"acorn-sycamore 0x0058cc8664b04854"}, "https://welland.fpgas.online", fetch)
 
 
-def test_the_fixture_holds_only_the_fields_board_names_reads():
+def test_the_fixture_holds_only_the_fields_board_names_and_protection_read():
     doc = json.loads(REGISTRY)
-    assert {k for m in doc["machines"] for k in m} == {"hostname", "label", "condition", "boards"}
+    assert {k for m in doc["machines"] for k in m} == {"hostname", "label", "serial", "condition", "boards"}
     assert {k for m in doc["machines"] for b in m["boards"] for k in b} == {"label"}
     assert board_names.machines(REGISTRY)  # and it parses
+
+
+def _doc_with(change):
+    doc = json.loads(REGISTRY)
+    change(doc["machines"])
+    return json.dumps(doc)
+
+
+def test_a_label_whose_hostname_another_present_machine_claims_stops_the_run():
+    """Review of #62 (H1): the run would test whichever machine is at the port, not the one named."""
+    def both_present(machines):
+        for m in machines:
+            if m["hostname"] == "pi-sw2-p35":
+                m["condition"] = "operational"
+
+    text = _doc_with(both_present)
+    machines = json.loads(REGISTRY)["machines"]
+    gone = next(m for m in machines if m["hostname"] == "pi-sw2-p35" and m["condition"] == "missing")
+    with pytest.raises(BoardNameError, match=r"at pi-sw2-p35, which the site's registry also gives to .*be told"):
+        resolve({gone["label"]}, text, AT)
+
+
+def test_a_machine_with_no_hostname_still_counts_and_cannot_be_resolved_alone():
+    """Review of #62 (M3): dropped, it made a label two machines carry look like one machine's."""
+    def twin_without_hostname(machines):
+        twin = dict(next(m for m in machines if m["hostname"] == "pi-sw2-p43"), hostname=None, serial="ffff")
+        machines.append(twin)
+
+    with pytest.raises(BoardNameError, match=r"matches 2 machines by label .*no hostname"):
+        resolve({"acorn-sycamore 0x0058cc8664b04854"}, _doc_with(twin_without_hostname), AT)
+
+    def no_hostname(machines):
+        next(m for m in machines if m["hostname"] == "pi-sw2-p43")["hostname"] = "  "
+
+    with pytest.raises(BoardNameError, match=r"gives no hostname .*where it is cannot be told"):
+        resolve({"acorn-sycamore 0x0058cc8664b04854"}, _doc_with(no_hostname), AT)
+
+
+def test_a_hostname_is_matched_after_stripping_and_a_machine_with_no_label_is_described():
+    def padded_and_unlabelled(machines):
+        m = next(m for m in machines if m["hostname"] == "pi-sw2-p43")
+        m["hostname"], m["label"], m["boards"] = " pi-sw2-p43 ", None, []
+
+    out = resolve({"pi-sw2-p43"}, _doc_with(padded_and_unlabelled), AT)
+    assert out.hostnames == {"pi-sw2-p43"}
+    assert "a switch port: a machine with no label (serial a01e40441f959c20) is at it" in out.lines[0]
+
+
+def test_what_was_resolved_is_kept_with_its_serial():
+    out = resolve({"acorn-sycamore 0x0058cc8664b04854"}, REGISTRY, AT)
+    machine = out.machines["pi-sw2-p43"]
+    assert (machine.serial, machine.label) == ("a01e40441f959c20",
+                                               "acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20")
+
+
+def test_a_board_whose_label_changed_since_the_start_is_not_tested_as_the_one_named():
+    out = resolve({"acorn-sycamore 0x0058cc8664b04854"}, REGISTRY, AT)
+    assert mismatch(out, "pi-sw2-p43", "acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20") == ""
+    assert mismatch(out, "pi-sw2-p10", None) == ""  # not a board --boards named
+    said = mismatch(out, "pi-sw2-p43", "Pi 4 Model B 2 GB 10000000de0c73e5")
+    assert said.startswith("--boards named acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20, at "
+                           "pi-sw2-p43 when the run started; the site's registry now gives pi-sw2-p43 'Pi 4 Model B")
+    assert "now gives pi-sw2-p43 no single label" in mismatch(out, "pi-sw2-p43", None)

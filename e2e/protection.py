@@ -58,7 +58,7 @@ def require_named_boards(disruptive: bool, boards_wanted: set[str]) -> None:
     """A disruptive run never chooses its board: it must be told which, with --boards."""
     if disruptive and not boards_wanted:
         raise ValueError(
-            "--disruptive needs --boards <hostname[,hostname...]>: the upload and the power cycle are never "
+            "--disruptive needs --boards <label[,label...]>: the upload and the power cycle are never "
             "run on a board chosen at random or on every board, only on the ones you name"
         )
 
@@ -168,16 +168,33 @@ class DisruptionGuard:
     answer is one GET made just now. A registry that cannot be read refuses the
     board, with the reason, rather than raising: the caller reports it against
     the board it was about.
+
+    `pinned` is hostname -> serial of the machines --boards named, as the
+    registry had them when the run started (e2e.board_names, #62): a named
+    hostname whose machine now has another serial, or none, is refused, so a
+    Pi plugged into a named machine's old port is never disrupted in its place.
     """
 
-    def __init__(self, site: Site, fetch: Callable[[str], str] = http_get, protected: dict | None = None):
+    def __init__(
+        self, site: Site, fetch: Callable[[str], str] = http_get, protected: dict | None = None,
+        pinned: dict[str, str] | None = None,
+    ):
         self.site = site
         self.fetch = fetch
         self.protected = load_protected() if protected is None else protected
+        self.pinned = {hostname: serial.strip().lower() for hostname, serial in (pinned or {}).items()}
 
     def refusal(self, board: Board) -> str:
         try:
             registry = read_registry(self.site, self.fetch, self.protected)
         except RegistryError as exc:
             return f"{exc}, so the identity of {board.hostname} is unknown and nothing disruptive is done to it"
+        want = self.pinned.get(board.hostname)
+        if want is not None and registry.get(board.hostname) != want:
+            now = registry.get(board.hostname)
+            there = f"the machine with serial {now}" if now else "no machine present"
+            return (
+                f"--boards named the machine with serial {want or '(none given)'} at {board.hostname} when the run "
+                f"started, and the site's registry now has {there} there; nothing disruptive is done to it"
+            )
         return disruption_refusal(board, registry, self.protected)
