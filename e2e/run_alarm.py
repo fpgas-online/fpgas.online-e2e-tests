@@ -175,8 +175,10 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         )
         if run.get("conclusion") in FAILED and not tested:
             if simulated_at(run):
-                # A dispatch that simulated a hold and failed before any test (the plan refused the
-                # simulation, e2e.deploy_hold.BadSimulation): a wrong input, not a site's fault (#66).
+                # A dispatch that simulated a hold and failed before any test: most likely the plan refused
+                # the simulation (e2e.deploy_hold.BadSimulation), a wrong input, not a site's fault (#66). It
+                # also passes over a real plan failure in such a run (another site's hold unreadable, or a
+                # startup failure); the next scheduled run meets the same fault with no simulation, and says so.
                 continue
             why = f"the run {run['conclusion']} before any test ran"
             return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
