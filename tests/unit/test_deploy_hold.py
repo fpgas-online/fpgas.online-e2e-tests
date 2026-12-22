@@ -213,3 +213,88 @@ def test_the_dispatch_can_ignore_the_hold_and_the_suite_is_told_so():
         job = _job(name)
         assert "IGNORE_HOLD: ${{ inputs.ignore_deploy_hold }}" in job, name
         assert 'if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi' in job, name
+
+
+# --- a simulated hold: a dispatch that shows the held path without a deploy (#66) ---
+
+DISPATCH = {"event": "workflow_dispatch"}
+
+
+def test_a_simulated_hold_holds_the_site_without_reading_it_and_says_simulated():
+    out = decide(True, "dispatch", ["welland", "ps1"], False, _reader(), simulate="welland", **DISPATCH)
+    assert out["sites"] == ["ps1"] and out["held"] == ["welland"]
+    why = out["held_why"]["welland"]
+    assert why.startswith("welland: SIMULATED hold, no deploy is in progress") and why.endswith("not tested")
+
+    def only_ps1(site):
+        assert site == "ps1", "the simulated site's hold was read"
+        return Hold(site, False, "ps1 why")
+
+    decide(True, "dispatch", ["welland", "ps1"], False, only_ps1, simulate="welland", **DISPATCH)
+
+
+def test_simulating_the_only_site_tests_nothing():
+    out = decide(True, "dispatch", ["welland"], False, _reader(), simulate="welland", **DISPATCH)
+    assert not out["due"] and out["sites"] == [] and out["held"] == ["welland"]
+    assert out["reason"].startswith("every site wanted is held: welland: SIMULATED")  # not "by a deploy"
+
+
+@pytest.mark.parametrize(("kwargs", "says"), [
+    ({"event": "schedule"}, "on a schedule run: only a dispatch may simulate"),
+    ({"event": ""}, "on a unknown run"),
+    ({"event": "workflow_dispatch", "ignore": True}, "a held site cannot be ignored"),
+    ({"event": "workflow_dispatch", "sites": ["ps1"]}, "this run tests only ps1"),
+    ({"event": "workflow_dispatch", "due": False}, "the run is not due"),
+])
+def test_a_simulation_that_cannot_show_the_held_path_stops_the_run(kwargs, says):
+    args = {"due": True, "sites": ["welland", "ps1"], "ignore": False} | kwargs
+    with pytest.raises(deploy_hold.BadSimulation, match=re.escape(says)):
+        decide(args.pop("due"), "r", args.pop("sites"), args.pop("ignore"), _reader(), simulate="welland", **args)
+
+
+def test_main_simulates_only_on_a_dispatch_and_fails_loud_otherwise(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(deploy_hold, "read", _reader())
+    for name, value in {"DUE": "true", "REASON": "dispatch", "SITES": '["welland"]', "IGNORE": "false",
+                        "SIMULATE": "welland", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                        "GITHUB_STEP_SUMMARY": str(tmp_path / "s.md")}.items():
+        monkeypatch.setenv(name, value)
+    assert deploy_hold.main() == 0
+    assert 'held=["welland"]' in capsys.readouterr().out
+    assert "welland: SIMULATED hold" in (tmp_path / "s.md").read_text()
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    assert deploy_hold.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "::error title=Simulated deploy hold::" in captured.err
+
+
+@pytest.mark.parametrize("value", ["", "none"])
+def test_main_without_a_simulation_reads_every_hold(monkeypatch, capsys, tmp_path, value):
+    monkeypatch.setattr(deploy_hold, "read", _reader())
+    for name, v in {"DUE": "true", "SITES": '["welland"]', "SIMULATE": value, "GITHUB_EVENT_NAME": "schedule",
+                    "GITHUB_STEP_SUMMARY": str(tmp_path / "s.md")}.items():
+        monkeypatch.setenv(name, v)
+    assert deploy_hold.main() == 0
+    assert 'held=[]' in capsys.readouterr().out
+
+
+def test_the_dispatch_input_and_the_plan_pass_the_simulation():
+    text = WORKFLOW.read_text()
+    pattern = (r"^      simulate_hold_at:\n        description: .*WITHOUT reading its hold.*\n"
+               r"        default: none\n        type: choice\n        options: \[none, welland, ps1\]\n")
+    assert re.search(pattern, text, re.MULTILINE)
+    assert "SIMULATE: ${{ inputs.simulate_hold_at }}" in _job("plan")
+
+
+def test_a_simulating_dispatch_says_so_in_the_runs_name_as_run_alarm_reads_it():
+    from e2e.run_alarm import SIMULATED_RUN
+
+    run_name = re.search(r"^run-name: (.*)$", WORKFLOW.read_text(), re.MULTILINE).group(1)
+    assert "github.event_name == 'schedule' && " in run_name  # a schedule never gets this name
+    assert "(inputs.simulate_hold_at && inputs.simulate_hold_at != 'none') && format('" in run_name
+    assert f"format('{SIMULATED_RUN.format(site='{0}')}', inputs.simulate_hold_at)" in run_name
+
+
+def test_the_held_jobs_step_is_named_by_its_why_as_run_alarm_reads_it():
+    # e2e.run_alarm.held_kind reads a simulated hold off this step's name (and the run's name).
+    assert '      - name: "${{ fromJSON(needs.plan.outputs.held_why)[matrix.site] }}"\n' in _job("held")

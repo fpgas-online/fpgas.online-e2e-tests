@@ -227,7 +227,11 @@ A deploy can start while the suite runs. A live test that fails then re-reads th
 cannot be read, the failure stands. That hold was not seen by the plan, so it is not "no result": when every live
 test ends so, the job fails at its step "Nothing observed", and the site's alarm issue says "not a board fault". A
 dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its failures, for a canary run during a deploy
-(`--deploy-hold ignore` on the command line).
+(`--deploy-hold ignore` on the command line). A dispatch with `simulate_hold_at` set to a site holds that site without
+reading its hold: nothing is tested there, its held job's step begins "SIMULATED hold, no deploy is in progress", and
+the untested alarm does not count it. It shows the held path on GitHub without a deploy and without touching a board.
+The run is named "e2e (SIMULATED deploy hold at <site>)". The plan refuses it on a scheduled run, with
+`ignore_deploy_hold`, and for a site the run does not test.
 
 ## Auditing a whole site
 

@@ -489,3 +489,103 @@ def test_the_held_job_is_not_a_test_of_the_site():
     runs, jobs_of = _runs([held_then_ps1_failed, older])
     result = site_result("welland", runs, jobs_of)
     assert result.passed and result.run_id == 4
+
+
+# --- a simulated hold (simulate_hold_at, #66) is no deploy: counted apart ---
+
+
+def _held_job(step, conclusion="success"):
+    return {"name": HELD, "conclusion": conclusion,
+            "steps": [{"name": "Set up job"}, {"name": step}, {"name": "Complete job"}]}
+
+
+def test_held_kind_tells_a_simulated_hold_from_a_real_one():
+    from e2e.deploy_hold import simulated
+    from e2e.run_alarm import held_kind
+
+    assert held_kind(_held_job(simulated("welland").why), "welland") == "simulated"
+    assert held_kind(_held_job("welland: held by the deploy marker until 14:47:20Z: not tested"), "welland") == "real"
+    assert held_kind({"name": HELD, "conclusion": "success"}, "welland") == "real"  # no steps listed
+    assert held_kind(_held_job(simulated("welland").why, "skipped"), "welland") is None
+    assert held_kind(_held_job(simulated("welland").why), "ps1") is None  # another site's job
+
+
+def test_the_runs_name_alone_marks_a_simulated_hold():
+    from e2e.run_alarm import held_kind, simulated_at
+
+    named = {"display_title": "e2e (SIMULATED deploy hold at welland)"}
+    assert simulated_at(named) == "welland"
+    assert simulated_at({"display_title": "e2e"}) is None and simulated_at({}) is None
+    job = _held_job("welland: held by the deploy marker: not tested")  # even with a real hold's step text
+    assert held_kind(job, "welland", named) == "simulated"
+    assert held_kind(job, "welland", {"display_title": "e2e (SIMULATED deploy hold at ps1)"}) == "real"
+
+
+def test_a_refused_simulation_is_not_a_site_failure():
+    """The plan refused simulate_hold_at (e2e.deploy_hold.BadSimulation): a wrong input, no alarm anywhere."""
+    refused = _run(9, [("plan", "failure"), ("unit", "skipped"), ("shared (ps1)", "skipped")],
+                   event="workflow_dispatch", created="2026-12-23T00:00:00Z")
+    refused |= {"conclusion": "failure", "display_title": "e2e (SIMULATED deploy hold at welland)"}
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([refused, older])
+    for site in ("welland", "ps1"):
+        result = site_result(site, runs, jobs_of)
+        assert result.passed and result.run_id == 8, site
+
+    plain = dict(refused, display_title="e2e")  # the same failure in a run that simulated nothing still counts
+    runs, jobs_of = _runs([plain, older])
+    assert not site_result("welland", runs, jobs_of).passed
+
+
+def test_a_simulated_hold_does_not_fire_the_untested_alarm():
+    from e2e.deploy_hold import simulated
+
+    run = _at(3, 2, [("plan", "success")])
+    run["jobs"].append(_held_job(simulated("welland").why))
+    runs, jobs_of = _runs([run, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is None
+
+    real = _at(3, 2, [("plan", "success")])
+    real["jobs"].append(_held_job("welland: held by the deploy marker: not tested"))
+    runs, jobs_of = _runs([real, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is True
+
+
+# --- the real proof run of simulate_hold_at (run 51150347978, from this PR's branch, #66) ---
+
+SIMULATED_FIXTURE = json.loads((ROOT / "fixtures/actions/e2e-run-simulated-hold-51150347978.json").read_text())
+
+
+def test_github_named_the_held_job_and_the_run_as_the_alarm_expects():
+    from e2e.run_alarm import HELD_JOB, NOT_DUE_JOB, SIMULATED_RUN, held_kind, simulated_at
+
+    run, jobs = SIMULATED_FIXTURE["run"], SIMULATED_FIXTURE["jobs"]
+    assert run["display_title"] == SIMULATED_RUN.format(site="welland") and simulated_at(run) == "welland"
+    names = {j["name"]: j for j in jobs}
+    held = names[HELD_JOB.format(site="welland")]  # GitHub's matrix suffix, as HELD_JOB has it
+    assert held["conclusion"] == "success" and names[NOT_DUE_JOB]["conclusion"] == "success"
+    assert held_kind(held, "welland", run) == "simulated"
+    assert held_kind(held, "welland", dict(run, display_title="e2e")) == "simulated"  # the step alone marks it
+    assert {j["name"]: j["conclusion"] for j in jobs if j["conclusion"] == "skipped"}.keys() == {
+        "unit", "audit", "shared"}  # nothing tested, no board read
+
+
+def test_the_real_simulated_run_neither_tests_a_site_nor_fires_an_alarm():
+    run = dict(SIMULATED_FIXTURE["run"], jobs=SIMULATED_FIXTURE["jobs"])
+    runs, jobs_of = _runs([run])
+    for site in ("welland", "ps1"):
+        assert site_result(site, runs, jobs_of) is None, site
+    now = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) + timedelta(hours=1)
+    assert untested_alarm("welland", runs, jobs_of, now).firing is None
+
+
+def test_a_simulating_run_still_counts_the_other_sites_failure():
+    """site=both, simulate_hold_at=welland, and ps1's shared job failed: ps1 failed in this run, welland untested."""
+    run = _run(10, [("plan", "success"), ("unit", "success"), (HELD, "success"), ("shared (ps1)", "failure")],
+               event="workflow_dispatch", created="2026-12-23T00:00:00Z")
+    run |= {"conclusion": "failure", "display_title": "e2e (SIMULATED deploy hold at welland)"}
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert not ps1.passed and ps1.run_id == 10
+    assert site_result("welland", runs, jobs_of).run_id == 8

@@ -22,7 +22,9 @@ Three answers, and nothing in between:
 Standard library only: the plan job runs this with the runner's bare python3.
 
 usage (in the workflow's plan job, after e2e.schedule_due, with DUE, REASON,
-SITES (a JSON list) and IGNORE ("true" or empty) set):
+SITES (a JSON list) and IGNORE ("true" or empty) set, and on a dispatch
+SIMULATE (simulate_hold_at: "none" or a site) with GITHUB_EVENT_NAME, which
+GitHub sets):
     python3 -m e2e.deploy_hold
 prints `due=`, `reason=`, `sites=` (the sites to test, JSON), `held=` (the held
 sites, JSON) and `held_why=` (JSON, site -> reason) for $GITHUB_OUTPUT, and
@@ -123,10 +125,42 @@ def read(site: str) -> Hold:
     return parse(site, *fetch(site))
 
 
-def decide(due: bool, reason: str, sites: list[str], ignore: bool, reader=None) -> dict:
-    """The plan's outputs and summary lines, given what e2e.schedule_due decided. HoldUnreadable propagates."""
+# The start of a simulated hold's text, in the held job's step and summary: no one may read it as a real hold.
+# e2e.run_alarm counts a held job whose step begins "<site>: " SIMULATED as no hold (#66).
+SIMULATED = "SIMULATED hold, no deploy is in progress"
+
+
+class BadSimulation(ValueError):
+    """A dispatch asked to simulate a hold in a way that cannot show the held path. The plan job fails."""
+
+
+def simulated(site: str) -> Hold:
+    """The hold a dispatch with simulate_hold_at=<site> gives that site, without reading it (#66)."""
+    return Hold(site, True, f"{site}: {SIMULATED} (simulate_hold_at, a dispatched run that shows the held path): "
+                            f"not tested")
+
+
+def decide(
+    due: bool, reason: str, sites: list[str], ignore: bool, reader=None, simulate: str = "", event: str = "",
+) -> dict:
+    """The plan's outputs and summary lines, given what e2e.schedule_due decided. HoldUnreadable propagates.
+
+    `simulate`, a site the run tests, is held without reading its hold (simulated()), for a dispatch that shows the
+    held path on GitHub without a deploy and without touching a board. With `ignore` it is BadSimulation.
+    """
     reader = reader or read
     out = {"due": due, "reason": reason, "sites": list(sites), "held": [], "held_why": {}, "lines": []}
+    if simulate:
+        if event != "workflow_dispatch":
+            raise BadSimulation(
+                f"simulate_hold_at={simulate} on a {event or 'unknown'} run: only a dispatch may simulate a hold"
+            )
+        if ignore:
+            raise BadSimulation("simulate_hold_at and ignore_deploy_hold together: a held site cannot be ignored")
+        if simulate not in sites:
+            raise BadSimulation(f"simulate_hold_at={simulate}, but this run tests only {', '.join(sites)}")
+        if not due:
+            raise BadSimulation(f"simulate_hold_at={simulate}, but the run is not due ({reason})")
     if not due:
         out["lines"].append("not read: the run is not due, so it tests nothing anyway")
         return out
@@ -135,7 +169,7 @@ def decide(due: bool, reason: str, sites: list[str], ignore: bool, reader=None) 
         return out
     kept = []
     for site in sites:
-        hold = reader(site)
+        hold = simulated(site) if site == simulate else reader(site)
         out["lines"].append(hold.why)
         if hold.held:
             out["held"].append(site)
@@ -145,7 +179,8 @@ def decide(due: bool, reason: str, sites: list[str], ignore: bool, reader=None) 
     out["sites"] = kept
     if not kept:
         out["due"] = False
-        out["reason"] = "every site wanted is held by a deploy: " + "; ".join(out["held_why"].values())
+        by = "held" if simulate else "held by a deploy"  # a simulated hold is no deploy
+        out["reason"] = f"every site wanted is {by}: " + "; ".join(out["held_why"].values())
     return out
 
 
@@ -154,9 +189,19 @@ def main() -> int:
     reason = os.environ.get("REASON", "")
     sites = json.loads(os.environ["SITES"])
     ignore = os.environ.get("IGNORE") == "true"
+    simulate = os.environ.get("SIMULATE", "none")
+    simulate = "" if simulate in ("", "none") else simulate
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     try:
-        out = decide(due, reason, sites, ignore)
+        out = decide(
+            due, reason, sites, ignore, simulate=simulate, event=os.environ.get("GITHUB_EVENT_NAME", ""),
+        )
+    except BadSimulation as exc:
+        print(f"::error title=Simulated deploy hold::{exc}", file=sys.stderr)
+        if summary:
+            with open(summary, "a") as f:
+                f.write(f"## Deploy hold\n\n- **simulate_hold_at cannot be used so, and this run stops**: {exc}\n")
+        return 1
     except HoldUnreadable as exc:
         message = " ".join(str(exc).split())
         print(f"::error title=Deploy hold unreadable::{message}", file=sys.stderr)

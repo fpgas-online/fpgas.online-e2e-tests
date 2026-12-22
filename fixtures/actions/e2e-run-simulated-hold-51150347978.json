@@ -1,0 +1,106 @@
+{
+  "_source": "GET actions/runs/51150347978 and its /jobs, 2026-12-22, trimmed to the fields e2e.run_alarm reads (PR 73, #66)",
+  "run": {
+    "id": 51150347978,
+    "display_title": "e2e (SIMULATED deploy hold at welland)",
+    "event": "workflow_dispatch",
+    "head_branch": "simulate-hold",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-22T19:33:38Z",
+    "html_url": "https://github.com/fpgas-online/fpgas.online-e2e-tests/actions/runs/51150347978"
+  },
+  "jobs": [
+    {
+      "name": "plan",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run python3 -m e2e.schedule_due >> \"$GITHUB_OUTPUT\"",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run case \"$WANTED\" in",
+          "conclusion": "success"
+        },
+        {
+          "name": "Is a deploy in progress at a site",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "When a deploy holds a site: not tested (welland)",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "welland: SIMULATED hold, no deploy is in progress (simulate_hold_at, a dispatched run that shows the held path): not tested",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "When not due: nothing tested",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Not due: every site wanted is held: welland: SIMULATED hold, no deploy is in progress (simulate_hold_at, a dispatched run that shows the held path): not tested",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "name": "unit",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    },
+    {
+      "name": "audit",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    },
+    {
+      "name": "shared",
+      "status": "completed",
+      "conclusion": "skipped",
+      "steps": []
+    }
+  ]
+}
