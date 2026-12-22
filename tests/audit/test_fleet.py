@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from e2e import board_names
 from e2e.audit import audit_board, render_markdown, render_text, unopened_board_audit
 from e2e.session import open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
@@ -35,6 +36,7 @@ def test_every_board_at_the_site(
     page,
     site,
     boards_wanted,
+    boards_resolved,
     known_hosts,
     output_dir,
     evidence,
@@ -51,7 +53,14 @@ def test_every_board_at_the_site(
     )
     if boards_wanted:
         boards = [b for b in boards if b.hostname in boards_wanted]
-        assert boards, f"--boards {sorted(boards_wanted)} matched none of the boards the index lists"
+        assert boards, (
+            f"the machines --boards named were at {sorted(boards_wanted)} when the run started (the site's registry), "
+            "and the index lists none of them"
+        )
+        # Each must still be the machine named (#62): its label read now against the one resolved at the start.
+        wrong = [w for w in (board_names.mismatch(boards_resolved, b.hostname, b.label) for b in boards) if w]
+        if wrong:
+            pytest.fail("refused: " + "; ".join(wrong), pytrace=False)
 
     rows = []
     print(f"\n[audit] {site.name}: {len(boards)} boards", flush=True)

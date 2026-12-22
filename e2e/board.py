@@ -23,12 +23,6 @@ class Board:
     label: str | None = None
 
     @property
-    def named(self) -> str:
-        """The board for a person reading a report: its label, else what the site shows, and its host."""
-        name = self.label or self.fpga_board.strip() or "a board the registry gives no label for"
-        return f"{name} (host {self.hostname})"
-
-    @property
     def page_path(self) -> str:
         """The per-board page, which is named by hostname.
 

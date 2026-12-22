@@ -48,7 +48,8 @@ def choose(boards: list[Board], seed: int, wanted: set[str] | frozenset[str] = f
         candidates = [b for b in candidates if b.hostname in wanted]
         if not candidates:
             raise NoSuchBoard(
-                f"--boards names {sorted(wanted)}, and the site lists none of them "
+                f"the machines --boards named were at {sorted(wanted)} when the run started (the site's registry), "
+                f"and the site's index lists none of them "
                 f"(it lists {sorted(b.hostname for b in boards)})"
             )
     random.Random(seed).shuffle(candidates)

@@ -7,6 +7,7 @@ import os
 
 import pytest
 
+from e2e import board_names
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.session import BoardSession, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
@@ -27,6 +28,7 @@ def board_page(
     evidence,
     output_dir,
     boards_wanted,
+    boards_resolved,
     disruption_guard,
 ):
     """Factory: board_page() -> BoardSession on a live, working board.
@@ -70,6 +72,11 @@ def board_page(
             if board.hostname in tried or (of_kind is not None and kind(board) != of_kind):
                 continue
             tried.add(board.hostname)
+            # A board --boards named must still be the machine it named (#62): its label now against the one
+            # resolved when the run started. Before its page is opened.
+            wrong = board_names.mismatch(boards_resolved, board.hostname, board.label)
+            if wrong:
+                pytest.fail(f"refused: {wrong}", pytrace=False)
             if disruptive_test:
                 # Before the board's page is even opened, and for a board that was named explicitly too.
                 refusal = disruption_guard.refusal(board)
@@ -206,7 +213,7 @@ def _report_left_for_tidy(board, leaving: Leaving) -> None:
     """Print, and list in the job summary, a window left only because a visitor's text was on its line."""
     when = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     line = (
-        f"{board.named}, {when}: left for setup-pi's tidy: a visitor was on the line "
+        f"{named(board)}, {when}: left for setup-pi's tidy: a visitor was on the line "
         f"({leaving.visitor!r})"
     )
     print(f"[e2e] {line}")

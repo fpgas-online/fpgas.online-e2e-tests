@@ -311,9 +311,14 @@ shows "skipped" in the upload column.
   can take it, so each label is looked up in the site's `/fleet/registry.json`
   when the run starts, and the run prints where it found it, with the time it
   read it (#62). A label that matches no machine, more than one, or only one
-  the registry marks missing stops the run, naming it. A hostname is still
-  accepted, but only for a machine the registry lists there, and its label is
-  printed beside it. The run's messages name a board by its label first, the
+  the registry marks missing stops the run before any test starts, naming it;
+  so does a machine at a hostname another present machine also claims, or at
+  none. A hostname is still accepted, but only for a machine the registry lists
+  there, and its label is printed beside it. Before a named board's page is
+  opened, the label the registry gives its hostname then must still be the one
+  found at the start, and before each disruptive action the machine there must
+  still have the serial found at the start; otherwise the board is refused,
+  saying what changed. The run's messages name a board by its label first, the
   hostname after it. The audit audits only them; the
   shared tests choose only among the named boards that the site lists, and
   fail, naming them, if it lists none. With `--boards` no test opens any other
