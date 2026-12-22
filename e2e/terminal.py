@@ -767,7 +767,7 @@ class WebTerminal:
     def _terminal_on_page(self) -> bool:
         """Is the terminal's surface on the page now? Looks once, briefly; False when it cannot tell."""
         try:
-            return self.page.frame_locator(self.frame_selector).locator(".xterm-screen").is_visible(timeout=2000)
+            return self.page.frame_locator(self.frame_selector).locator(".xterm-screen").is_visible()
         except Exception:  # noqa: BLE001 - a page that cannot be read shows no terminal
             return False
 
