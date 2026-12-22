@@ -225,6 +225,11 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
     return None
 
 
+def _sentence(words: str) -> str:
+    """`words` ended by one full stop, keeping a "..." that marks words cut short."""
+    return words if words.endswith(".") else words + "."
+
+
 def site_alarm(site: str, result: SiteResult | None) -> Alarm:
     title = site_title(site)
     if result is None:
@@ -234,7 +239,7 @@ def site_alarm(site: str, result: SiteResult | None) -> Alarm:
         # Not a test that failed: the site's hold address gave no hold that can be read (#68).
         head = (
             f"**{site} was not tested: its deploy hold could not be read** in run {result.run_id} "
-            f"(created {result.created_at}). No test ran at {site}'s boards. {result.why.rstrip('.')}.\n\n"
+            f"(created {result.created_at}). No test ran at {site}'s boards. {_sentence(result.why)}\n\n"
             f"A hold that cannot be read is never taken as \"not held\", so {site} is not tested until "
             f"{site}'s /fleet/deploy-hold.json answers again. This says nothing about the other site: "
             f"its own issue has its own result."

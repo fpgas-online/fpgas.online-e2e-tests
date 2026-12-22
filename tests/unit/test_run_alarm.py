@@ -728,3 +728,21 @@ def test_an_unreadable_job_with_no_step_named_is_still_a_real_failure_at_its_sit
     assert unreadable_kind(job, "ps1", {"display_title": "e2e"}) == ("real", "no step named why")
     runs, jobs_of = _runs([dict(_run(19, [("plan", "success")]), jobs=[job])])
     assert site_result("ps1", runs, jobs_of).unreadable
+
+
+def test_a_reason_cut_short_keeps_its_ellipsis_in_the_issue():
+    from e2e.deploy_hold import unreadable_words
+
+    why = unreadable_words("ps1", "y" * 5000)
+    run = _run(20, [("plan", "success")])
+    run["jobs"].append(_unreadable_job("ps1", why))
+    runs, jobs_of = _runs([run])
+    assert why.endswith("...") and f"{why}\n\n" in site_alarm("ps1", site_result("ps1", runs, jobs_of)).body
+
+
+def test_a_real_unreadable_hold_is_named_before_a_unit_failure_in_the_same_run():
+    run = _run(21, [("plan", "success"), ("unit", "failure")])
+    run["jobs"].append(_unreadable_job("ps1", REAL_WHY))
+    runs, jobs_of = _runs([run])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert ps1.unreadable and ps1.why == REAL_WHY  # the cause at ps1's own address, the more specific of the two
