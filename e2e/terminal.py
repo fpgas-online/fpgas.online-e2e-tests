@@ -192,6 +192,8 @@ TMUX_STARTED = ("\x1b[?1049h", "\x1b[>q")
 def tmux_seen(text: str, screen: TextScreen) -> bool:
     """Has tmux started on this connection? Any sign of it counts: when unsure, the window is not the login's."""
     return any(sign in text for sign in TMUX_STARTED) or text_status_row(screen) is not None
+
+
 NOT_OWN = (
     "the login joined a window that is not its own: the site's tmux does not give each login a window "
     "(tmux started, and setup-pi's join hint never came), so nothing was typed"

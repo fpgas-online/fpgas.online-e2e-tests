@@ -1279,3 +1279,22 @@ def test_a_reconnect_forgets_the_old_connections_hint():
     term.wait_for_prompt = lambda timeout=60.0: None
     term.reconnect(timeout=1.0)
     assert term._seen is None  # the new connection must show its own hint
+
+
+@pytest.mark.parametrize("sign", ["\x1b[?1049h", "\x1b[>q"])
+def test_tmux_with_no_status_line_is_not_an_own_window(sign):
+    """tmux started (its alternate screen, or its version query) but no bar or hint ever came: not own."""
+    page, term = _connected([(sign + "\x1b[H\x1b[2Jpi@pi3:~ $ ").encode()])
+    assert term.joined_window() is not None
+    with pytest.raises(TerminalNotOwn):
+        term.run("uptime -p", settle=0)
+    assert page.keyboard.pressed == []
+
+
+def test_wait_until_usable_stops_at_once_on_a_window_that_is_not_its_own():
+    page, term = _connected(_joined())
+    reconnects = []
+    term.reconnect = lambda timeout=300.0: reconnects.append(timeout)
+    with pytest.raises(TerminalNotOwn):
+        term.wait_until_usable(timeout=60.0, settle=0)
+    assert len(reconnects) == 1 and page.keyboard.pressed == []  # one login, then no more

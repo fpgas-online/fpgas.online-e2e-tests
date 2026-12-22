@@ -338,6 +338,18 @@ def test_a_login_that_joined_a_window_makes_the_board_unusable_and_leaves_nothin
     assert "WindowLeftBehind" not in result.stdout.str()
 
 
+def test_text_on_the_line_of_a_joined_window_is_no_visitor_to_skip_for(pytester):
+    """A busy line in a window the login did not make: not usable, with the reason; never a visitor skip (#74)."""
+    joined = "the login joined a window that is not its own: the site's tmux does not give each login a window"
+    result = _nested(
+        pytester, "None", busy_hosts={"pi-sw2-p47", "pi-sw2-p46"}, joined=joined,
+        left=(True, "has no window of its own to close: " + joined),
+    )
+    result.assert_outcomes(failed=1, errors=0)
+    result.stdout.fnmatch_lines(["*no usable board*", "*the web terminal the login joined a window*"])
+    assert "every board of its kind was in use by a visitor" not in result.stdout.str()
+
+
 @pytest.mark.parametrize("run", [_run_basics, _run_ssh, _run_ssh6])
 def test_a_broken_terminal_is_never_turned_into_a_skip(monkeypatch, run):
     from e2e.terminal import TerminalLost
