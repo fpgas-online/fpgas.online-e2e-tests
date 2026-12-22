@@ -121,16 +121,20 @@ def _login(monkeypatch, tmp_path, login_screen, **child_args):
     return child, result
 
 
-def test_login_sends_the_command_and_closes_its_window(monkeypatch, tmp_path):
+def test_login_sends_the_command_and_closes_its_window(monkeypatch, tmp_path, capsys):
     screen = "Last login: Sat\r\n" + HINT + "03:29:00 pi@pi7:~ $ " + BAR
     child, result = _login(monkeypatch, tmp_path, screen, on_leave=BAR_AFTER)
+    said = capsys.readouterr().out
+    assert "[e2e] the ssh login is in its own window: setup-pi's join hint came on tmux's status row\n" in said
+    assert "[default" not in said.split("own window")[1].split("\n")[0]
     assert child.sent == ["ship7ohT", "hostname", sshclient.WebTerminal.LEAVE_COMMAND]
     assert result.outputs["hostname"] == "pi7"
     assert result.left.closed and result.left.said.startswith("closed window 1")
 
 
-def test_a_login_without_tmux_ends_with_the_connection(monkeypatch, tmp_path):
+def test_a_login_without_tmux_ends_with_the_connection(monkeypatch, tmp_path, capsys):
     child, result = _login(monkeypatch, tmp_path, "03:29:00 pi@pi7:~ $ ", alive=False)
+    assert "[e2e] the ssh login is in its own shell: tmux never started on this connection\n" in capsys.readouterr().out
     assert result.left[:2] == (True, "exited its shell (no tmux); the connection closed")
 
 

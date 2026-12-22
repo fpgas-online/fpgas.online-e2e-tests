@@ -172,6 +172,7 @@ def board_page(
         joined = session.terminal.joined_window()
         if joined is not None:
             return False, f"the web terminal {joined}"
+        print(f"[e2e] {session.board.hostname}: the web terminal is in {session.terminal.own_window_evidence()}")
         return True, ok_detail
 
     yield _open

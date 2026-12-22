@@ -220,7 +220,19 @@ def own_window(hint: bool, tmux: bool) -> str | None:
 
 
 def joined_window(text: str, rows: int, cols: int) -> str | None:
-    """own_window for a whole recorded connection (`text`, all it received, on a rows x cols terminal).
+    """own_window for a whole recorded connection (`text`, all it received, on a rows x cols terminal)."""
+    return own_window(*window_evidence(text, rows, cols))
+
+
+def own_window_said(hint: bool) -> str:
+    """The log's words for an own window (own_window said None): never anything of the status row but the hint."""
+    if hint:
+        return "its own window: setup-pi's join hint came on tmux's status row"
+    return "its own shell: tmux never started on this connection"
+
+
+def window_evidence(text: str, rows: int, cols: int) -> tuple[bool, bool]:
+    """(hint, tmux) for a whole recorded connection: the join hint on its status row, and any sign of tmux.
 
     The screen is rebuilt piece by piece, so a hint that was on the status row for its 15 s counts after it
     has gone.
@@ -235,7 +247,7 @@ def joined_window(text: str, rows: int, cols: int) -> str | None:
         screen = mirror.text()
         hint = hint or hint_on_status_row(screen)
         tmux = tmux or tmux_seen(text, screen)
-    return own_window(hint, tmux)
+    return hint, tmux
 
 
 def current_window(status_row: str) -> str | None:
@@ -554,7 +566,7 @@ class WebTerminal:
             mirror = ScreenMirror()
             self._socket, self._mirror = ws, mirror
             self._logins += 1
-            seen = self._seen = {"opened": time.monotonic(), "hint": False, "tmux": False, "tail": ""}
+            seen = self._seen = {"opened": time.monotonic(), "hint": False, "tmux": False, "tail": "", "hint_at": None}
 
             def received(payload):
                 self._frames.append(payload)
@@ -562,7 +574,8 @@ class WebTerminal:
                 if not (seen["hint"] and seen["tmux"]):
                     screen = mirror.text()
                     text = seen["tail"] + decode_wssh_frames([payload])
-                    seen["hint"] = seen["hint"] or hint_on_status_row(screen)
+                    if not seen["hint"] and hint_on_status_row(screen):
+                        seen["hint"], seen["hint_at"] = True, time.monotonic() - seen["opened"]
                     seen["tmux"] = seen["tmux"] or tmux_seen(text, screen)
                     seen["tail"] = text[-16:]  # a sign cut between two frames
 
@@ -787,6 +800,13 @@ class WebTerminal:
         while not seen["hint"] and time.monotonic() - seen["opened"] < self.JOIN_HINT_WAIT:
             self.page.wait_for_timeout(250)
         return own_window(seen["hint"], seen["tmux"])
+
+    def own_window_evidence(self) -> str:
+        """What showed that the window is this login's own, for the log; call after joined_window() said None."""
+        seen = self._seen or {}
+        at = seen.get("hint_at")
+        when = f" {at:.1f} s after the connection opened" if seen.get("hint") and at is not None else ""
+        return own_window_said(bool(seen.get("hint"))) + when
 
     def ensure_own_window(self) -> None:
         """Raise TerminalNotOwn, typing nothing, unless the current window is this login's own (#74)."""

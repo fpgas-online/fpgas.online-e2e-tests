@@ -32,10 +32,12 @@ from e2e.terminal import (
     WindowLeftBehind,
     current_window,
     joined_window,
+    own_window_said,
     read_text_screen,
     strip_prompt_and_echo,
     text_status_row,
     window_closed,
+    window_evidence,
 )
 
 # The pty the login runs in, (rows, columns): the screen is rebuilt at this size.
@@ -287,6 +289,7 @@ def log_in_with_the_printed_command(
         joined = joined_window(transcript, *PTY_SIZE)
         if joined is not None:
             raise TerminalNotOwn(f"over ssh, {joined}")
+        print(f"[e2e] the ssh login is in {own_window_said(window_evidence(transcript, *PTY_SIZE)[0])}")
         # A prompt line with someone's text after it is a visitor, told apart from "no shell" first.
         refuse_if_line_busy(screen_of(transcript))
         if read_text_screen(screen_of(transcript)).state != "free":

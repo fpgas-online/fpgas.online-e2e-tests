@@ -371,6 +371,7 @@ class Page:
 class Terminal:
     def wait_for_prompt(self, timeout=60): pass
     def joined_window(self): return None  # setup-pi's login: a window of its own (#74)
+    def own_window_evidence(self): return "its own window: setup-pi's join hint came on tmux's status row"
     def leave(self):
         from e2e.terminal import Leaving
         return Leaving(True, "closed its window (fake)")

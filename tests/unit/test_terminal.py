@@ -1298,3 +1298,15 @@ def test_wait_until_usable_stops_at_once_on_a_window_that_is_not_its_own():
     with pytest.raises(TerminalNotOwn):
         term.wait_until_usable(timeout=60.0, settle=0)
     assert len(reconnects) == 1 and page.keyboard.pressed == []  # one login, then no more
+
+
+def test_the_evidence_for_the_log_names_the_hint_and_nothing_of_the_bar():
+    frames = [*_own(), f"\x1b7\x1b[24;1H\x1b[30;42m{BAR.ljust(80)}\x1b[0m\x1b8".encode()]
+    page, term = _connected(frames)
+    assert term.joined_window() is None
+    said = term.own_window_evidence()
+    assert said.startswith("its own window: setup-pi's join hint came on tmux's status row ")
+    assert said.endswith(" s after the connection opened") and "[default" not in said and "pi-sw2" not in said
+    assert _connected([b"03:26:04 pi@pi7:~ $ "])[1].own_window_evidence() == (
+        "its own shell: tmux never started on this connection"
+    )

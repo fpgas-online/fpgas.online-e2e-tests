@@ -183,6 +183,9 @@ class Terminal:
     def joined_window(self):
         return {joined!r}  # None: setup-pi's login, a window of its own (#74)
 
+    def own_window_evidence(self):
+        return "its own window: setup-pi's join hint came on tmux's status row 0.4 s after the connection opened"
+
     def leave(self):
         from e2e.terminal import Leaving
 
@@ -316,7 +319,13 @@ def test_a_visitor_typing_does_not_hide_evidence_that_already_failed_in_the_fixt
 def test_a_test_whose_terminal_window_closes_passes(pytester):
     result = _nested(pytester, "None")
     result.assert_outcomes(passed=1)
-    result.stdout.fnmatch_lines(["*the web terminal closed window 3*"])
+    result.stdout.fnmatch_lines(
+        [
+            # Before anything is typed, the log says why the window is the login's own (#74).
+            "*[[]e2e[]] pi-sw2-p4*: the web terminal is in its own window: setup-pi's join hint came*",
+            "*the web terminal closed window 3*",
+        ]
+    )
 
 
 def test_a_window_left_behind_on_the_board_fails_the_test_and_says_which(pytester):
