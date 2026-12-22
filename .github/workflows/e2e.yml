@@ -129,7 +129,9 @@ jobs:
 
   not-due:
     # A run that is not due (a scheduled run within 5 hours of the last tested
-    # one, or any run whose every site a deploy holds, #66) tests nothing, and still ends as success:
+    # one, or any run whose every site a deploy holds, #66) tests nothing, and
+    # ends as success, unless a site's hold could not be read: then that site's
+    # unreadable job fails, and the run with it (#68). Otherwise, as success:
     # every machine reader passes over it (the site's status page reads only a
     # shared job that succeeded or failed, e2e.schedule_due counts a skipped
     # unit job as not tested, e2e.run_alarm skips a run that tested no site and
@@ -199,7 +201,9 @@ jobs:
         env:
           WHY: ${{ fromJSON(needs.plan.outputs.unreadable_why)[matrix.site] }}
         run: |
-          echo "::error title=Deploy hold unreadable::$WHY"
+          # A workflow command's text escapes % first, then CR and LF.
+          msg="${WHY//%/%25}"; msg="${msg//$'\r'/%0D}"; msg="${msg//$'\n'/%0A}"
+          echo "::error title=Deploy hold unreadable::$msg"
           printf '## Deploy hold\n\n%s\n\nNot tested in this run, and failed: a hold that cannot be read is never read as not held.\n' \
             "$WHY" >> "$GITHUB_STEP_SUMMARY"
           exit 1

@@ -193,15 +193,16 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
                     why += f": {observed.MESSAGE}, every live test skipped (not a board fault; e2e.observed)"
                 return SiteResult(passed, run["id"], run["html_url"], run["created_at"], why)
         unread = next((k for j in jobs if (k := unreadable_kind(j, site, run))), None)
-        if unread is not None:
-            kind, words = unread
-            if kind == "simulated":
-                continue  # a dispatch that showed the unreadable path: no result at this site (#68)
-            return SiteResult(False, run["id"], run["html_url"], run["created_at"], words, unreadable=True)
+        if unread is not None and unread[0] == "real":
+            return SiteResult(False, run["id"], run["html_url"], run["created_at"], unread[1], unreadable=True)
         unit = next((j for j in jobs if j["name"] == UNIT_JOB), None)
         if unit is not None and unit["conclusion"] in FAILED:
             why = f"the unit tests {unit['conclusion']}, so no site was tested"
             return SiteResult(False, run["id"], run["html_url"], run["created_at"], why)
+        if unread is not None:
+            # A dispatch that showed the unreadable path: no result at this site (#68). After the unit check, as for
+            # a simulated hold: broken unit tests are a failure at every site, the simulated one too.
+            continue
         # A run that failed before anything tested: the plan job failed (every
         # other job needs it), or the workflow did not start (startup_failure,
         # no jobs). Nothing could pass, at any site.
@@ -233,9 +234,10 @@ def site_alarm(site: str, result: SiteResult | None) -> Alarm:
         # Not a test that failed: the site's hold address gave no hold that can be read (#68).
         head = (
             f"**{site} was not tested: its deploy hold could not be read** in run {result.run_id} "
-            f"(created {result.created_at}). No test ran at {site}'s boards. {result.why}.\n\n"
+            f"(created {result.created_at}). No test ran at {site}'s boards. {result.why.rstrip('.')}.\n\n"
             f"A hold that cannot be read is never taken as \"not held\", so {site} is not tested until "
-            f"{site}'s /fleet/deploy-hold.json answers again. The other site was still tested."
+            f"{site}'s /fleet/deploy-hold.json answers again. This says nothing about the other site: "
+            f"its own issue has its own result."
         )
     else:
         head = (

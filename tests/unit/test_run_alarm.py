@@ -695,3 +695,36 @@ def test_an_unreadable_hold_in_a_run_for_one_site_is_nothing_at_the_other():
     runs, jobs_of = _runs([run, older])
     assert site_result("ps1", runs, jobs_of).run_id == 8
     assert site_result("welland", runs, jobs_of).run_id == 16
+
+
+def test_the_unreadable_issue_claims_nothing_about_the_other_site():
+    """Review of #76: "the other site was still tested" was false when both were unreadable, or unit failed."""
+    run = _run(17, [("plan", "success"), ("unit", "skipped")], created="2026-12-23T06:00:00Z")
+    run["jobs"] += [_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: timed out."),
+                    _unreadable_job("ps1", REAL_WHY)]
+    runs, jobs_of = _runs([run])
+    body = site_alarm("welland", site_result("welland", runs, jobs_of)).body
+    assert "still tested" not in body and "This says nothing about the other site" in body
+    assert "timed out.." not in body and "timed out." in body  # no double full stop
+
+
+def test_a_simulated_unreadable_site_still_takes_the_runs_unit_failure_as_a_simulated_hold_does():
+    from e2e.deploy_hold import simulated_unreadable
+
+    run = _run(18, [("plan", "success"), ("unit", "failure")], event="workflow_dispatch",
+               created="2026-12-23T07:00:00Z")
+    run["jobs"].append(_unreadable_job("ps1", simulated_unreadable("ps1")))
+    run |= {"conclusion": "failure", "display_title": "e2e (SIMULATED unreadable deploy hold at ps1)"}
+    older = _run(8, [("plan", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    ps1 = site_result("ps1", runs, jobs_of)
+    assert not ps1.passed and ps1.run_id == 18 and "unit tests failure" in ps1.why
+
+
+def test_an_unreadable_job_with_no_step_named_is_still_a_real_failure_at_its_site():
+    from e2e.run_alarm import unreadable_kind
+
+    job = {"name": UNREADABLE.format(site="ps1"), "conclusion": "failure", "steps": [{"name": "Set up job"}]}
+    assert unreadable_kind(job, "ps1", {"display_title": "e2e"}) == ("real", "no step named why")
+    runs, jobs_of = _runs([dict(_run(19, [("plan", "success")]), jobs=[job])])
+    assert site_result("ps1", runs, jobs_of).unreadable

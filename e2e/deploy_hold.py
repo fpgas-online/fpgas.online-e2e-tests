@@ -138,9 +138,14 @@ SIMULATED = "SIMULATED hold, no deploy is in progress"
 SIMULATED_UNREADABLE = "SIMULATED unreadable deploy hold, the hold was not read"
 
 
+# The unreadable job's step is named by these words, and part of them is what the site answered: kept short.
+WORDS_MAX = 300
+
+
 def unreadable_words(site: str, error: str) -> str:
     """One line for the unreadable job's step and the alarm issue: the hold's address did not answer, not a test."""
-    return f"{site}: not tested, its deploy hold could not be read: {' '.join(str(error).split())}"
+    words = f"{site}: not tested, its deploy hold could not be read: {' '.join(str(error).split())}"
+    return words if len(words) <= WORDS_MAX else words[:WORDS_MAX - 3] + "..."
 
 
 def simulated_unreadable(site: str) -> str:

@@ -390,3 +390,18 @@ def test_a_dispatch_simulating_an_unreadable_hold_says_so_in_the_runs_name():
     pattern = (r"^      simulate_unreadable_hold_at:\n        description: .*WITHOUT reading it.*\n"
                r"        default: none\n        type: choice\n        options: \[none, welland, ps1\]\n")
     assert re.search(pattern, WORKFLOW.read_text(), re.MULTILINE)
+
+
+def test_the_unreadable_words_are_kept_short_for_a_step_name():
+    """Review of #76: part of the words is what the site answered, and they name a step on GitHub."""
+    words = deploy_hold.unreadable_words("ps1", "x" * 5000)
+    assert len(words) == deploy_hold.WORDS_MAX and words.endswith("...")
+    assert words.startswith("ps1: not tested, its deploy hold could not be read: ")
+    short = deploy_hold.unreadable_words("ps1", "a\n  502")
+    assert short == "ps1: not tested, its deploy hold could not be read: a 502"
+
+
+def test_the_unreadable_jobs_error_line_escapes_the_workflow_command():
+    job = _job("unreadable")
+    assert '''msg="${WHY//%/%25}"; msg="${msg//$'\\r'/%0D}"; msg="${msg//$'\\n'/%0A}"''' in job
+    assert 'echo "::error title=Deploy hold unreadable::$msg"' in job
