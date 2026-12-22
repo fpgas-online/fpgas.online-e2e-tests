@@ -175,10 +175,13 @@ def test_main_prints_the_outputs_on_one_line_each(monkeypatch, capsys, tmp_path)
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     assert deploy_hold.main() == 0
-    lines = capsys.readouterr().out.splitlines()
+    captured = capsys.readouterr()
+    lines = captured.out.splitlines()
     assert lines == ["due=true", "reason=schedule: due", 'sites=["ps1"]', 'held=["welland"]',
                      'held_why={"welland": "welland why"}', "unreadable=[]", "unreadable_why={}"]
     assert summary.read_text() == "## Deploy hold\n\n- welland why\n- ps1 why\n"
+    # The same readings in the job's log, where a check of a run can read them (the API gives no summary).
+    assert captured.err.splitlines() == ["[deploy hold] welland why", "[deploy hold] ps1 why"]
 
 
 def test_main_hands_an_unreadable_hold_to_its_own_job(monkeypatch, capsys, tmp_path):

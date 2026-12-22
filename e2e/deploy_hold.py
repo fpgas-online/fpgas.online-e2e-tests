@@ -262,6 +262,10 @@ def main() -> int:
     print("held_why=" + json.dumps(out["held_why"]))
     print("unreadable=" + json.dumps(out["unreadable"]))
     print("unreadable_why=" + json.dumps(out["unreadable_why"]))
+    # The same lines in the job's log: GitHub's API does not return a step summary, so the log is where a
+    # reader (or a check of a run) sees what each site's hold said.
+    for line in out["lines"]:
+        print(f"[deploy hold] {line}", file=sys.stderr)
     if summary:
         with open(summary, "a") as f:
             f.write("## Deploy hold\n\n" + "".join(f"- {line}\n" for line in out["lines"]))
