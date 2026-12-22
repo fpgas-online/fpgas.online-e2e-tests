@@ -46,6 +46,11 @@ on:
         description: "Test a site even while a deploy is in progress there (a canary run during a deploy; the scheduled run never does)"
         default: false
         type: boolean
+      simulate_hold_at:
+        description: "Treat this site as held by a deploy WITHOUT reading its hold, to show the held path on GitHub; nothing is tested there (the scheduled run never does)"
+        default: none
+        type: choice
+        options: [none, welland, ps1]
 
 jobs:
   unit:
@@ -103,6 +108,11 @@ jobs:
           REASON: ${{ steps.due.outputs.reason }}
           SITES: ${{ steps.pick.outputs.sites }}
           IGNORE: ${{ inputs.ignore_deploy_hold }}
+          # Empty on a schedule; e2e.deploy_hold also refuses it there, and with
+          # an audit or ignore_deploy_hold. Its held job's step says SIMULATED,
+          # and e2e.run_alarm counts it apart from a real hold (#66).
+          SIMULATE: ${{ inputs.simulate_hold_at }}
+          AUDIT: ${{ inputs.audit }}
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:

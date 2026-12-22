@@ -489,3 +489,36 @@ def test_the_held_job_is_not_a_test_of_the_site():
     runs, jobs_of = _runs([held_then_ps1_failed, older])
     result = site_result("welland", runs, jobs_of)
     assert result.passed and result.run_id == 4
+
+
+# --- a simulated hold (simulate_hold_at, #66) is no deploy: counted apart ---
+
+
+def _held_job(step, conclusion="success"):
+    return {"name": HELD, "conclusion": conclusion,
+            "steps": [{"name": "Set up job"}, {"name": step}, {"name": "Complete job"}]}
+
+
+def test_held_kind_tells_a_simulated_hold_from_a_real_one():
+    from e2e.deploy_hold import simulated
+    from e2e.run_alarm import held_kind
+
+    assert held_kind(_held_job(simulated("welland").why), "welland") == "simulated"
+    assert held_kind(_held_job("welland: held by the deploy marker until 14:47:20Z: not tested"), "welland") == "real"
+    assert held_kind({"name": HELD, "conclusion": "success"}, "welland") == "real"  # no steps listed
+    assert held_kind(_held_job(simulated("welland").why, "skipped"), "welland") is None
+    assert held_kind(_held_job(simulated("welland").why), "ps1") is None  # another site's job
+
+
+def test_a_simulated_hold_does_not_fire_the_untested_alarm():
+    from e2e.deploy_hold import simulated
+
+    run = _at(3, 2, [("plan", "success")])
+    run["jobs"].append(_held_job(simulated("welland").why))
+    runs, jobs_of = _runs([run, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is None
+
+    real = _at(3, 2, [("plan", "success")])
+    real["jobs"].append(_held_job("welland: held by the deploy marker: not tested"))
+    runs, jobs_of = _runs([real, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
+    assert untested_alarm("welland", runs, jobs_of, NOW).firing is True

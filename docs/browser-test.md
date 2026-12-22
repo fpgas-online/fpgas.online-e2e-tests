@@ -93,6 +93,8 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
   unless a deploy holds every site it asks for.
   Its inputs choose the site, the board (`boards`), the seed, and an audit of every board. `ignore_deploy_hold` tests
   a site even while a deploy is in progress there, and keeps its failures: for a canary run during a deploy.
+  `simulate_hold_at` treats one site as held without reading its hold, so the run shows the held job for it and
+  tests nothing there; the job's step says "SIMULATED", and the alarm does not count it as a real hold.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:

@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from e2e import observed
+from e2e.deploy_hold import SIMULATED
 from e2e.site import SITES
 
 WORKFLOW = "e2e.yml"
@@ -64,6 +65,18 @@ NOT_DUE_JOB = "When not due: nothing tested"
 # The job that names a site a deploy held, so that the run did not test it (#66). GitHub adds the site.
 HELD_JOB = "When a deploy holds a site: not tested ({site})"
 HELD_PREFIX = HELD_JOB.split(" ({site})")[0]
+
+
+def held_kind(job: dict, site: str) -> str | None:
+    """"real" or "simulated" when `job` is the held job of `site` that ran, else None (#66).
+
+    A dispatch with simulate_hold_at names its held job's step "<site>: SIMULATED hold, ..." (e2e.deploy_hold);
+    that is no deploy, so the untested alarm does not count it.
+    """
+    if job.get("name") != HELD_JOB.format(site=site) or job.get("conclusion") not in PASSED | FAILED:
+        return None
+    steps = [s.get("name", "") for s in job.get("steps") or []]
+    return "simulated" if any(s.startswith(f"{site}: {SIMULATED}") for s in steps) else "real"
 # A site that no run has tested for this long, while a deploy held it at a run in that time, has its own alarm:
 # a hold ends by itself, so one that keeps a site untested this long is a fault (#66).
 UNTESTED_AFTER = timedelta(hours=24)
@@ -191,7 +204,7 @@ def untested_alarm(site: str, runs: list[dict], jobs_of, now: datetime) -> Alarm
             tested = run
             break
         created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-        if created >= since and any(j["name"] == held_name and j["conclusion"] in PASSED | FAILED for j in jobs):
+        if created >= since and any(held_kind(j, site) == "real" for j in jobs):
             held.append(run)
     footer = (
         f"\n\nThis issue closes itself when a run tests {site} again. It is kept by "
