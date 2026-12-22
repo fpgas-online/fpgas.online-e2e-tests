@@ -81,6 +81,14 @@ class TerminalLost(RuntimeError):
     """
 
 
+class TerminalNoSocket(TerminalLost):
+    """The terminal is on the page, but no webssh socket (_WSSH_WS) was ever seen: a failure, and loud (#70).
+
+    attach() counts a page's logins by its sockets on that path. With none seen, every count of 0 would read as
+    "never connected" and every command's output would be missing; that must never be trusted in silence.
+    """
+
+
 class TerminalNotOwn(TerminalLost):
     """The login joined a tmux window it did not make (joined_window): nothing is typed into it. A failure (#74)."""
 
@@ -544,6 +552,9 @@ class WebTerminal:
     _seen: dict | None = None
     # tmux and the hint come in a connection's first frames; wait this long after it opened before judging.
     JOIN_HINT_WAIT = 3.0
+    # Once the terminal is on the page, its socket should already be open; wait this long for it before
+    # calling its path moved (#70).
+    SOCKET_WAIT = 10.0
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
         self.page = page
@@ -627,6 +638,8 @@ class WebTerminal:
             if time.monotonic() >= deadline:
                 break
             self.page.wait_for_timeout(250)
+        if self._logins == 0 and self._terminal_on_page():
+            self.require_socket()  # on screen with no socket ever seen: its path moved, not a slow board (#70)
         if line.state == "busy" and not closed:
             raise TerminalBusy(self.busy_reason(line.text, screen.describe()))
         why = "the terminal's connection is closed" if closed else f"the shell's line is {line.state} ({line.text!r})"
@@ -735,6 +748,28 @@ class WebTerminal:
             # diagnosis and is otherwise thrown away.
             said = self.page.frame_locator(self.frame_selector).locator("body").inner_text(timeout=5000)
             raise TimeoutError(f"no terminal within {timeout}s; the iframe reads {said.strip()[:200]!r}") from exc
+        self.require_socket()
+
+    def require_socket(self) -> None:
+        """With the terminal on the page, raise TerminalNoSocket unless a socket on _WSSH_WS was seen (#70).
+
+        Call once the terminal is visible. It waits up to SOCKET_WAIT for the first one.
+        """
+        deadline = time.monotonic() + self.SOCKET_WAIT
+        while self._logins == 0:
+            if time.monotonic() >= deadline:
+                raise TerminalNoSocket(
+                    f"the terminal is on screen but no {_WSSH_WS} socket was seen in {self.SOCKET_WAIT:.0f} s; "
+                    f"has its path moved? No login can be counted and no output read, so nothing is trusted"
+                )
+            self.page.wait_for_timeout(250)
+
+    def _terminal_on_page(self) -> bool:
+        """Is the terminal's surface on the page now? Looks once, briefly; False when it cannot tell."""
+        try:
+            return self.page.frame_locator(self.frame_selector).locator(".xterm-screen").is_visible()
+        except Exception:  # noqa: BLE001 - a page that cannot be read shows no terminal
+            return False
 
     def _focus(self):
         frame = self.page.frame_locator(self.frame_selector)
@@ -897,6 +932,9 @@ class WebTerminal:
         """
         try:
             self.wait_for_terminal(timeout=15)
+        except TerminalNoSocket as exc:
+            # Not "never connected": the terminal is there, and its logins cannot be counted (#70).
+            return Leaving(False, f"cannot tell whether it made a window: {exc}")
         except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
             if self._logins == 0:
                 # The page opens its WebSocket (attach() counts them) once webssh's ssh login has

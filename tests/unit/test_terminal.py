@@ -10,6 +10,7 @@ from e2e.terminal import (
     JOIN_HINT,
     TerminalBusy,
     TerminalLost,
+    TerminalNoSocket,
     TerminalNotOwn,
     TerminalOutput,
     WebTerminal,
@@ -1310,3 +1311,110 @@ def test_the_evidence_for_the_log_names_the_hint_and_nothing_of_the_bar():
     assert _connected([b"03:26:04 pi@pi7:~ $ "])[1].own_window_evidence() == (
         "its own shell: tmux never started on this connection"
     )
+
+
+# --- the terminal on the page with no webssh socket seen: its path moved, said loud (#70) ---
+
+
+class _Surface:
+    def __init__(self, visible):
+        self.visible = visible
+
+    def wait_for(self, state, timeout):
+        if not self.visible:
+            raise TimeoutError("not visible")
+
+    def is_visible(self, timeout=None):
+        return self.visible
+
+    def inner_text(self, timeout=None):
+        return "Unable to connect to pi:22"
+
+
+class _Frame:
+    def __init__(self, visible):
+        self.visible = visible
+
+    def locator(self, selector):
+        return _Surface(self.visible)
+
+
+class _PageWithTerminal(_PageWithSockets):
+    def __init__(self, visible=True):
+        super().__init__()
+        self.visible = visible
+
+    def frame_locator(self, selector):
+        return _Frame(self.visible)
+
+
+def _no_socket_terminal(visible=True, sockets=()):
+    page = _PageWithTerminal(visible)
+    term = WebTerminal(page)
+    term.SOCKET_WAIT = 0.0
+    term.attach()
+    for socket in sockets:
+        page.open_socket(socket)
+    return page, term
+
+
+def test_a_terminal_on_screen_with_no_webssh_socket_says_its_path_may_have_moved():
+    page, term = _no_socket_terminal(sockets=[_FakeSocket(url="wss://welland.fpgas.online/ssh/socket?id=1")])
+    with pytest.raises(TerminalNoSocket, match=r"on screen but no /wssh/ws socket was seen .*has its path moved"):
+        term.wait_for_terminal(timeout=1)
+    with pytest.raises(TerminalNoSocket):
+        term.run("uptime -p", settle=0)
+    assert page.keyboard.pressed == []
+
+
+def test_wait_for_prompt_names_the_missing_socket_not_a_slow_board():
+    page, term = _no_socket_terminal()
+    with pytest.raises(TerminalNoSocket):
+        term.wait_for_prompt(timeout=0)
+    page, term = _no_socket_terminal(visible=False)  # no terminal on the page: as before, a timeout
+    with pytest.raises(TimeoutError):
+        term.wait_for_prompt(timeout=0)
+
+
+def test_leave_with_no_socket_seen_is_not_never_connected():
+    page, term = _no_socket_terminal()
+    leaving = term.leave(wait=0, bar_wait=0)
+    assert not leaving.closed and "has its path moved" in leaving.said and "never connected" not in leaving.said
+    assert page.keyboard.pressed == []
+    page, term = _no_socket_terminal(visible=False)  # a board that is down (#65): still never connected
+    assert term.leave(wait=0, bar_wait=0).said.startswith("never connected")
+
+
+def test_a_terminal_whose_socket_was_seen_is_not_refused():
+    page, term = _no_socket_terminal(sockets=[_FakeSocket()])
+    term.wait_for_terminal(timeout=1)  # no raise
+    assert term._logins == 1
+
+
+class _PageWhoseSocketIsLate(_PageWithTerminal):
+    """The xterm is drawn a moment before the page's socket event reaches the test (review of PR 77)."""
+
+    def __init__(self, socket):
+        super().__init__()
+        self.late, self.waits = socket, 0
+
+    def wait_for_timeout(self, _ms):
+        self.waits += 1
+        if self.waits == 2:
+            self.open_socket(self.late)
+
+
+def test_a_socket_that_comes_within_the_wait_is_not_refused():
+    page = _PageWhoseSocketIsLate(_FakeSocket())
+    term = WebTerminal(page)
+    term.SOCKET_WAIT = 5.0
+    term.attach()
+    term.wait_for_terminal(timeout=1)  # no raise: the socket came on the second look
+    assert term._logins == 1 and page.waits == 2
+
+
+def test_a_reconnect_with_its_new_socket_not_yet_seen_is_not_a_moved_path():
+    """reconnect() forgets the old socket; an earlier login on /wssh/ws still shows the path works."""
+    page, term = _no_socket_terminal(sockets=[_FakeSocket()])
+    term._socket = term._mirror = term._seen = None  # as reconnect() does before its click
+    term.wait_for_terminal(timeout=1)  # no raise
