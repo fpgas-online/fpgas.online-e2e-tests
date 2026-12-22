@@ -11,6 +11,7 @@ from e2e.terminal import (
     TerminalLost,
     TerminalOutput,
     WebTerminal,
+    at_a_prompt,
     current_window,
     decode_wssh_frames,
     lists_window,
@@ -1095,3 +1096,47 @@ def test_a_terminal_that_connected_and_is_gone_may_have_left_its_window():
 
     assert not leaving.closed
     assert leaving.said.startswith("there is no terminal to type into, so its window stays")
+
+
+# -- a tmux status-bar repaint after the prompt (#71) --
+
+# A real repaint of setup-pi's tmux bar, as welland's pi-sw2-p46 sent it (the recorded session above): the cursor is
+# hidden, moved to the bar's row, the bar written, and moved back to the prompt. No line feed anywhere.
+BAR_REPAINT = base64.b64decode(EVENTS[9]["b64"])
+
+
+class _RepaintingKeyboard(_FakeKeyboard):
+    """Enter makes the board answer as in scheduled run 51139814306: the answer, the prompt, then tmux's bar."""
+
+    def __init__(self, term, repaints):
+        super().__init__()
+        self.term, self.repaints = term, repaints
+
+    def press(self, key):
+        super().press(key)
+        if key == "Enter":
+            answer = b"uptime -p\r\nup 4 hours, 21 minutes\r\n\x1b[32m18:48:00 pi@pi-sw2-p44:~ $ \x1b[0m"
+            self.term._frames.append(answer)
+            self.term._frames.extend([BAR_REPAINT] * self.repaints)
+
+
+def test_the_recorded_repaint_is_a_bar_with_no_line_feed():
+    assert b"[default-30:h- " in BAR_REPAINT and b"07:54pm" in BAR_REPAINT
+    assert b"\n" not in BAR_REPAINT and b"\x1b[32;1H" in BAR_REPAINT
+
+
+@pytest.mark.parametrize("repaints", [1, 2])
+def test_a_bar_repaint_after_the_prompt_is_not_a_command_still_running(repaints):
+    """The board answered and printed its prompt; tmux then repainted its bar. run() returns (#71)."""
+    page, term = _ready_terminal(PROMPT)
+    page.keyboard = _RepaintingKeyboard(term, repaints)
+
+    out = term.run("uptime -p", timeout=2.0, settle=0)
+
+    assert "up 4 hours, 21 minutes" in out.websocket
+
+
+def test_the_repaint_is_its_own_line_so_the_prompt_still_ends_its_line():
+    text = "uptime -p\r\nup 4 hours\r\n\x1b[32m18:48:00 pi@pi-sw2-p44:~ $ \x1b[0m" + BAR_REPAINT.decode()
+    assert at_a_prompt(text)
+    assert not at_a_prompt(text.replace("$ \x1b[0m", "\x1b[0m"))  # still no prompt where there is none

@@ -250,10 +250,14 @@ def read_text_screen(screen: TextScreen) -> ShellLine:
 def at_a_prompt(text: str, prompt: str = DEFAULT_PROMPT) -> bool:
     """Has the shell printed a prompt anywhere in this output?
 
-    Strips ANSI first: the prompt is wrapped in colour codes and followed by
-    more escapes, so matching the raw bytes finds nothing.
+    Read as the lines a person sees (ocr.as_lines): the prompt is wrapped in
+    colour codes, and tmux repaints its status bar by moving the cursor to
+    the bar's row and back, with no line feed. Stripping escapes alone ran
+    that repaint onto the prompt's line ("... $ [default-10:h- 1:bash* ..."),
+    so the prompt no longer ended its line and a command that had finished
+    waited out its timeout (#71).
     """
-    return re.search(prompt, ocr.strip_ansi(text), re.MULTILINE) is not None
+    return re.search(prompt, ocr.as_lines(text), re.MULTILINE) is not None
 
 
 # How alike the end of a line and the command must be for an OCR reading of the echo (difflib's ratio).
