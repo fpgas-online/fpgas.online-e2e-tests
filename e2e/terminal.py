@@ -178,31 +178,62 @@ def text_status_row(screen: TextScreen) -> str | None:
 
 # The first words of the line setup-pi's login shows in the status bar's place for 15 s
 # (onpi/tmux/zprofile, SHARED_SESSION_HINT). Its login runs, as one tmux command sequence,
-# `new-session -t default ; new-window ; set-option -wF @login ... ; display-message HINT`;
-# tmux skips the rest of a sequence when a command fails, so the hint is shown only when
-# new-window made this login a window of its own, and that window is current (#74).
+# `new-session -t default ; new-window ; set-option -wF @login ... ; display-message HINT`. tmux runs
+# no later command of a sequence once one fails (tmux(1), 3.3a and 3.5a), and display-message draws on
+# the client that ran it: so the hint painted on this connection's status row means new-window made this
+# login a window of its own, and that window is current (#74).
 JOIN_HINT = "Shared session: everybody on this board sees this window"
+# Signs that tmux started on a connection: the alternate screen it takes on a terminal like xterm, and the
+# terminal version query tmux 3.3 and later sends at once. Its status row, bar or message, painted at any
+# time is a third (tmux_seen). A connection with none of them has no tmux: its shell is the login itself.
+TMUX_STARTED = ("\x1b[?1049h", "\x1b[>q")
 
 
-def joined_window(text: str, screen: TextScreen) -> str | None:
-    """Why the current tmux window is not this login's own, or None when it is (or there is no tmux) (#74).
+def tmux_seen(text: str, screen: TextScreen) -> bool:
+    """Has tmux started on this connection? Any sign of it counts: when unsure, the window is not the login's."""
+    return any(sign in text for sign in TMUX_STARTED) or text_status_row(screen) is not None
+NOT_OWN = (
+    "the login joined a window that is not its own: the site's tmux does not give each login a window "
+    "(tmux started, and setup-pi's join hint never came), so nothing was typed"
+)
 
-    `text` is everything this connection has received so far, `screen` what it shows now. The window is
-    this login's own when setup-pi's join hint (JOIN_HINT) came on this connection: only its login's
-    `new-window` leads to it. Without tmux the shell is the login itself, so its own too. A tmux bar that
-    marks a current window, on a connection that never showed the hint, is a window the login joined:
-    a site whose tmux does not give each login a window, where the shell may be another person's. Nothing
-    may be typed into it: not a command, not the guarded exit.
+
+_CURSOR_MOVE = re.compile(r"\x1b7|\x1b\[\d*(?:;\d*)?H")
+
+
+def hint_on_status_row(screen: TextScreen) -> bool:
+    """Is setup-pi's join hint painted on tmux's status row (not merely text in a window)?"""
+    row = text_status_row(screen)
+    return row is not None and JOIN_HINT in row
+
+
+def own_window(hint: bool, tmux: bool) -> str | None:
+    """Why the login's current window is not its own, or None when it is; only positive evidence counts (#74).
+
+    Its own: setup-pi's join hint was painted on this connection's status row, or tmux never started on it
+    (no tmux: the shell is the login). Anything else under tmux, a bar, a message, a bar of another shape,
+    no bar at all, is a window the login may have joined, where the shell may be another person's.
     """
-    if JOIN_HINT in ocr.strip_ansi(text):
-        return None
-    bar = text_status_row(screen)
-    if bar is None or current_window(bar) is None:
-        return None
-    return (
-        "the login joined a window that is not its own: the site's tmux does not give each login a window "
-        f"(tmux's bar reads {bar.strip()!r}, and setup-pi's join hint never came), so nothing was typed"
-    )
+    return None if hint or not tmux else NOT_OWN
+
+
+def joined_window(text: str, rows: int, cols: int) -> str | None:
+    """own_window for a whole recorded connection (`text`, all it received, on a rows x cols terminal).
+
+    The screen is rebuilt piece by piece, so a hint that was on the status row for its 15 s counts after it
+    has gone.
+    """
+    from e2e.screen import ScreenMirror
+
+    mirror, hint, tmux = ScreenMirror(cols, rows), False, False
+    # Looked at just before each cursor move: tmux paints the status row in one piece, then moves the cursor.
+    cuts = [m.start() for m in _CURSOR_MOVE.finditer(text)] + [len(text)]
+    for start, end in zip([0, *cuts[:-1]], cuts, strict=True):
+        mirror.received(text[start:end])
+        screen = mirror.text()
+        hint = hint or hint_on_status_row(screen)
+        tmux = tmux or tmux_seen(text, screen)
+    return own_window(hint, tmux)
 
 
 def current_window(status_row: str) -> str | None:
@@ -494,10 +525,10 @@ class WebTerminal:
     # How many connections the page has opened: every one is a login, with its own tmux window.
     _logins = 0
     _typed: tuple[str, ...] = ()  # every command this terminal typed, for telling a visitor's line from its own
-    # The newest connection's received text, kept only until it holds setup-pi's join hint, and when it opened.
+    # The newest connection: when it opened, whether setup-pi's join hint was painted on its status row,
+    # and whether tmux started on it (own_window, #74). None until the page opens a connection.
     _seen: dict | None = None
-    # A tmux client draws the hint with the window, in its first frames; wait this long after the connection
-    # opened before reading a bar without it as a joined window (#74).
+    # tmux and the hint come in a connection's first frames; wait this long after it opened before judging.
     JOIN_HINT_WAIT = 3.0
 
     def __init__(self, page, frame_selector: str = "#wssh_if", prompt: str = DEFAULT_PROMPT):
@@ -521,16 +552,17 @@ class WebTerminal:
             mirror = ScreenMirror()
             self._socket, self._mirror = ws, mirror
             self._logins += 1
-            seen = self._seen = {"text": "", "opened": time.monotonic()}
+            seen = self._seen = {"opened": time.monotonic(), "hint": False, "tmux": False, "tail": ""}
 
             def received(payload):
                 self._frames.append(payload)
                 mirror.received(payload)
-                if JOIN_HINT not in seen["text"]:
-                    # Kept only until it holds the hint, and only its tail: the hint is drawn in one piece,
-                    # but a frame may end inside it.
-                    text = seen["text"] + decode_wssh_frames([payload])
-                    seen["text"] = JOIN_HINT if JOIN_HINT in ocr.strip_ansi(text) else text[-4096:]
+                if not (seen["hint"] and seen["tmux"]):
+                    screen = mirror.text()
+                    text = seen["tail"] + decode_wssh_frames([payload])
+                    seen["hint"] = seen["hint"] or hint_on_status_row(screen)
+                    seen["tmux"] = seen["tmux"] or tmux_seen(text, screen)
+                    seen["tail"] = text[-16:]  # a sign cut between two frames
 
             ws.on("framereceived", received)
             ws.on("framesent", mirror.sent)
@@ -627,6 +659,8 @@ class WebTerminal:
                 self.reconnect(timeout=max(10.0, min(120.0, remaining)))
                 self.run("true", timeout=20.0)
                 return
+            except TerminalNotOwn:
+                raise  # every reconnect is a new login onto the same window that is not its own (#74)
             except Exception as exc:  # noqa: BLE001 - a session that died while booting
                 last = f"{type(exc).__name__}: {exc}"
             if time.monotonic() >= deadline:
@@ -650,9 +684,9 @@ class WebTerminal:
         last = ""
         while True:
             self._frames.clear()
-            # Forget the old connection and its screen before the click, which
-            # closes it and may open the new one before click() returns.
-            self._socket = self._mirror = None
+            # Forget the old connection, its screen and what it showed of its window (#74) before the
+            # click, which closes it and may open the new one before click() returns.
+            self._socket = self._mirror = self._seen = None
             self.page.click("#wssh-connect")
             remaining = deadline - time.monotonic()
             try:
@@ -740,19 +774,17 @@ class WebTerminal:
             )
 
     def joined_window(self) -> str | None:
-        """Why this login's current window is not its own (see joined_window), or None. Types nothing.
+        """Why this login's current window is not its own (own_window), or None. Types nothing.
 
-        Waits up to JOIN_HINT_WAIT after the connection opened for either the hint or the bar, so that a
-        bar drawn a moment before the hint is not misread. None with no connection: nothing can be typed then.
+        Only positive evidence counts: with no connection there is nothing that is the login's own. Until
+        JOIN_HINT_WAIT after the connection opened, a missing hint may still be coming, so it waits.
         """
-        if self._seen is None:
-            return None
         seen = self._seen
-        while True:
-            reason = joined_window(seen["text"], self.text_screen())
-            if reason is None or time.monotonic() - seen["opened"] >= self.JOIN_HINT_WAIT:
-                return reason
+        if seen is None:
+            return "the page opened no terminal connection, so nothing was typed"
+        while not seen["hint"] and time.monotonic() - seen["opened"] < self.JOIN_HINT_WAIT:
             self.page.wait_for_timeout(250)
+        return own_window(seen["hint"], seen["tmux"])
 
     def ensure_own_window(self) -> None:
         """Raise TerminalNotOwn, typing nothing, unless the current window is this login's own (#74)."""

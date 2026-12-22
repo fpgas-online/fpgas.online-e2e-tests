@@ -160,6 +160,12 @@ def board_page(
     def _terminal_ready(session, ok_detail: str) -> tuple[bool, str]:
         try:
             session.terminal.wait_for_prompt(timeout=45)
+        except TerminalBusy:
+            # Text on the line of a window this login did not make is no visitor of ours to wait out (#74).
+            joined = session.terminal.joined_window()
+            if joined is not None:
+                return False, f"the web terminal {joined}"
+            raise
         except TimeoutError as exc:
             return False, f"the web terminal never reached a prompt ({exc})"
         # Before any test types: a window this login did not make is someone else's to type into (#74).

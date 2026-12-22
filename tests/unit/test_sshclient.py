@@ -322,7 +322,7 @@ PS1_BAR = _bar("[default-10:bash*" + " " * 52 + "pi3 06:50pm")
 def test_a_login_that_joined_a_window_sends_nothing_after_the_password(monkeypatch, tmp_path, typed):
     from e2e.terminal import TerminalNotOwn, WindowLeftBehind
 
-    child = _FakeChild("03:29:00 pi@pi3:~ $ " + typed + PS1_BAR)
+    child = _FakeChild("\x1b[?1049h03:29:00 pi@pi3:~ $ " + typed + PS1_BAR)
     monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
     with pytest.raises(TerminalNotOwn, match="the login joined a window that is not its own") as raised:
         sshclient.log_in_with_the_printed_command(
@@ -334,6 +334,6 @@ def test_a_login_that_joined_a_window_sends_nothing_after_the_password(monkeypat
 
 def test_leave_shell_sends_nothing_into_a_joined_window():
     child = _FakeChild("")
-    left = sshclient.leave_shell(child, "03:29:00 pi@pi3:~ $ " + PS1_BAR, timeout=0.1, bar_wait=0.1)
+    left = sshclient.leave_shell(child, "\x1b[?1049h03:29:00 pi@pi3:~ $ " + PS1_BAR, timeout=0.1, bar_wait=0.1)
     assert left.closed and left.said.startswith("has no window of its own to close: the login joined")
     assert child.sent == []

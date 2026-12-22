@@ -156,6 +156,9 @@ def _terminal(page, frames, screen, bar=None):
     term.page = page
     term._mirror = _mirror(screen, bar)
     term._logins = 1
+    # What its connection showed of its window (#74): with a bar, setup-pi's login, whose join hint came;
+    # without one, no tmux. Either is the login's own window.
+    term._seen = {"opened": 0.0, "hint": bar is not None, "tmux": bar is not None, "tail": ""}
     return term
 
 
@@ -723,8 +726,10 @@ def test_run_types_on_the_recorded_login():
 
 # -- a closed connection ------------------------------------------------------
 
-# The join hint as setup-pi's login draws it in the bar's place, from the recorded welland session (event 1).
-HINT_FRAME = b"\x1b[30m\x1b[43m\r\nShared session: everybody on this board sees this window. Leave: Ctrl-b d.\x1b[m"
+# How a setup-pi login starts on an 80x24 terminal: tmux takes the alternate screen and paints the join hint in
+# the bar's place, black on yellow, as in the recorded welland session (events 1 and 5).
+HINT_TEXT = "Shared session: everybody on this board sees this window. Leave: Ctrl-b d."
+HINT_FRAME = f"\x1b[?1049h\x1b[H\x1b[2J\x1b7\x1b[24;1H\x1b[30;43m{HINT_TEXT.ljust(80)}\x1b[0m\x1b8".encode()
 
 
 class _FakeSocket:
@@ -1158,14 +1163,14 @@ PS1_BAR = "[default-10:bash*" + " " * 52 + "pi3 06:50pm"
 
 
 def _joined(line_after_prompt=""):
-    """A connection as at ps1: a shell's prompt in an existing window, tmux's bar, and never the join hint."""
-    return [b"\x1b[H\x1b[2Jpi@pi3:~ $ " + line_after_prompt.encode(),
+    """A connection as at ps1: tmux starts, a shell's prompt in an existing window, the bar, never the hint."""
+    return [b"\x1b[?1049h\x1b[H\x1b[2Jpi@pi3:~ $ " + line_after_prompt.encode(),
             f"\x1b7\x1b[24;1H\x1b[30;42m{PS1_BAR.ljust(80)}\x1b[0m\x1b8".encode()]
 
 
 def _own():
-    """setup-pi's login: the hint in the bar's place, then a fresh window's prompt."""
-    return [b"\x1b[H\x1b[2J\x1b[24;1H" + HINT_FRAME, b"\x1b[1;1H03:26:04 pi@pi7:~ $ "]
+    """setup-pi's login: tmux starts with the hint in the bar's place, then a fresh window's prompt."""
+    return [HINT_FRAME, b"\x1b[1;1H03:26:04 pi@pi7:~ $ "]
 
 
 def _connected(frames, opened_ago=10.0):
@@ -1187,8 +1192,9 @@ def _connected(frames, opened_ago=10.0):
 
 def test_the_recorded_welland_login_is_its_own_window():
     text = decode_wssh_frames([base64.b64decode(e["b64"]) for e in EVENTS if e["dir"] == "recv"])
-    assert JOIN_HINT in text
-    assert joined_window(text, replay(EVENTS).text()) is None
+    assert JOIN_HINT in text and "\x1b[?1049h" in text
+    assert joined_window(text, 32, 119) is None  # the size the page sent
+    assert joined_window(text.replace(JOIN_HINT, "x" * len(JOIN_HINT)), 32, 119) is not None
 
 
 @pytest.mark.parametrize("typed", ["", "make"])
@@ -1196,7 +1202,7 @@ def test_a_bar_without_the_join_hint_is_a_joined_window(typed):
     page, term = _connected(_joined(typed))
     reason = term.joined_window()
     assert reason.startswith("the login joined a window that is not its own: the site's tmux does not give each")
-    assert "[default-10:bash*" in reason and "nothing was typed" in reason
+    assert "nothing was typed" in reason and "[default-10" not in reason  # the joined window's bar is not quoted
 
 
 def test_own_window_and_no_tmux_are_not_joined():
@@ -1233,3 +1239,43 @@ def test_a_joined_window_is_judged_only_after_the_hint_had_time_to_come():
     waits = []
     page.wait_for_timeout = lambda ms: waits.append(ms)
     assert term.joined_window() is not None and waits  # it waited, then judged
+
+
+@pytest.mark.parametrize("start", ["", "\x1b[>q"])
+def test_tmux_without_the_alternate_screen_is_still_tmux(start):
+    """TERM=linux has no alternate screen: tmux's query, or a status row it paints, still shows it started."""
+    frames = [(start + "pi@pi3:~ $ ").encode(), f"\x1b7\x1b[24;1H\x1b[30;42m{PS1_BAR.ljust(80)}\x1b[0m\x1b8".encode()]
+    assert _connected(frames)[1].joined_window() is not None
+
+
+def test_a_message_in_the_bars_place_is_no_evidence_of_an_own_window():
+    """A tmux message (setup-pi has visual-activity on) where the hint would be: not the hint, so not own."""
+    message = "Activity in window 3".ljust(80)
+    frames = [b"\x1b[?1049h\x1b[H\x1b[2Jpi@pi3:~ $ ", f"\x1b7\x1b[24;1H\x1b[30;43m{message}\x1b[0m\x1b8".encode()]
+    page, term = _connected(frames)
+    assert term.joined_window() is not None
+    with pytest.raises(TerminalNotOwn):
+        term.run("uptime -p", settle=0)
+    assert page.keyboard.pressed == []
+
+
+def test_the_hint_as_text_in_a_window_is_not_the_hint():
+    """Someone's `cat ~/.zprofile` shows the hint's words in the window, not on tmux's status row."""
+    frames = [b"\x1b[?1049h\x1b[H\x1b[2J" + JOIN_HINT.encode() + b"\r\npi@pi3:~ $ ",
+              f"\x1b7\x1b[24;1H\x1b[30;42m{PS1_BAR.ljust(80)}\x1b[0m\x1b8".encode()]
+    assert _connected(frames)[1].joined_window() is not None
+
+
+def test_no_connection_is_not_an_own_window():
+    page, term = _connected([])
+    term._seen = None
+    assert term.joined_window() == "the page opened no terminal connection, so nothing was typed"
+
+
+def test_a_reconnect_forgets_the_old_connections_hint():
+    page, term = _connected(_own())
+    assert term.joined_window() is None
+    page.click = lambda selector: None
+    term.wait_for_prompt = lambda timeout=60.0: None
+    term.reconnect(timeout=1.0)
+    assert term._seen is None  # the new connection must show its own hint
