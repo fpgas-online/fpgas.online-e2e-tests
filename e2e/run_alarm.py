@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from e2e import observed
-from e2e.deploy_hold import SIMULATED
+from e2e.deploy_hold import SIMULATED, SIMULATED_UNREADABLE
 from e2e.site import SITES
 
 WORKFLOW = "e2e.yml"
@@ -65,6 +65,9 @@ NOT_DUE_JOB = "When not due: nothing tested"
 # The job that names a site a deploy held, so that the run did not test it (#66). GitHub adds the site.
 HELD_JOB = "When a deploy holds a site: not tested ({site})"
 HELD_PREFIX = HELD_JOB.split(" ({site})")[0]
+# The job that fails for a site whose deploy hold could not be read, so the run did not test it (#68).
+UNREADABLE_JOB = "When a site's deploy hold cannot be read: not tested ({site})"
+UNREADABLE_PREFIX = UNREADABLE_JOB.split(" ({site})")[0]
 
 # A site that no run has tested for this long, while a deploy held it at a run in that time, has its own alarm:
 # a hold ends by itself, so one that keeps a site untested this long is a fault (#66).
@@ -86,15 +89,42 @@ OUTSIDE_OPERATOR = {
 
 # The name of a dispatched run with simulate_hold_at (e2e.yml's run-name), its display_title in the API (#66).
 SIMULATED_RUN = "e2e (SIMULATED deploy hold at {site})"
+# The same with simulate_unreadable_hold_at (#68).
+SIMULATED_UNREADABLE_RUN = "e2e (SIMULATED unreadable deploy hold at {site})"
+
+
+def _site_in_name(run: dict, pattern: str) -> str | None:
+    title = run.get("display_title") or ""
+    prefix, suffix = pattern.split("{site}")
+    if title.startswith(prefix) and title.endswith(suffix):
+        return title[len(prefix):-len(suffix)] or None
+    return None
 
 
 def simulated_at(run: dict) -> str | None:
     """The site a dispatched run simulated a deploy hold at, from its name; None for any other run."""
-    title = run.get("display_title") or ""
-    prefix, suffix = SIMULATED_RUN.split("{site}")
-    if title.startswith(prefix) and title.endswith(suffix):
-        return title[len(prefix):-len(suffix)] or None
-    return None
+    return _site_in_name(run, SIMULATED_RUN)
+
+
+def simulated_unreadable_at(run: dict) -> str | None:
+    """The site a dispatched run simulated an unreadable deploy hold at, from its name; None for any other run."""
+    return _site_in_name(run, SIMULATED_UNREADABLE_RUN)
+
+
+def unreadable_kind(job: dict, site: str, run: dict | None = None) -> tuple[str, str] | None:
+    """("real" or "simulated", the step's words) when `job` is the failed unreadable-hold job of `site` (#68).
+
+    A dispatch with simulate_unreadable_hold_at says so in the run's name and in the job's step ("<site>: SIMULATED
+    unreadable ..."); either marks it, and a simulated one is no result at that site.
+    """
+    if job.get("name") != UNREADABLE_JOB.format(site=site) or job.get("conclusion") not in FAILED:
+        return None
+    steps = [st.get("name", "") for st in job.get("steps") or []]
+    words = next((st for st in steps if st.startswith(f"{site}: ")), "no step named why")
+    named = run is not None and simulated_unreadable_at(run) == site
+    if named or words.startswith(f"{site}: {SIMULATED_UNREADABLE}"):
+        return "simulated", words
+    return "real", words
 
 
 def held_kind(job: dict, site: str, run: dict | None = None) -> str | None:
@@ -125,6 +155,8 @@ class SiteResult:
     run_url: str
     created_at: str
     why: str
+    # The site was not tested because its deploy hold could not be read (#68), not because a test failed there.
+    unreadable: bool = False
 
 
 @dataclass(frozen=True)
@@ -161,6 +193,12 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
                 if any(st.get("name") == observed.STEP and st.get("conclusion") in FAILED for st in steps):
                     why += f": {observed.MESSAGE}, every live test skipped (not a board fault; e2e.observed)"
                 return SiteResult(passed, run["id"], run["html_url"], run["created_at"], why)
+        unread = next((k for j in jobs if (k := unreadable_kind(j, site, run))), None)
+        if unread is not None:
+            kind, words = unread
+            if kind == "simulated":
+                continue  # a dispatch that showed the unreadable path: no result at this site (#68)
+            return SiteResult(False, run["id"], run["html_url"], run["created_at"], words, unreadable=True)
         unit = next((j for j in jobs if j["name"] == UNIT_JOB), None)
         if unit is not None and unit["conclusion"] in FAILED:
             why = f"the unit tests {unit['conclusion']}, so no site was tested"
@@ -171,10 +209,11 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         tested = any(
             j["conclusion"] in PASSED | FAILED
             for j in jobs
-            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB) and not j["name"].startswith(HELD_PREFIX)
+            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB)
+            and not j["name"].startswith((HELD_PREFIX, UNREADABLE_PREFIX))
         )
         if run.get("conclusion") in FAILED and not tested:
-            if simulated_at(run):
+            if simulated_at(run) or simulated_unreadable_at(run):
                 # A dispatch that simulated a hold and failed before any test: most likely the plan refused
                 # the simulation (e2e.deploy_hold.BadSimulation), a wrong input, not a site's fault (#66). It
                 # also passes over a real plan failure in such a run (another site's hold unreadable, or a
@@ -190,9 +229,21 @@ def site_alarm(site: str, result: SiteResult | None) -> Alarm:
     if result is None:
         return Alarm(title, None, "", "", "")
     note = OUTSIDE_OPERATOR.get(site)
+    if result.unreadable:
+        # Not a test that failed: the site's hold address gave no hold that can be read (#68).
+        head = (
+            f"**{site} was not tested: its deploy hold could not be read** in run {result.run_id} "
+            f"(created {result.created_at}). No test ran at {site}'s boards. {result.why}.\n\n"
+            f"A hold that cannot be read is never taken as \"not held\", so {site} is not tested until "
+            f"{site}'s /fleet/deploy-hold.json answers again. The other site was still tested."
+        )
+    else:
+        head = (
+            f"**The browser test failed at {site}** in run {result.run_id} (created {result.created_at}): "
+            f"{result.why}."
+        )
     body = (
-        f"**The browser test failed at {site}** in run {result.run_id} (created {result.created_at}): "
-        f"{result.why}.\n\n{result.run_url}\n\n"
+        f"{head}\n\n{result.run_url}\n\n"
         f"This issue closes itself when a run passes at {site} again. It is kept by "
         f"`.github/workflows/alarm.yml` (#33)."
     )
