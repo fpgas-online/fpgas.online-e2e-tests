@@ -683,3 +683,15 @@ def test_an_unreadable_hold_does_not_fire_the_untested_alarm():
     run["jobs"].append(_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: x"))
     runs, jobs_of = _runs([run, _at(1, 30, [("plan", "success"), ("shared (welland)", "success")])])
     assert untested_alarm("welland", runs, jobs_of, NOW).firing is None  # the site alarm says it, once
+
+
+def test_an_unreadable_hold_in_a_run_for_one_site_is_nothing_at_the_other():
+    """site=welland, and welland's hold could not be read: ps1 was neither tested nor failed in this run."""
+    run = _run(16, [("plan", "success"), ("unit", "skipped"), ("When not due: nothing tested", "success")],
+               event="workflow_dispatch", created="2026-12-23T05:00:00Z")
+    run["jobs"].append(_unreadable_job("welland", "welland: not tested, its deploy hold could not be read: x"))
+    run["conclusion"] = "failure"
+    older = _run(8, [("plan", "success"), ("shared (welland)", "success"), ("shared (ps1)", "success")])
+    runs, jobs_of = _runs([run, older])
+    assert site_result("ps1", runs, jobs_of).run_id == 8
+    assert site_result("welland", runs, jobs_of).run_id == 16

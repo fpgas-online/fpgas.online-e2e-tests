@@ -67,7 +67,6 @@ HELD_JOB = "When a deploy holds a site: not tested ({site})"
 HELD_PREFIX = HELD_JOB.split(" ({site})")[0]
 # The job that fails for a site whose deploy hold could not be read, so the run did not test it (#68).
 UNREADABLE_JOB = "When a site's deploy hold cannot be read: not tested ({site})"
-UNREADABLE_PREFIX = UNREADABLE_JOB.split(" ({site})")[0]
 
 # A site that no run has tested for this long, while a deploy held it at a run in that time, has its own alarm:
 # a hold ends by itself, so one that keeps a site untested this long is a fault (#66).
@@ -209,8 +208,9 @@ def site_result(site: str, runs: list[dict], jobs_of) -> SiteResult | None:
         tested = any(
             j["conclusion"] in PASSED | FAILED
             for j in jobs
-            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB)
-            and not j["name"].startswith((HELD_PREFIX, UNREADABLE_PREFIX))
+            # An unreadable-hold job counts as run: the plan worked, and that job's failure is its own site's
+            # (found above), not a failure before any test at another site (#68).
+            if j["name"] not in (PLAN_JOB, NOT_DUE_JOB) and not j["name"].startswith(HELD_PREFIX)
         )
         if run.get("conclusion") in FAILED and not tested:
             if simulated_at(run) or simulated_unreadable_at(run):
