@@ -278,8 +278,9 @@ jobs:
           echo "**Nothing observed at $SITE:** every live test skipped; see the suite step for each reason." >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Upload artefacts
-        # Only when the job failed (#83): a passing run uploads nothing.
-        if: failure()
+        # Only when the job failed, or was cancelled or stopped at its time limit, which is when a hung run's
+        # pictures and traces are needed (#83). A passing run uploads nothing.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ matrix.site }}-${{ github.run_id }}
@@ -327,8 +328,9 @@ jobs:
             --screenshot only-on-failure --video retain-on-failure --tracing retain-on-failure \
             --output test-results
       - name: Upload the report and artefacts
-        # Only when the job failed (#83): a passing run uploads nothing.
-        if: failure()
+        # Only when the job failed, or was cancelled or stopped at its time limit, which is when a hung run's
+        # pictures and traces are needed (#83). A passing run uploads nothing.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: audit-${{ matrix.site }}-${{ github.run_id }}
