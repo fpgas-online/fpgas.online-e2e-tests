@@ -9,6 +9,7 @@ import pytest
 
 from e2e import board_names
 from e2e.picker import OnDead, choose, kind, named, why_picked
+from e2e.quote import quoted
 from e2e.session import BoardSession, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
@@ -196,7 +197,7 @@ def board_page(
         try:
             leaving = session.terminal.leave()
         except Exception as exc:  # noqa: BLE001 - the page still has to be closed
-            leaving = Leaving(False, f"leaving raised {exc!r}")
+            leaving = Leaving(False, f"leaving raised {quoted(exc)}")
         print(f"[e2e] {named(session.board)}: the web terminal {leaving.said}")
         if not leaving.closed and leaving.visitor:
             # Nothing typed on a visitor's line, the only reason: setup-pi's
@@ -214,7 +215,7 @@ def _report_left_for_tidy(board, leaving: Leaving) -> None:
     when = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     line = (
         f"{named(board)}, {when}: left for setup-pi's tidy: a visitor was on the line "
-        f"({leaving.visitor!r})"
+        f"({quoted(leaving.visitor)})"
     )
     print(f"[e2e] {line}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

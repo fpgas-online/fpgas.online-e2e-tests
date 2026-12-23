@@ -193,9 +193,9 @@ REACHED = {
     "dns failure": _child(EOF_, "ssh: Could not resolve hostname welland.fpgas.online: Name or service not known\r\n"),
     "publickey only": _child(EOF_, "pi@welland.fpgas.online: Permission denied (publickey).\r\n"),
     "no matching algorithm": _child(
-        EOF_, "Unable to negotiate with 1.2.3.4 port 23722: no matching key exchange method\r\n"
+        EOF_, "Unable to negotiate with 192.0.2.4 port 23722: no matching key exchange method\r\n"
     ),
-    "closed after the banner": _child(EOF_, "Welcome\r\nConnection closed by 1.2.3.4 port 23722\r\n"),
+    "closed after the banner": _child(EOF_, "Welcome\r\nConnection closed by 192.0.2.4 port 23722\r\n"),
     "silent after some output": _child(TIMEOUT, "Welcome to the board\r\n"),
     "banner without a password": _child(
         PASSWORD_PROMPT,

@@ -21,7 +21,7 @@ REAL = (
 
 BANNER_ONLY = (
     "Linux pi2 6.12.75+rpt-rpi-v7 #1 SMP Raspbian armv7l\r\n"
-    "Last login: Sat Sep 12 14:27:38 2026 from 10.21.0.1\r\n"
+    "Last login: Sat Sep 12 14:27:38 2026 from 192.0.2.1\r\n"
 )
 
 

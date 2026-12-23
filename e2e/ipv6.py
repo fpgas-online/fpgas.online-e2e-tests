@@ -14,6 +14,7 @@ import errno
 import socket
 from urllib.parse import urlsplit
 
+from e2e.quote import masked, quoted
 from e2e.site import Site
 
 _NO_ADDRESS = (socket.EAI_NONAME, socket.EAI_NODATA)
@@ -37,14 +38,16 @@ def why_not(site: Site) -> str:
         return f"{host} has no IPv6 address, as e2e.site.IPV6_SITES says"
     address = found[0][4]
     if not site.has_ipv6:
-        raise IPv6AddressWrong(f"{host} has the IPv6 address {address[0]} now: add {site.name!r} to IPV6_SITES")
+        raise IPv6AddressWrong(
+            f"{host} has an IPv6 address ({masked(address[0])}) now: add {site.name!r} to IPV6_SITES"
+        )
     try:
         with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
             probe.connect(address)  # a datagram socket: asks for a route and sends nothing
     except OSError as exc:
         if exc.errno not in _NO_ROUTE:
             raise
-        return f"this machine has no IPv6 route to {host} ({address[0]}): {exc}"
+        return f"this machine has no IPv6 route to {host} ({masked(address[0])}): {masked(str(exc))}"
     return ""
 
 
@@ -52,5 +55,5 @@ def over_ipv6(command: str) -> str:
     """The printed ssh command with -6, as a visitor adds it; ValueError when the page's own says -4 or is no ssh."""
     words = command.split()
     if words[:1] != ["ssh"] or "-4" in words:
-        raise ValueError(f"cannot be tried over IPv6: {command!r}")
+        raise ValueError(f"cannot be tried over IPv6: {quoted(command)}")
     return command if "-6" in words else command.replace("ssh", "ssh -6", 1)

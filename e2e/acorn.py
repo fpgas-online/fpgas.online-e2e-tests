@@ -19,6 +19,7 @@ from collections.abc import Callable
 
 from e2e import loader, ocr
 from e2e.evidence import EvidenceLog
+from e2e.quote import quoted
 from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
@@ -113,15 +114,15 @@ def identify(output: str) -> tuple[bool, str]:
     )
     shown = " | ".join(_lines(output))
     if device is None:
-        return False, f"lspci did not list {SLOT}: {shown!r}"
+        return False, f"lspci did not list {SLOT}: {quoted(shown)}"
     if device != DESIGN_ID:
-        return False, f"the card runs another image ({device}, not the design's {DESIGN_ID}): {shown!r}"
+        return False, f"the card runs another image ({device}, not the design's {DESIGN_ID}): {quoted(shown)}"
     if subsystem is None:
-        return False, f"the card shows {device} but no Subsystem line, so which card it is is unknown: {shown!r}"
+        return False, f"the card shows {device} but no Subsystem line, so which card it is is unknown: {quoted(shown)}"
     if subsystem == CLE101_SUBSYSTEM:
-        return False, f"a CLE-101 ({device}, subsystem {subsystem}), not a converted CLE-215+: {shown!r}"
+        return False, f"a CLE-101 ({device}, subsystem {subsystem}), not a converted CLE-215+: {quoted(shown)}"
     if subsystem != CLE215P_SUBSYSTEM:
-        return False, f"subsystem {subsystem}, not a CLE-215+'s {CLE215P_SUBSYSTEM}: {shown!r}"
+        return False, f"subsystem {subsystem}, not a CLE-215+'s {CLE215P_SUBSYSTEM}: {quoted(shown)}"
     return True, f"a converted CLE-215+: {device}, subsystem {subsystem}"
 
 
@@ -141,7 +142,7 @@ def detach_gate(listing, listing_status: int | None, absent, absent_status: int 
     for name in ("websocket", "clipboard", "ocr_text"):
         text = getattr(listing, name)
         if text.strip():
-            problems.append(f"`{LIST}` printed {ocr.normalise(text)!r} in the {name} reading")
+            problems.append(f"`{LIST}` printed {quoted(ocr.normalise(text))} in the {name} reading")
     stream = ocr.strip_ansi(listing.raw)
     if not stream.strip():
         problems.append(f"no stream was read for `{LIST}`, so a card line cannot be ruled out")
@@ -225,13 +226,13 @@ def gpiochip0_action(gpiodetect: str, ls: str) -> tuple[str, str]:
     chip = rp1_chip(gpiodetect)
     kind, target = gpiochip0(ls)
     if chip is None:
-        return "stop", f"gpiodetect lists no pinctrl-rp1, so the header's GPIO chip is unknown: {gpiodetect!r}"
+        return "stop", f"gpiodetect lists no pinctrl-rp1, so the header's GPIO chip is unknown: {quoted(gpiodetect)}"
     if kind == "unknown":
-        return "stop", f"could not tell what /dev/gpiochip0 is from {ls!r}"
+        return "stop", f"could not tell what /dev/gpiochip0 is from {quoted(ls)}"
     if chip == 0:
         if kind == "device":
             return "ok", "gpiodetect lists gpiochip0 itself as pinctrl-rp1"
-        return "stop", f"gpiochip0 is pinctrl-rp1 but /dev/gpiochip0 is {kind} {target}: {ls!r}"
+        return "stop", f"gpiochip0 is pinctrl-rp1 but /dev/gpiochip0 is {kind} {target}: {quoted(ls)}"
     if kind == "link" and target == chip:
         return "ok", f"/dev/gpiochip0 is a link to gpiochip{chip}, pinctrl-rp1"
     seen = {"device": "another chip's device", "link": f"a link to gpiochip{target}", "missing": "missing"}[kind]
@@ -242,7 +243,7 @@ def came_back(output: str) -> tuple[bool, str]:
     """After the rescan: does `lspci -nn -s SLOT` list the design's ID again?"""
     device = _slot_id(output)
     shown = " | ".join(_lines(output)) or "nothing"
-    return device == DESIGN_ID, f"lspci shows {shown!r}"
+    return device == DESIGN_ID, f"lspci shows {quoted(shown)}"
 
 
 # -- the driver ------------------------------------------------------------------------------------------------------
@@ -343,7 +344,7 @@ def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
     evidence.ground_truth(
         f"the test linked /dev/gpiochip0 to gpiochip{chip}, pinctrl-rp1, as the page says",
         gpiochip0(uncut(again)) == ("link", chip),
-        detail=f"before: {detail}; after `{link_command(chip)}`, ls shows {ocr.normalise(uncut(again))!r}",
+        detail=f"before: {detail}; after `{link_command(chip)}`, ls shows {quoted(ocr.normalise(uncut(again)))}",
     )
 
 
@@ -381,7 +382,7 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
     evidence.ground_truth(
         "openFPGALoader programmed the FPGA (`done 1`, exit status 0)",
         loaded,
-        detail=f"{loaded_detail} ({status_detail}); output: {programming.text[-400:]!r}"
+        detail=f"{loaded_detail} ({status_detail}); output: {quoted(programming.text, tail=400)}"
         + ("" if loaded else f"; {_after_a_failed_load(terminal, evidence)}"),
     )
 
