@@ -666,3 +666,10 @@ def test_the_board_page_is_pictured_only_when_the_test_fails(pytester, body, out
     result = _nested(pytester, "None", test=_LIVE + body, **kwargs)
     result.assert_outcomes(**outcome)
     assert ("[snapshot] pi-sw2-p4" in result.stdout.str()) is pictured, result.stdout.str()
+
+
+def test_a_named_board_the_index_does_not_list_is_named_by_label(pytester):
+    """#80: board_page hands choose() the resolved machines' labels, so the failure names the machine, not a port."""
+    result = _nested(pytester, "None", wanted={"pi-sw2-p99"}, resolved={"pi-sw2-p99": "Pi 5 2 GB abc123"})
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*the machines --boards named were Pi 5 2 GB abc123 at pi-sw2-p99 when the run*"])

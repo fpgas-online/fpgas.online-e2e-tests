@@ -69,8 +69,9 @@ def _camera_rank(board: Board) -> int:
 
 
 def where(hostnames: Collection[str], described: Mapping[str, str] | None = None) -> str:
-    """Machines --boards named, each as "<label> at <hostname>" from `described` (hostname -> label, as
-    e2e.board_names.Machine.described gives it), or the bare hostname where it gives none."""
+    """Machines --boards named, each as "<description> at <hostname>", where `described` maps a hostname to what
+    e2e.board_names.Machine.described says of the machine there (its label, or "a machine with no label (serial
+    ...)"); a hostname it does not map is given bare."""
     described = described or {}
     return "; ".join(f"{described[h]} at {h}" if described.get(h) else h for h in sorted(hostnames))
 
