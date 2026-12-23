@@ -250,6 +250,11 @@ def output_dir(tmp_path): return tmp_path
 @pytest.fixture
 def boards_wanted(): return {wanted!r}
 @pytest.fixture
+def boards_resolved():
+    from e2e.board_names import Machine, Resolved
+    resolved = {{h: Machine(h, pi, (), "", False) for h, pi in {resolved!r}.items()}}
+    return Resolved(frozenset(resolved), [], resolved)
+@pytest.fixture
 def disruption_guard(): return None
 '''
 
@@ -267,6 +272,7 @@ def _nested(
     labels=None,
     test="def test_it(board_page):\n    board_page()\n",
     joined=None,
+    resolved=None,
 ):
     pytester.makeconftest(
         CONFTEST.format(
@@ -282,6 +288,7 @@ def _nested(
             left=left,
             busy_hosts=set(busy_hosts),
             joined=joined,
+            resolved=resolved or {},
         )
     )
     pytester.makepyfile(test)
@@ -470,6 +477,19 @@ def test_a_visitor_arriving_during_the_test_moves_it_to_the_next_idle_board(pyte
     result.stdout.fnmatch_lines(["*pi-sw2-p47 is in use by a visitor*", "*JOURNEY ON pi-sw2-p46*"])
 
 
+def test_the_runs_lines_about_a_board_lead_with_its_label(pytester):
+    """#62: a board the registry labels is named by its label, the hostname after it, in every [e2e] line."""
+    labels = {P47: "acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0"}
+    result = _nested(pytester, "TerminalBusy('a visitor is using the terminal: it is typing')", labels=labels)
+    result.stdout.fnmatch_lines([
+        "*picked acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47: *",
+        "*acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47 is in use by a visitor; *",
+    ])
+    result = _nested(pytester, READY, camera_live=False, cameras=NO_CAMERA_P46, labels=labels)
+    result.stdout.fnmatch_lines(["*acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47 is not "
+                                 "usable: the camera feed never went live*"])
+
+
 def test_a_visitor_on_every_board_during_the_test_skips_naming_each(pytester):
     test = (
         "from e2e.terminal import TerminalBusy\n"
@@ -496,12 +516,14 @@ def test_a_window_left_only_for_a_visitor_is_reported_not_failed_and_listed_in_t
     result.assert_outcomes(passed=1)
     result.stdout.fnmatch_lines(
         [
-            "*Pi 5 2 GB 285df3f84af242d0 (host pi-sw2-p47), 20*-*-* *:*:* UTC: left for setup-pi's tidy: "
+            "*picked Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47: *",
+            "*testing on Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47 (*",
+            "*Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47, 20*-*-* *:*:* UTC: left for setup-pi's tidy: "
             "a visitor was on the line ('sudo apt install pipx')*"
         ]
     )
     listed = summary.read_text()
-    assert listed.startswith("- Web terminal window Pi 5 2 GB 285df3f84af242d0 (host pi-sw2-p47), ")
+    assert listed.startswith("- Web terminal window Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47, ")
     assert "left for setup-pi's tidy" in listed
 
 
@@ -571,3 +593,18 @@ def test_a_visitor_arriving_on_a_named_board_during_the_test_skips_naming_it(pyt
     result.assert_outcomes(skipped=1)
     assert result.stdout.str().count("JOURNEY ON") == 1
     result.stdout.fnmatch_lines(["SKIPPED*the board named by --boards was in use*", "*a visitor came to pi-sw2-p47*"])
+
+
+def test_a_named_board_whose_label_is_no_longer_the_one_resolved_is_refused_before_its_page_opens(pytester):
+    """#62: the label read when the board is about to be tested must be the one --boards resolved at the start."""
+    labels = {P47: "Pi 5 2 GB 285df3f84af242d0"}
+    result = _nested(pytester, READY, wanted={"pi-sw2-p47"}, labels=labels,
+                     resolved={"pi-sw2-p47": "Pi 4 Model B 2 GB 10000000de0c73e5"})
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*refused: --boards named Pi 4 Model B 2 GB 10000000de0c73e5, at pi-sw2-p47 when the "
+                                 "run started; the site's registry now gives pi-sw2-p47 'Pi 5 2 GB 285df3f84af242d0'*"])
+    assert "picked" not in result.stdout.str()
+    result = _nested(pytester, READY, wanted={"pi-sw2-p47"}, labels=labels,
+                     resolved={"pi-sw2-p47": "Pi 5 2 GB 285df3f84af242d0"})
+    assert "refused: --boards named" not in result.stdout.str()  # the same machine: its page is opened
+    result.stdout.fnmatch_lines(["*picked Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47: named by --boards*"])

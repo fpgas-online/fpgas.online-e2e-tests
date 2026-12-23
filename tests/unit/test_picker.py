@@ -1,7 +1,7 @@
 import pytest
 
 from e2e.board import Board
-from e2e.picker import NoSuchBoard, OnDead, choose, kind, why_picked
+from e2e.picker import NoSuchBoard, OnDead, choose, kind, named, why_picked
 
 BOARDS = [
     Board("pi-sw2-p16", 16, "Digilent Arty A7-35T"),
@@ -114,3 +114,14 @@ def test_acorns_are_one_kind_however_the_site_writes_them():
 def test_a_board_with_a_camera_is_not_the_kind_of_one_without_or_unknown():
     assert kind(_board("Acorn", True)) != kind(_board("Acorn", False))
     assert kind(_board("Acorn", True)) != kind(_board("Acorn", None))
+
+
+def test_the_run_names_a_board_by_its_label_first_and_its_hostname_after():
+    """#62: hardware is named by its label; the hostname is where it is now."""
+    import dataclasses
+
+    labelled = dataclasses.replace(MIXED[0], label="acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20")
+    assert named(labelled) == f"acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB a01e40441f959c20 at {MIXED[0].hostname}"
+    assert why_picked(labelled, MIXED, 1).startswith(f"picked acorn-sycamore 0x0058cc8664b04854 on Pi 5 2 GB "
+                                                       f"a01e40441f959c20 at {MIXED[0].hostname}: ")
+    assert named(MIXED[0]) == MIXED[0].hostname  # no label from the registry: the hostname alone

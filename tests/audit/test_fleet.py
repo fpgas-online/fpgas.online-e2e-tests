@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from e2e import board_names
 from e2e.audit import audit_board, render_markdown, render_text, unopened_board_audit
 from e2e.session import open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
@@ -35,6 +36,7 @@ def test_every_board_at_the_site(
     page,
     site,
     boards_wanted,
+    boards_resolved,
     known_hosts,
     output_dir,
     evidence,
@@ -51,11 +53,22 @@ def test_every_board_at_the_site(
     )
     if boards_wanted:
         boards = [b for b in boards if b.hostname in boards_wanted]
-        assert boards, f"--boards {sorted(boards_wanted)} matched none of the boards the index lists"
+        assert boards, (
+            f"the machines --boards named were at {sorted(boards_wanted)} when the run started (the site's registry), "
+            "and the index lists none of them"
+        )
 
     rows = []
     print(f"\n[audit] {site.name}: {len(boards)} boards", flush=True)
     for board in boards:
+        # A board --boards named must still be the machine it named (#62): the registry is read again just before
+        # each board is opened, as the audit takes minutes per board. A refusal is that board's row, and fails it.
+        wrong = board_names.mismatch_now(boards_resolved, board.hostname, page_fetcher(page, site))
+        if wrong:
+            row = unopened_board_audit(board, RuntimeError(f"refused: {wrong}"))
+            rows.append(row)
+            print(f"[audit] {board.hostname}: {row.check('page').detail}", flush=True)
+            continue
         try:
             session = open_board(browser, browser_context_args, site, board)
         except Exception as exc:  # noqa: BLE001 - a page that will not open is this board's row, not the run's end

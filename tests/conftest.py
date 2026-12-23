@@ -7,13 +7,16 @@ from pathlib import Path
 
 import pytest
 
-from e2e import known_failures, observed
+from e2e import board_names, known_failures, observed, protection
 from e2e.audit import NEEDS_DISRUPTIVE
 from e2e.evidence import EvidenceLog
 from e2e.hold_plugin import DeployHoldPlugin
 from e2e.picker import OnDead
 from e2e.protection import DisruptionGuard, parse_boards_option, require_named_boards
 from e2e.site import Site
+
+# What --boards resolved to (e2e.board_names), set at collection.
+BOARDS_RESOLVED = pytest.StashKey[board_names.Resolved]()
 
 
 def pytest_addoption(parser):
@@ -35,7 +38,8 @@ def pytest_addoption(parser):
     parser.addoption(
         "--boards",
         default="",
-        help="run only on these boards, by hostname (comma separated): the audit audits only them, and the "
+        help="run only on these boards, by label, a board's or its Pi's (comma separated; looked up in the "
+        "site's registry when the run starts): the audit audits only them, and the "
         "shared tests choose only among them (and fail if the site lists none of them); no test opens any "
         "other board. Required with --disruptive, which never chooses its board",
     )
@@ -59,12 +63,22 @@ def pytest_collection_modifyitems(config, items):
     summary, so a skipped test is never mistaken for a passed one.
     """
     try:
-        require_named_boards(
-            bool(config.getoption("--disruptive")),
-            parse_boards_option(config.getoption("--boards")),
-        )
+        names = parse_boards_option(config.getoption("--boards"))
+        require_named_boards(bool(config.getoption("--disruptive")), names)
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
+    # --boards names hardware by its label (#62): resolved here, once, so a name that is not exactly one present
+    # machine stops the run before any test starts. The registry is read through e2e.protection.http_get.
+    resolved = board_names.Resolved(frozenset())
+    if names:
+        try:
+            base_url = Site.from_name(config.getoption("--site")).base_url
+            resolved = board_names.wanted(names, base_url, protection.http_get)
+        except (board_names.BoardNameError, ValueError) as exc:  # ValueError: an unknown --site
+            raise pytest.UsageError(str(exc)) from exc
+    for line in resolved.lines:
+        print(f"\n[e2e] {line}")
+    config.stash[BOARDS_RESOLVED] = resolved
     known_failures.apply(items, config.getoption("--site"))
     if config.getoption("--disruptive"):
         return
@@ -99,17 +113,29 @@ def disruptive(pytestconfig) -> bool:
 
 
 @pytest.fixture(scope="session")
-def boards_wanted(pytestconfig) -> set[str]:
-    try:
-        return parse_boards_option(pytestconfig.getoption("--boards"))
-    except ValueError as exc:
-        raise pytest.UsageError(str(exc)) from exc
+def boards_resolved(pytestconfig) -> board_names.Resolved:
+    """What --boards resolved to when the run started (#62): empty when it was not given."""
+    resolved = pytestconfig.stash.get(BOARDS_RESOLVED, None)
+    if resolved is None:
+        raise RuntimeError("--boards was not resolved at collection (tests/conftest.py pytest_collection_modifyitems)")
+    return resolved
 
 
 @pytest.fixture(scope="session")
-def disruption_guard(site) -> DisruptionGuard:
-    """Says whether a board may be disrupted: not a protected device, whatever hostname it has now."""
-    return DisruptionGuard(site)
+def boards_wanted(boards_resolved) -> set[str]:
+    """The hostnames where the machines named by --boards were when the run started (#62); empty: no restriction.
+
+    --boards names hardware by its label (a hostname is a switch port, and another Pi can take it); each name is
+    looked up once, at collection, and what was found is printed with the time it was read.
+    """
+    return set(boards_resolved.hostnames)
+
+
+@pytest.fixture(scope="session")
+def disruption_guard(site, boards_resolved) -> DisruptionGuard:
+    """Says whether a board may be disrupted: not a protected device, whatever hostname it has now, and, for a
+    board --boards named, still the machine (by serial) it named."""
+    return DisruptionGuard(site, pinned={h: m.serial for h, m in boards_resolved.machines.items()})
 
 
 @pytest.fixture(scope="session")

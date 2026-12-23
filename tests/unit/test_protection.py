@@ -164,6 +164,24 @@ def test_the_protected_device_is_still_refused_when_it_answers_to_another_hostna
     assert "identity is unknown" in guard.refusal(_board(old))  # the old name now names nothing
 
 
+def test_a_named_machine_is_pinned_by_serial_and_another_at_its_hostname_is_refused():
+    """Review of #62 (M2): --boards named the hardware, so a Pi plugged into its old port is not disrupted for it."""
+    before = _registered(("a", "0001", "operational"), ("b", "0002", "operational"))
+    replaced = _registered(("a", "0003", "operational"), ("c", "0001", "operational"), ("b", "0002", "operational"))
+    pinned = {"a": "0001", "b": "0002"}
+    assert DisruptionGuard(SITE, fetch=lambda _url: before, pinned=pinned).refusal(_board("a")) == ""
+    guard = DisruptionGuard(SITE, fetch=lambda _url: replaced, pinned=pinned)
+    assert guard.refusal(_board("a")) == (
+        "--boards named the machine with serial 0001 at a when the run started, and the site's registry now has "
+        "the machine with serial 0003 there; nothing disruptive is done to it"
+    )
+    assert guard.refusal(_board("b")) == ""  # still the machine named
+    gone = _registered(("a", "0001", "missing"), ("b", "0002", "operational"))
+    assert "now has no machine present there" in DisruptionGuard(SITE, fetch=lambda _url: gone,
+                                                                 pinned=pinned).refusal(_board("a"))
+    assert DisruptionGuard(SITE, fetch=lambda _url: before, pinned={"a": " 0001 "}).refusal(_board("a")) == ""
+
+
 def test_a_board_the_registry_does_not_list_is_refused_as_unknown():
     guard = DisruptionGuard(SITE, fetch=lambda _url: FLEET)
     assert "identity is unknown" in guard.refusal(_board("no-such-board"))
@@ -417,6 +435,10 @@ def output_dir(tmp_path): return tmp_path
 @pytest.fixture
 def boards_wanted(request):
     return {{n for n in request.config.getoption("--boards-for-test").split(",") if n}}
+@pytest.fixture
+def boards_resolved():
+    from e2e.board_names import Resolved
+    return Resolved(frozenset())
 @pytest.fixture
 def disruption_guard(site): return DisruptionGuard(site, fetch=lambda url: FLEET)
 

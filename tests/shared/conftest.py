@@ -7,7 +7,8 @@ import os
 
 import pytest
 
-from e2e.picker import OnDead, choose, kind, why_picked
+from e2e import board_names
+from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.session import BoardSession, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
@@ -27,6 +28,7 @@ def board_page(
     evidence,
     output_dir,
     boards_wanted,
+    boards_resolved,
     disruption_guard,
 ):
     """Factory: board_page() -> BoardSession on a live, working board.
@@ -63,13 +65,18 @@ def board_page(
         )
 
         if disruptive_test and not boards_wanted:
-            pytest.fail("a disruptive test never chooses its board: run it with --boards <hostname>", pytrace=False)
+            pytest.fail("a disruptive test never chooses its board: run it with --boards <label>", pytrace=False)
         candidates = choose(boards, seed, wanted=boards_wanted)
         problems = []
         for board in candidates:
             if board.hostname in tried or (of_kind is not None and kind(board) != of_kind):
                 continue
             tried.add(board.hostname)
+            # A board --boards named must still be the machine it named (#62): its label now against the one
+            # resolved when the run started. Before its page is opened.
+            wrong = board_names.mismatch(boards_resolved, board.hostname, board.label)
+            if wrong:
+                pytest.fail(f"refused: {wrong}", pytrace=False)
             if disruptive_test:
                 # Before the board's page is even opened, and for a board that was named explicitly too.
                 refusal = disruption_guard.refusal(board)
@@ -87,17 +94,17 @@ def board_page(
                 # nothing. The next idle board of the same kind stands in (#56);
                 # the test skips only when there is none. A terminal with no
                 # prompt at all is dead, and still lands in `problems` below.
-                busy.append(f"{board.hostname}: {exc}")
+                busy.append(f"{named(board)}: {exc}")
                 if boards_wanted:
                     # A run given its boards (--boards) tests those and no other: a stand-in would report a
                     # board fine that was never looked at. It ends with the busy board named (#56).
-                    print(f"[e2e] {board.hostname} is in use by a visitor; named by --boards, so no other stands in")
+                    print(f"[e2e] {named(board)} is in use by a visitor; named by --boards, so no other stands in")
                     break
                 of_kind = kind(board) if of_kind is None else of_kind
-                print(f"[e2e] {board.hostname} is in use by a visitor; trying the next idle board of its kind")
+                print(f"[e2e] {named(board)} is in use by a visitor; trying the next idle board of its kind")
                 continue
             if ok:
-                print(f"[e2e] testing on {board.hostname} ({board.fpga_board})")
+                print(f"[e2e] testing on {named(board)} ({board.fpga_board})")
                 if problems:
                     # --on-dead retry lets the test run on a working board so
                     # that the deep check still happens; it does not make the
@@ -109,8 +116,8 @@ def board_page(
                         detail="skipped: " + "; ".join(problems),
                     )
                 return session
-            problems.append(f"{board.hostname}: {why}")
-            print(f"[e2e] {board.hostname} is not usable: {why}")
+            problems.append(f"{named(board)}: {why}")
+            print(f"[e2e] {named(board)} is not usable: {why}")
             if on_dead is OnDead.FAIL:
                 break
         if busy and not problems:
@@ -122,14 +129,14 @@ def board_page(
 
     def next_idle(session: BoardSession, exc: TerminalBusy) -> BoardSession:
         """A visitor came to `session`'s terminal during the test: the next idle board of its kind, or a skip."""
-        busy.append(f"{session.board.hostname}: {exc}")
+        busy.append(f"{named(session.board)}: {exc}")
         if boards_wanted:
             # Pinned by --boards: never another board (see _open).
             skip_for_busy_terminal(
                 evidence,
                 TerminalBusy("the board named by --boards was in use by a visitor:\n  " + "\n  ".join(busy)),
             )
-        print(f"[e2e] {session.board.hostname} is in use by a visitor; trying the next idle board of its kind")
+        print(f"[e2e] {named(session.board)} is in use by a visitor; trying the next idle board of its kind")
         return _open(of_kind=kind(session.board))
 
     _open.next_idle = next_idle
@@ -172,7 +179,7 @@ def board_page(
         joined = session.terminal.joined_window()
         if joined is not None:
             return False, f"the web terminal {joined}"
-        print(f"[e2e] {session.board.hostname}: the web terminal is in {session.terminal.own_window_evidence()}")
+        print(f"[e2e] {named(session.board)}: the web terminal is in {session.terminal.own_window_evidence()}")
         return True, ok_detail
 
     yield _open
@@ -182,7 +189,7 @@ def board_page(
         try:
             session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
         except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
-            print(f"[e2e] no screenshot of {session.board.hostname}: {exc}")
+            print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
         # After the screenshot, so the record shows the terminal as the test left it.
         # A login that is not ended leaves its window in the board's shared tmux
         # session, on a board visitors use, until the board restarts: a failure.
@@ -190,13 +197,13 @@ def board_page(
             leaving = session.terminal.leave()
         except Exception as exc:  # noqa: BLE001 - the page still has to be closed
             leaving = Leaving(False, f"leaving raised {exc!r}")
-        print(f"[e2e] {session.board.hostname}: the web terminal {leaving.said}")
+        print(f"[e2e] {named(session.board)}: the web terminal {leaving.said}")
         if not leaving.closed and leaving.visitor:
             # Nothing typed on a visitor's line, the only reason: setup-pi's
             # tidy closes the window once they go. Never silent (#56).
             _report_left_for_tidy(session.board, leaving)
         elif not leaving.closed:
-            left_behind.append(f"{session.board.hostname}: {leaving.said}")
+            left_behind.append(f"{named(session.board)}: {leaving.said}")
         session.close()
     if left_behind:
         raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))
@@ -206,7 +213,7 @@ def _report_left_for_tidy(board, leaving: Leaving) -> None:
     """Print, and list in the job summary, a window left only because a visitor's text was on its line."""
     when = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     line = (
-        f"{board.named}, {when}: left for setup-pi's tidy: a visitor was on the line "
+        f"{named(board)}, {when}: left for setup-pi's tidy: a visitor was on the line "
         f"({leaving.visitor!r})"
     )
     print(f"[e2e] {line}")
