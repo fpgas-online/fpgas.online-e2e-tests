@@ -20,6 +20,7 @@ from pathlib import Path
 from e2e import acorn, ipv6, loader, releasefixtures
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
+from e2e.quote import quoted
 from e2e.session import BoardSession
 from e2e.sshbanner import parse_instructions
 from e2e.sshclient import SshFailed, SshNoBannerPassword, SshUnreachable, log_in_with_the_printed_command
@@ -58,30 +59,30 @@ def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     named = first.get_attribute("data-hostname", timeout=10_000)
     if named is not None:
         evidence.claim(
-            f"the page is {board.hostname}'s", named == board.hostname, detail=f"its heading carries {named!r}"
+            f"the page is {board.hostname}'s", named == board.hostname, detail=f"its heading carries {quoted(named)}"
         )
         evidence.claim(
             "the page says what FPGA board is fitted",
             heading.strip() not in ("", board.hostname),
-            detail=f"heading reads {heading!r}",
+            detail=f"heading reads {quoted(heading)}",
         )
         # "acorn-sycamore — Acorn CLE-215+" here is "acorn-sycamore Acorn CLE-215+" there
         evidence.claim(
             "the page names the board the index named",
             heading.replace("—", " ").split() == board.fpga_board.split(),
-            detail=f"heading reads {heading!r}; the index said {board.fpga_board!r}",
+            detail=f"heading reads {quoted(heading)}; the index said {quoted(board.fpga_board)}",
         )
         return
     evidence.claim(
         f"the page heading names {board.hostname}",
         board.hostname in heading,
-        detail=f"heading reads {heading!r}",
+        detail=f"heading reads {quoted(heading)}",
     )
     after_name = heading.split(board.hostname, 1)[-1].strip(" -\u2014\u2013:") if board.hostname in heading else ""
     evidence.claim(
         "the page says what FPGA board is fitted",
         bool(after_name) or bool(board.fpga_board),
-        detail=f"heading reads {heading!r}; the index said {board.fpga_board!r}",
+        detail=f"heading reads {quoted(heading)}; the index said {quoted(board.fpga_board)}",
     )
 
 
@@ -164,7 +165,7 @@ def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, tim
     evidence.ground_truth(
         "the web terminal reaches the board the page says it is",
         shown and board.hostname in hostname.lines(),
-        detail=f"{detail}; output lines {hostname.lines()!r}",
+        detail=f"{detail}; output lines {quoted(hostname.lines())}",
     )
 
     uptime = terminal.run("uptime -p")
@@ -236,7 +237,7 @@ def direct_ssh_works(session: BoardSession, evidence: EvidenceLog, known_hosts: 
         evidence.claim(
             "the printed command uses the port, user and host the page states",
             port == str(instructions.port) and words[-1] == target,
-            detail=f"command {command!r}; the page states port {instructions.port}, {target}",
+            detail=f"command {quoted(command)}; the page states port {instructions.port}, {target}",
         )
     _logs_in_to_the_board(command, session, evidence, known_hosts, timeout)
 
@@ -279,13 +280,13 @@ def _logs_in_to_the_board(
         evidence.ground_truth(f"`{command}` logs in with the banner's password", False, detail=str(exc))
         return
     evidence.ground_truth(
-        f"`{command}` logs in with the banner's password", True, detail=f"the banner read {login.banner!r}"
+        f"`{command}` logs in with the banner's password", True, detail=f"the banner read {quoted(login.banner)}"
     )
     remote = login.outputs["hostname"]
     evidence.ground_truth(
         "ssh reached the board the page said it would",
         board.hostname in remote.split(),
-        detail=f"page said {board.hostname!r}, `hostname` over ssh printed {remote!r}",
+        detail=f"page said {quoted(board.hostname)}, `hostname` over ssh printed {quoted(remote)}",
     )
 
 
@@ -295,7 +296,7 @@ def _uptime_seconds(terminal, evidence: EvidenceLog, when: str) -> float:
     evidence.ground_truth(
         f"the Pi reported its uptime {when}",
         match is not None,
-        detail=f"terminal showed {out.text!r}",
+        detail=f"terminal showed {quoted(out.text)}",
     )
     seconds = float(match.group(1))
     # Cross-check the number itself on the screen, not a full stop that any
@@ -482,7 +483,7 @@ def submit_upload(page, timeout: float = 120.0) -> str:
         if UPLOAD_DONE.match(answer):
             return answer
         if time.monotonic() >= deadline:
-            return f"no answer within {timeout:.0f}s; the page said: {answer!r}"
+            return f"no answer within {timeout:.0f}s; the page said: {quoted(answer)}"
         page.wait_for_timeout(500)
 
 
@@ -496,7 +497,7 @@ def file_is_fresh(text: str, window: int = 600) -> tuple[bool, str]:
     """
     stamps = re.findall(r"^\s*(\d{9,11})\s*$", text, re.MULTILINE)
     if len(stamps) < 2:
-        return False, f"could not read the Pi's clock and the file's mtime from {text!r}"
+        return False, f"could not read the Pi's clock and the file's mtime from {quoted(text)}"
     now, mtime = int(stamps[-2]), int(stamps[-1])
     age = now - mtime
     return 0 <= age <= window, f"the file is {age}s old by the Pi's own clock (now {now}, mtime {mtime})"
@@ -532,7 +533,7 @@ def no_bitstream_reason(board) -> str:
     """Why the upload cannot be tried on this board; used when `loadable_for` is None."""
     return (
         f"{board.hostname}: no bitstream fixture or loader command for FPGA type "
-        f"{board.fpga_type!r} (the site shows {board.fpga_board!r})"
+        f"{quoted(board.fpga_type)} (the site shows {quoted(board.fpga_board)})"
     )
 
 
@@ -600,7 +601,9 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     # it. Only an answer that reports the upload and is not an error counts.
     answer = submit_upload(page)
     evidence.claim(
-        "the upload form reports success, not an error", upload_succeeded(answer), detail=f"it showed: {answer[:400]!r}"
+        "the upload form reports success, not an error",
+        upload_succeeded(answer),
+        detail=f"it showed: {quoted(answer[:400])}",
     )
     _uploaded_file_landed(terminal, evidence, bitstream, REMOTE)
 
@@ -612,7 +615,7 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     evidence.ground_truth(
         "openFPGALoader programmed the FPGA",
         loaded_ok,
-        detail=f"{loaded_detail} ({detail}); output: {programming.text[-400:]!r}",
+        detail=f"{loaded_detail} ({detail}); output: {quoted(programming.text[-400:])}",
     )
 
     # The feed runs about a minute behind, so keep watching rather than
@@ -650,7 +653,7 @@ def acorn_upload_programs_the_board(
         evidence.claim(
             "the upload form reports success, not an error",
             upload_succeeded(answer),
-            detail=f"it showed: {answer[:400]!r}",
+            detail=f"it showed: {quoted(answer[:400])}",
         )
         remote = acorn.uploaded_path(fixture.asset)
         # Not `ls -l`: its one line repeats this long path, and the terminal takes it for the echo and cuts it.

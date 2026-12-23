@@ -34,6 +34,7 @@ from typing import NamedTuple
 from PIL import Image
 
 from e2e import cursor, ocr
+from e2e.quote import iframe_said, masked, quoted
 from e2e.screen import ScreenMirror, TextScreen
 
 # A shell prompt as it really appears: "06:25:33 pi@pi2:~/Demos/counter_test $ ".
@@ -498,12 +499,12 @@ class TerminalOutput:
             if not present
         ]
         detail = (
-            f"{needle!r} seen in all three readings"
+            f"{quoted(needle)} seen in all three readings"
             if not missing
-            else f"{needle!r} missing from: {', '.join(missing)}\n"
-            f"  websocket: {self.websocket!r}\n"
-            f"  clipboard: {self.clipboard!r}\n"
-            f"  screen:    {self.ocr_text!r}"
+            else f"{quoted(needle)} missing from: {', '.join(missing)}\n"
+            f"  websocket: {quoted(self.websocket)}\n"
+            f"  clipboard: {quoted(self.clipboard)}\n"
+            f"  screen:    {quoted(self.ocr_text)}"
         )
         return (not missing), detail
 
@@ -642,9 +643,13 @@ class WebTerminal:
             self.require_socket()  # on screen with no socket ever seen: its path moved, not a slow board (#70)
         if line.state == "busy" and not closed:
             raise TerminalBusy(self.busy_reason(line.text, screen.describe()))
-        why = "the terminal's connection is closed" if closed else f"the shell's line is {line.state} ({line.text!r})"
+        why = (
+            "the terminal's connection is closed"
+            if closed
+            else f"the shell's line is {line.state} ({quoted(line.text)})"
+        )
         raise TimeoutError(
-            f"no free shell prompt within {timeout}s; {why}; the terminal shows {self._shows(screen)!r}"
+            f"no free shell prompt within {timeout}s; {why}; the terminal shows {quoted(self._shows(screen))}"
         )
 
     def text_screen(self) -> TextScreen:
@@ -659,12 +664,12 @@ class WebTerminal:
         whole diagnosis.
         """
         if any(screen.rows):
-            return screen.describe()
+            return masked(screen.describe())
         try:
             said = self.page.frame_locator(self.frame_selector).locator("body").inner_text(timeout=2000)
         except Exception as exc:  # noqa: BLE001 - nothing to read is itself the answer
             return f"nothing: no terminal bytes, and no iframe text ({exc.__class__.__name__})"
-        return f"nothing; the iframe reads {said.strip()[:200]!r}"
+        return f"nothing; the iframe reads {iframe_said(said)}"
 
     def wait_until_usable(self, timeout: float = 300.0, settle: float = 5.0) -> None:
         """Keep reconnecting until the terminal both comes back and stays up.
@@ -747,7 +752,7 @@ class WebTerminal:
             # failed." on screen when it cannot log in, which is the whole
             # diagnosis and is otherwise thrown away.
             said = self.page.frame_locator(self.frame_selector).locator("body").inner_text(timeout=5000)
-            raise TimeoutError(f"no terminal within {timeout}s; the iframe reads {said.strip()[:200]!r}") from exc
+            raise TimeoutError(f"no terminal within {timeout}s; the iframe reads {iframe_said(said)}") from exc
         self.require_socket()
 
     def require_socket(self) -> None:
@@ -784,8 +789,8 @@ class WebTerminal:
         scheduled run, which would silence the suite, can be seen for what it is.
         """
         return (
-            f"a visitor is using the terminal: {typed!r} is on the shell's line, so nothing was typed; "
-            f"the screen reads {ocr.normalise(screen)[-300:]!r}"
+            f"a visitor is using the terminal: {quoted(typed)} is on the shell's line, so nothing was typed; "
+            f"the screen reads {quoted(ocr.normalise(screen)[-300:])}"
         )
 
     def refuse_if_busy(self) -> None:
@@ -813,14 +818,14 @@ class WebTerminal:
         if self._connection_closed():
             raise TerminalLost(
                 "nothing was typed: the terminal's connection is closed; "
-                f"the terminal still shows {self._shows(screen)!r}"
+                f"the terminal still shows {quoted(self._shows(screen))}"
             )
         if line.state == "busy":
             raise TerminalBusy(self.busy_reason(line.text, screen.describe()), typed=line.typed)
         if line.state != "free":
             raise TerminalLost(
-                f"nothing was typed: the shell's line is {line.state} ({line.text!r}); "
-                f"the terminal shows {self._shows(screen)!r}"
+                f"nothing was typed: the shell's line is {line.state} ({quoted(line.text)}); "
+                f"the terminal shows {quoted(self._shows(screen))}"
             )
 
     def joined_window(self) -> str | None:
@@ -882,7 +887,8 @@ class WebTerminal:
         raw = decode_wssh_frames(self._frames[mark:])
         if not returned:
             raise TimeoutError(
-                f"`{command}` did not return to a prompt within {timeout}s; it printed {ocr.normalise(raw)[-400:]!r}"
+                f"`{command}` did not return to a prompt within {timeout}s; "
+                f"it printed {quoted(ocr.normalise(raw)[-400:])}"
             )
         # The two screen readings are the whole viewport. Under tmux its last
         # row is the status line, under the prompt that ends the output, so the
@@ -968,7 +974,7 @@ class WebTerminal:
             self.page.wait_for_timeout(250)
         window = current_window(bar) if bar is not None else None
         if bar is not None and window is None:
-            return Leaving(False, f"typed nothing: tmux's status line shows no current window ({bar.strip()!r})")
+            return Leaving(False, f"typed nothing: tmux's status line shows no current window ({quoted(bar.strip())})")
         which = f"window {window}" if window is not None else "its shell (no tmux)"
         try:
             self._focus()
@@ -981,7 +987,7 @@ class WebTerminal:
         except TerminalLost as exc:
             return Leaving(False, f"typed nothing, so {which} stays: {exc}{earlier}")
         except Exception as exc:  # noqa: BLE001 - a page that is gone cannot be typed into
-            return Leaving(False, f"could not look at the terminal, so {which} stays: {exc!r}{earlier}")
+            return Leaving(False, f"could not look at the terminal, so {which} stays: {quoted(exc)}{earlier}")
         mark = len(self._frames)
         self.page.keyboard.type(self.LEAVE_COMMAND)
         self.page.keyboard.press("Enter")
@@ -999,14 +1005,14 @@ class WebTerminal:
             if window is not None:
                 now = text_status_row(self.text_screen())
                 if now is not None and window_closed(now, window):
-                    return Leaving(not earlier, f"closed {which}; tmux's bar now reads {now.strip()!r}{earlier}")
+                    return Leaving(not earlier, f"closed {which}; tmux's bar now reads {quoted(now.strip())}{earlier}")
             if time.monotonic() >= deadline:
                 break
             self.page.wait_for_timeout(250)
         return Leaving(
             False,
             f"typed the guarded exit, but after {wait:.0f} s {which} is still there; "
-            f"the terminal shows {self.text_screen().describe()!r}{earlier}",
+            f"the terminal shows {quoted(self.text_screen().describe())}{earlier}",
         )
 
     def _typed_by_us(self, typed: str) -> bool:
@@ -1027,7 +1033,7 @@ class WebTerminal:
         # a "0" from a tmux status repaint and call a failed command a success.
         match = re.search(r"^\s*(-?\d+)\s*$", out.text, re.MULTILINE)
         if match is None:
-            return None, f"could not read an exit status from {out.text!r}"
+            return None, f"could not read an exit status from {quoted(out.text)}"
         shown, detail = out.shows(match.group(1))
         return (int(match.group(1)) if shown else None), detail
 

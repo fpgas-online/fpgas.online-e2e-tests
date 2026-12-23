@@ -14,6 +14,7 @@ import errno
 import socket
 from urllib.parse import urlsplit
 
+from e2e.quote import quoted
 from e2e.site import Site
 
 _NO_ADDRESS = (socket.EAI_NONAME, socket.EAI_NODATA)
@@ -52,5 +53,5 @@ def over_ipv6(command: str) -> str:
     """The printed ssh command with -6, as a visitor adds it; ValueError when the page's own says -4 or is no ssh."""
     words = command.split()
     if words[:1] != ["ssh"] or "-4" in words:
-        raise ValueError(f"cannot be tried over IPv6: {command!r}")
+        raise ValueError(f"cannot be tried over IPv6: {quoted(command)}")
     return command if "-6" in words else command.replace("ssh", "ssh -6", 1)
