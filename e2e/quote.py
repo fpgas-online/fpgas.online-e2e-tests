@@ -26,11 +26,8 @@ _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d|0\d{1,2})"
 _IPV4_CORE = rf"{_OCTET}(?:\.{_OCTET}){{3}}"
 # Where an address may start: not inside a word ("std::fmt", "Class::add" are not addresses), and not inside a run
 # of hex groups joined by single colons ("MD5:ab:cd:..."). After "addr:" it may ("r" is no hex digit), and right
-# after an escape a repr writes ("\n", "\t", "\r") or an ANSI colour code, which end in a letter.
-_START = (
-    rf"(?:(?<=\\[ntr])|(?<=\x1b\[\dm)|(?<=\x1b\[\d\dm)|(?<=\x1b\[\d;\d\dm)"
-    rf"|(?<![0-9A-Za-z_])(?<!{_HEX}:))"
-)
+# after an escape a repr writes ("\n", "\t", "\r"), which ends in a letter. ANSI codes are split off first (_ANSI).
+_START = rf"(?:(?<=\\[ntr])|(?<![0-9A-Za-z_])(?<!{_HEX}:))"
 _END = rf"(?![0-9A-Za-z_])(?!:{_HEX})"
 
 # Colon or hyphen MACs (02:00:00:01:02:03) and Cisco's dotted form (0200.0001.0203). First: a MAC is also shaped
@@ -58,6 +55,10 @@ _V4_TAIL = re.compile(rf"{re.escape(MASK)}(?:\.\d{{1,3}}){{1,3}}(?!\.?\d)")
 # IPv4 with an optional port or prefix; a full stop after it ends a sentence and is not part of it.
 _IPV4 = re.compile(rf"(?<![0-9.]){_IPV4_CORE}(?::\d{{1,5}}|/\d{{1,2}})?(?!\.?\d)")
 
+# An ANSI control sequence, as the terminal sends it or as a repr writes it ("\x1b[01;32m", "\x1b[K"). It ends
+# in a letter, so the text is split on these and each piece masked by itself.
+_ANSI = re.compile(r"(\x1b\[[0-9;?]*[A-Za-z]|\\x1b\[[0-9;?]*[A-Za-z])")
+
 # The connection form WebSSH shows around its error: its field labels and buttons, none of which is a diagnosis.
 _FORM = {
     "hostname", "port", "username", "password", "private key", "passphrase",
@@ -67,9 +68,11 @@ _FORM = {
 
 def masked(text: str) -> str:
     """`text` with every IPv4, IPv6 and MAC address replaced by "<address>"."""
-    for pattern in (_MAC, _IPV6, _V4_TAIL, _IPV4):
-        text = pattern.sub(MASK, text)
-    return text
+    pieces = _ANSI.split(text)  # the codes at the odd places, kept as they are
+    for n in range(0, len(pieces), 2):
+        for pattern in (_MAC, _IPV6, _V4_TAIL, _IPV4):
+            pieces[n] = pattern.sub(MASK, pieces[n])
+    return "".join(pieces)
 
 
 def quoted(value: object, head: int | None = None, tail: int | None = None) -> str:

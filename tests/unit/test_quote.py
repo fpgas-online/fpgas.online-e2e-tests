@@ -48,6 +48,8 @@ FORM_WITH_ERROR = (
         ("2001:db8:1:2:3:4:192.0.2.1", "<address>"),
         ("Cisco 0200.0001.0203 seen", "Cisco <address> seen"),
         ("\x1b[32m2001:db8::5\x1b[0m", "\x1b[32m<address>\x1b[0m"),
+        ("\x1b[01;31m\x1b[K2001:db8::5\x1b[m\x1b[K", "\x1b[01;31m\x1b[K<address>\x1b[m\x1b[K"),
+        ("\x1b[38;5;208m02:00:00:01:02:03", "\x1b[38;5;208m<address>"),
         (
             "dnsmasq-dhcp: DHCPACK(eth1) 192.0.2.40 02:00:00:aa:bb:cc pi-sw2-p43",
             "dnsmasq-dhcp: DHCPACK(eth1) <address> <address> pi-sw2-p43",
@@ -92,6 +94,7 @@ def test_quoted_masks_before_repr_so_an_escape_does_not_hide_an_address():
     assert quoted(OSError("refused:\n2001:db8::5")) == "OSError('refused:\\n<address>')"
     assert quoted(OSError("ether\t02:00:00:01:02:03")) == "OSError('ether\\t<address>')"
     assert quoted(["from 192.0.2.1", "ok"]) == "['from <address>', 'ok']"
+    assert quoted(OSError("\x1b[01;31m2001:db8::5\x1b[0m")) == "OSError('\\x1b[01;31m<address>\\x1b[0m')"
 
 
 def test_the_iframe_quote_keeps_only_the_error_without_the_form_or_the_address():
