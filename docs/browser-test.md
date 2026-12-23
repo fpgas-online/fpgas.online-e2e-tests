@@ -56,10 +56,11 @@ A site where a deploy is in progress is not tested: the plan job reads the site'
 a held site, and its job `When a deploy holds a site: not tested (<site>)` says why, where `<site>` is the site's
 name. A hold that cannot be read is never "not held": that site is not tested, and its own job
 `When a site's deploy hold cannot be read: not tested (<site>)` fails, while the other site is tested. The alarm
-counts it at that site only, and its issue says the hold could not be read ([issue 68](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/68)). A site without the
-hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with
-the hold's text; when every test ends so, the job fails at "Nothing observed", which the alarm marks as not a board
-fault ([issue 66](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/66)).
+counts it at that site only, and its issue says the hold could not be read
+([issue 68](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/68)). A site without the hold (404, ps1
+today) is tested. A test that fails after a deploy has begun is a skip with the hold's text; when every test ends so,
+the job fails at "Nothing observed", which the alarm marks as not a board fault
+([issue 66](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/66)).
 
 Measured on 17 Dec 2026 from the Actions API, over the scheduled runs from 5 Nov to 16 Dec 2026: the median gap
 between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. The gaps over 24 hours were 25.3 and 34.8

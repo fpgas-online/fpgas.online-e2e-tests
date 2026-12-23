@@ -18,10 +18,12 @@ ROOT = Path(__file__).parents[2]
 _TAG = re.compile(r"(?<!\\)</?([A-Za-z][\w-]*)(?![\w-]*:)[^>\n]*>")
 _EMAIL = re.compile(r"<[^\s<>@]+@[^\s<>@]+>")
 # A fence: three or more backticks with no backtick after them on the line (a line like ```x``` is inline code), or
-# three or more tildes; it ends at a line of the same character, at least as long. A blockquote's "> " may lead.
-_FENCE = re.compile(r"^[ >]*(`{3,}(?![^\n]*`)|~{3,}).*?\n(?:.*?\n)*?[ >]*\1[`~]*[ \t]*$", re.MULTILINE)
-# A code span: a run of backticks and the next run of the same length, across a line break too (CommonMark).
-_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+# three or more tildes; it ends at a line of the same character, at least as long, or else at the end of the page
+# (CommonMark). A blockquote's "> " may lead.
+_FENCE = re.compile(r"^[ >]*(`{3,}(?![^\n]*`)|~{3,}).*?(?:\n(?:.*\n)*?[ >]*\1[`~]*[ \t]*$|(?:\n.*)*\Z)", re.MULTILINE)
+# A code span: a run of backticks and the next run of the same length, across a line break too, but not across a
+# blank line, which ends the paragraph (CommonMark).
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
@@ -64,6 +66,7 @@ def test_no_page_hides_text_as_a_tag(page):
         "```x``` is inline code, not a fence\nnot tested (<site>)\n```\na real fence\n```",
         "a `b\nc` <x> `d",
         "`` <x> `",
+        "a stray ` backtick\n\nnot tested (<site>)\n\nanother ` here",
     ],
 )
 def test_running_text_in_angle_brackets_is_found(text):
@@ -85,6 +88,7 @@ def test_running_text_in_angle_brackets_is_found(text):
         "escaped: \\<site>",
         "other autolinks: <ssh://example.org/> and <someone@example.org>",
         "<!-- a comment with <site> in it -->",
+        "```\na fence never closed runs to the end of the page\n<site>\n",
     ],
 )
 def test_text_shown_as_written_is_not_found(text):
