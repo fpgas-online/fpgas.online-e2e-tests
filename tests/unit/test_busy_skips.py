@@ -129,6 +129,13 @@ from e2e.picker import OnDead
 from e2e.terminal import TerminalBusy
 from tests.shared.conftest import board_page  # noqa: F401
 
+
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    setattr(item, f"rep_{{call.when}}", outcome.get_result())
+
+
 HTML = Path({index!r}).read_text()
 
 
@@ -209,7 +216,7 @@ class Session:
         self.camera = Camera(board)
 
     def snapshot(self, path):
-        pass
+        print(f"[snapshot] {{path.name}}")
 
     def close(self):
         pass
@@ -608,3 +615,35 @@ def test_a_named_board_whose_label_is_no_longer_the_one_resolved_is_refused_befo
                      resolved={"pi-sw2-p47": "Pi 5 2 GB 285df3f84af242d0"})
     assert "refused: --boards named" not in result.stdout.str()  # the same machine: its page is opened
     result.stdout.fnmatch_lines(["*picked Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47: named by --boards*"])
+
+
+# -- a picture only of a test that failed (#83) -----------------------------------------------------------------
+
+_SEEN = "    evidence.ground_truth('the board answered', True)\n"
+
+
+@pytest.mark.parametrize(
+    ("test", "pictured"),
+    [
+        ("def test_it(board_page, evidence):\n    board_page()\n" + _SEEN, False),
+        (
+            "def test_it(board_page, evidence):\n    board_page()\n" + _SEEN
+            + "    assert False, 'the clock stood still'\n",
+            True,
+        ),
+        (
+            "def test_it(board_page, evidence):\n    board_page()\n" + _SEEN
+            + "    evidence.claim('the status box said so', False)\n",
+            True,
+        ),
+        ("def test_it(board_page):\n    board_page()\n", True),  # nothing observed: the check after it fails it
+        (
+            "import pytest\n\n\n@pytest.mark.claim_only('a button')\ndef test_it(board_page):\n    board_page()\n",
+            False,
+        ),
+    ],
+    ids=["passed", "the-test-failed", "a-claim-did-not-hold", "nothing-observed", "claim-only-passed"],
+)
+def test_the_board_page_is_pictured_only_when_the_test_failed(pytester, test, pictured):
+    result = _nested(pytester, "None", test=test)
+    assert ("[snapshot] pi-sw2-p4" in result.stdout.str()) is pictured, result.stdout.str()

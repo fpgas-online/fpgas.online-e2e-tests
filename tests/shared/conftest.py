@@ -36,9 +36,9 @@ def board_page(
 
     Any board the index lists will do, and what FPGA it is comes from what the
     index shows (Board.fpga_type).
-    Every board page opened is screenshotted and closed when the test ends,
-    whatever happened: pytest-playwright only records its own context, and
-    every failure happens on ours.
+    Every board page opened is closed when the test ends, whatever happened,
+    and screenshotted first if the test failed (#83): pytest-playwright only
+    records its own context, and every failure happens on ours.
     """
     opened: list[BoardSession] = []
     tried: set[str] = set()
@@ -186,11 +186,18 @@ def board_page(
     yield _open
 
     left_behind = []
+    # A picture only of a test that failed (#83): the setup or the test itself, or the evidence check that runs
+    # after this teardown. A passing run keeps and uploads nothing.
+    failed = any(
+        getattr(request.node, f"rep_{phase}", None) is not None and getattr(request.node, f"rep_{phase}").failed
+        for phase in ("setup", "call")
+    ) or evidence.would_fail(request.node.get_closest_marker("claim_only") is not None)
     for session in opened:
-        try:
-            session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
-        except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
-            print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
+        if failed:
+            try:
+                session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
+            except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
+                print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
         # After the screenshot, so the record shows the terminal as the test left it.
         # A login that is not ended leaves its window in the board's shared tmux
         # session, on a board visitors use, until the board restarts: a failure.

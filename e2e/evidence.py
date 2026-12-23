@@ -93,6 +93,11 @@ class EvidenceLog:
     def has_ground_truth(self) -> bool:
         return any(e.kind is EvidenceKind.GROUND_TRUTH and e.passed for e in self.entries)
 
+    def would_fail(self, claim_only: bool) -> bool:
+        """Whether the check after the test (tests/conftest.py) will fail it: a claim that did not hold, or, unless
+        the test is claim_only, nothing observed outside the web application."""
+        return bool(self.failures) or not (claim_only or self.has_ground_truth)
+
     def summary(self) -> str:
         lines = []
         for e in self.entries:

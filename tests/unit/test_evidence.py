@@ -68,3 +68,14 @@ def test_a_failed_ground_truth_still_raises():
     log = EvidenceLog()
     with pytest.raises(AssertionError):
         log.ground_truth("the camera showed a live picture", False)
+
+
+def test_would_fail_says_what_the_check_after_the_test_will_say():
+    """board_page's teardown runs before that check, and keeps a picture only if the test will fail (#83)."""
+    log = EvidenceLog()
+    assert log.would_fail(claim_only=False)  # nothing observed outside the web application
+    assert not log.would_fail(claim_only=True)
+    log.ground_truth("the board answered", True)
+    assert not log.would_fail(claim_only=False)
+    log.claim("the status box said so", False)
+    assert log.would_fail(claim_only=False) and log.would_fail(claim_only=True)
