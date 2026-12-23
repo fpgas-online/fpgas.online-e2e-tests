@@ -4,11 +4,14 @@ Every address here is from the documentation ranges (192.0.2.0/24, 198.51.100.0/
 locally administered example MAC (02:00:00:...); test_no_file_carries_an_address_outside_them checks that.
 """
 
+import ipaddress
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from e2e import quote
 from e2e.quote import iframe_said, masked, quoted
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +43,9 @@ FORM_WITH_ERROR = (
         ("64:ff9b::198.51.100.1", "<address>"),
         ("ether 02:00:00:01:02:03 brd", "ether <address> brd"),
         ("02-00-00-01-02-03", "<address>"),
+        ("192.000.002.005 and 192.0.2.05", "<address> and <address>"),
+        ("OSError('refused:\\n2001:db8::5')", "OSError('refused:\\n<address>')"),
+        ("2001:db8:1:2:3:4:192.0.2.1", "<address>"),
         ("Cisco 0200.0001.0203 seen", "Cisco <address> seen"),
         ("\x1b[32m2001:db8::5\x1b[0m", "\x1b[32m<address>\x1b[0m"),
         (
@@ -66,6 +72,9 @@ def test_every_kind_of_address_is_masked(text, expected):
         "0001:01:00.0 Memory controller: Xilinx Corporation Device 7022 (Subsystem: 10ee:0007) [10ee:7022]",
         "MD5:16:27:ac:a5:76:28:2d:36:63:1b:56:4d:eb:df:a6:48",
         "deadbeef:cafe and std::vector",
+        "rust std::fmt, Class::add, Foo::bar and \"::error",
+        "load --pins 10:9:11:8 and 26:16:5:6",
+        "1:02:03:04 and a:b:c:d and aa:bb:cc:dd",
     ],
 )
 def test_text_with_no_address_is_left_as_it_is(text):
@@ -93,69 +102,97 @@ def test_the_iframe_quote_keeps_only_the_error_without_the_form_or_the_address()
     assert len(iframe_said("x" * 500)) == 202  # cut to 200 characters, then quoted
 
 
-# -- the guard: no address outside the documentation ranges in this repository's code and tests -------------------
+# -- the guard: no address outside the documentation ranges in any file of this repository ---------------------
 
-# What is allowed: the documentation ranges, loopback, the unspecified address, link-local and NAT64 prefixes, and
-# locally administered MACs (second hex digit 2, 6, A or E); a MAC is checked as a MAC, not as IPv6.
-# Hostnames (welland.fpgas.online,
-# pi-sw2-p43) are not addresses and are not looked at.
-_SCANNED = ("e2e", "tests", "fixtures/json")
-_IPV4 = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9])(?!\.\d)")
-_IPV6 = re.compile(
-    r"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{1,4}:){1,7}:?[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{1,4})*(?![0-9A-Za-z:])"
-)
-_MAC = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
-_ALLOWED_V4 = ("192.0.2.", "198.51.100.", "203.0.113.", "127.", "0.0.0.0")
+# Every file git tracks, read as text (a file that is not UTF-8, such as an image, is skipped). Addresses are found
+# with e2e.quote's own patterns. Allowed: the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24,
+# 2001:db8::/32), loopback, the unspecified address, link-local addresses whose interface id is small (fe80::1, not one
+# made from a board's MAC), the NAT64 prefix with a documentation IPv4 in it, and locally administered MACs (second
+# hex digit 2, 6, A or E). Hostnames (welland.fpgas.online, pi-sw2-p43) are not addresses and are not looked at.
+_DOCS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")]
 
 
-def _v6_allowed(text: str) -> bool:
-    low = text.lower()
-    if low.startswith(("2001:db8:", "fe80::", "64:ff9b::")) or low in ("::", "::1") or _MAC.fullmatch(low):
+def _allowed(found: str) -> bool:
+    text = found.strip("[]").split("%")[0]
+    if quote._MAC.fullmatch(found):
+        return int(re.sub("[^0-9A-Fa-f]", "", found)[1], 16) & 2 == 2
+    if text.count(":") <= 1:
+        text = re.sub(r"(?::\d+|/\d+)$", "", text)  # an IPv4 port or prefix
+    elif text.count(":") == 8 and "::" not in text:
+        text = text.rsplit(":", 1)[0]  # WebSSH's bracketless port after eight groups
+    text = re.sub(r"\]:\d+$", "", text)
+    try:
+        if ":" in text:
+            ip = ipaddress.IPv6Address(text)
+        else:
+            ip = ipaddress.IPv4Address(".".join(str(int(part)) for part in text.split(".")))
+    except ValueError:
+        return False  # address-shaped but not parseable (a port glued on, say): flag it for a person to look at
+    if ip.is_loopback or ip.is_unspecified or any(ip in net for net in _DOCS):
         return True
-    if len(re.sub("[^0-9a-f]", "", low)) < 4:
-        return True  # "1::2" is a slice, not an address
-    return low.count(":") < 2 or "::" not in low and low.count(":") < 4  # not an address (a clock, a PCI id)
+    if isinstance(ip, ipaddress.IPv6Address) and len(re.sub("[^0-9A-Fa-f]", "", text)) < 4:
+        return True  # a Python slice such as [1::2]: no address has fewer than four hex digits
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.is_link_local and int(ip) & ((1 << 64) - 1) < (1 << 16):
+            return True
+        if ip in ipaddress.ip_network("64:ff9b::/96"):
+            tail = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            return tail == ipaddress.IPv4Address(0) or any(tail in net for net in _DOCS)  # bare prefix, or a doc one
+        if ip.ipv4_mapped is not None:
+            return any(ip.ipv4_mapped in net for net in _DOCS)
+    return False
 
 
-def _real_ipv4(text: str) -> bool:
-    return all(int(part) <= 255 for part in text.split("."))
+# Address-shaped text that is not an address, by file, with why.
+_NOT_ADDRESSES = {("docs/ROADMAP.md", "6::30" + ":58"): "OCR's misreading of a clock, quoted as such"}
+
+
+def _addresses_in(text: str, rel: str = "") -> list[str]:
+    found = []
+    for kind, pattern in (("MAC", quote._MAC), ("IPv6", quote._IPV6), ("IPv4", quote._IPV4)):
+        for m in pattern.finditer(text):
+            if not _allowed(m.group()) and (rel, m.group()) not in _NOT_ADDRESSES:
+                found.append(f"{kind} {m.group()}")
+        text = pattern.sub(quote.MASK, text)
+    return found
+
+
+def _tracked_files() -> list[Path]:
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    return [ROOT / name for name in out.split("\0") if name]
 
 
 def test_no_file_carries_an_address_outside_the_documentation_ranges():
-    """A guard for next time (#79): an address copied from a log into code or a test would be public."""
-    found = []
-    for top in _SCANNED:
-        for path in sorted((ROOT / top).rglob("*")):
-            if not path.is_file() or path.suffix not in (".py", ".json", ".toml", ".txt", ".md", ".html", ".yml"):
-                continue
-            text = path.read_text(encoding="utf-8", errors="replace")
-            rel = path.relative_to(ROOT)
-            for m in _IPV4.finditer(text):
-                if _real_ipv4(m.group()) and not m.group().startswith(_ALLOWED_V4):
-                    found.append(f"{rel}: IPv4 {m.group()}")
-            for m in _IPV6.finditer(text):
-                if not _v6_allowed(m.group()):
-                    found.append(f"{rel}: IPv6 {m.group()}")
-            for m in _MAC.finditer(text):
-                if m.group()[1].lower() not in "26ae":
-                    found.append(f"{rel}: MAC {m.group()}")
+    """A guard for next time (#79): an address copied from a log into code, a fixture or a doc would be public."""
+    files, scanned, found = _tracked_files(), 0, []
+    for path in files:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, FileNotFoundError):
+            continue
+        scanned += 1
+        rel = str(path.relative_to(ROOT))
+        found += [f"{rel}: {what}" for what in _addresses_in(text, rel)]
+    # It looked at the repository: its own file, the masking module and the workflow are among what it read.
+    assert scanned > 100 and {"e2e/quote.py", "tests/unit/test_quote.py", ".github/workflows/e2e.yml"} <= {
+        str(p.relative_to(ROOT)) for p in files
+    }
     assert not found, "addresses outside the documentation ranges:\n  " + "\n  ".join(found)
-
-
-def _addresses_in(text: str) -> list[str]:
-    found = [f"IPv4 {m.group()}" for m in _IPV4.finditer(text)
-             if _real_ipv4(m.group()) and not m.group().startswith(_ALLOWED_V4)]
-    found += [f"IPv6 {m.group()}" for m in _IPV6.finditer(text) if not _v6_allowed(m.group())]
-    return found + [f"MAC {m.group()}" for m in _MAC.finditer(text) if m.group()[1].lower() not in "26ae"]
 
 
 def test_the_guard_finds_a_private_or_public_address_and_allows_the_documentation_ranges():
     # Built from parts, so this file itself passes the guard.
     private_v4, private_v6 = ".".join(["10", "9", "8", "7"]), "fd" + "00::5"
     mac = ":".join(["dc", "a6", "32", "01", "02", "03"])
-    for text in (f"to {private_v4}:22", f"pi@{private_v6}", f"ether {mac}", "from " + ".".join(["8", "8", "4", "4"])):
+    eui64 = "fe80::" + "dea6:32ff:fe01:203"
+    for text in (
+        f"to {private_v4}:22", f"pi@{private_v6}", f"ether {mac}", "from " + ".".join(["8", "8", "4", "4"]),
+        f"inet6 addr:{private_v6}/64", f"'Hostname\\n{private_v6}'", "-".join(["dc", "a6", "32", "01", "02", "03"]),
+        eui64, ".".join(["010", "000", "000", "005"]),
+    ):
         assert _addresses_in(text), text
-    allowed = "192.0.2.1 198.51.100.2 127.0.0.1 2001:db8::1 ::1 02:00:00:01:02:03 12:13:14 edges[1::2] 1.2.3"
+    allowed = ("192.0.2.1 198.51.100.2:22 127.0.0.1 2001:db8::1 [2001:db8::1]:22 ::1 fe80::1%eth0 02:00:00:01:02:03 "
+               "12:13:14 1.2.3 ::ffff:192.0.2.5 64:ff9b::198.51.100.1 --pins 10:9:11:8")
     assert _addresses_in(allowed) == []
 
 
@@ -216,12 +253,12 @@ def test_the_ssh_logins_line_is_masked_when_nothing_is_sent():
     assert FAKE_PRIVATE not in str(caught.value) and "<address>" in str(caught.value)
 
 
-def test_the_status_box_text_is_masked():
+def _status_box(text):
     from e2e.statuslog import StatusLog
 
     class Locator:
         def input_value(self):
-            return f"dnsmasq-dhcp: DHCPACK(eth1) {FAKE_PRIVATE} 02:00:00:aa:bb:cc pi-sw2-p43\n"
+            return text
 
     class Page:
         def locator(self, selector):
@@ -230,10 +267,24 @@ def test_the_status_box_text_is_masked():
         def wait_for_timeout(self, ms):
             pass
 
-    seen, detail = StatusLog(Page(), 43).wait_for_new("never", baseline="", timeout=0.01)
-    assert not seen and FAKE_PRIVATE not in detail and "02:00:00:aa:bb:cc" not in detail
-    seen, detail = StatusLog(Page(), 43).wait_for("never", timeout=0.01)
-    assert not seen and FAKE_PRIVATE not in detail
+    return StatusLog(Page(), 43)
+
+
+def test_the_status_box_text_is_masked_in_every_wait():
+    box = f"dnsmasq-dhcp: DHCPACK(eth1) {FAKE_PRIVATE} 02:00:00:aa:bb:cc pi-sw2-p43\n"
+    cases = [
+        _status_box(box).wait_for_new("never", baseline="", timeout=0.01),
+        _status_box(box).wait_for_new("DHCPACK", baseline="", timeout=0.01),
+        _status_box(box).wait_for_reset_report(baseline="", timeout=0.01),
+        _status_box(box + "reset: the power was cut and restored\n").wait_for_reset_report(baseline="", timeout=0.01),
+        _status_box(box).wait_for_poe_state(baseline="", timeout=0.01),
+        _status_box(box + "status: PoE on\n").wait_for_poe_state(baseline="", timeout=0.01),
+    ]
+    for _, detail in cases:
+        assert FAKE_PRIVATE not in detail and "02:00:00:aa:bb:cc" not in detail, detail
+        assert detail.count("<address>") == 2, detail  # the box was read, and both addresses masked
+    seen, detail = _status_box(box).wait_for("never", timeout=0.01)
+    assert not seen and FAKE_PRIVATE not in detail and "<address>" in detail
 
 
 def test_lspci_output_quoted_by_identify_is_masked():

@@ -21,31 +21,37 @@ import re
 MASK = "<address>"
 
 _HEX = "[0-9A-Fa-f]"
-_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+# An octet, also written with leading zeros: an address written that way is still one to whoever reads it.
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d|0\d{1,2})"
 _IPV4_CORE = rf"{_OCTET}(?:\.{_OCTET}){{3}}"
-# Not inside a longer run of hex digits, or of hex groups joined by single colons ("MD5:ab:cd:...", "addr:2001:db8::5"
-# is still an address after "addr:" because "r" is not a hex digit). Letters that are not hex digits, "\n" and
-# "\t" from a repr, ANSI codes and words may sit right against an address.
-_NOT_AFTER_HEX = rf"(?<!{_HEX})(?<!{_HEX}:)"
-_NOT_BEFORE_HEX = rf"(?!{_HEX})(?!:{_HEX})"
+# Where an address may start: not inside a word ("std::fmt", "Class::add" are not addresses), and not inside a run
+# of hex groups joined by single colons ("MD5:ab:cd:..."). After "addr:" it may ("r" is no hex digit), and right
+# after an escape a repr writes ("\n", "\t", "\r") or an ANSI colour code, which end in a letter.
+_START = (
+    rf"(?:(?<=\\[ntr])|(?<=\x1b\[\dm)|(?<=\x1b\[\d\dm)|(?<=\x1b\[\d;\d\dm)"
+    rf"|(?<![0-9A-Za-z_])(?<!{_HEX}:))"
+)
+_END = rf"(?![0-9A-Za-z_])(?!:{_HEX})"
 
 # Colon or hyphen MACs (02:00:00:01:02:03) and Cisco's dotted form (0200.0001.0203). First: a MAC is also shaped
 # like a short IPv6 address.
 _MAC = re.compile(
-    rf"(?<![0-9A-Fa-f:.-])(?:{_HEX}{{2}}[:-]){{5}}{_HEX}{{2}}(?![0-9A-Fa-f])(?![:-]{_HEX})"
-    rf"|(?<![0-9A-Fa-f.]){_HEX}{{4}}\.{_HEX}{{4}}\.{_HEX}{{4}}(?![0-9A-Fa-f])(?!\.{_HEX})"
+    rf"{_START}(?<![:.-])(?:{_HEX}{{2}}[:-]){{5}}{_HEX}{{2}}{_END}(?![-.]{_HEX})"
+    rf"|{_START}(?<![:.-]){_HEX}{{4}}\.{_HEX}{{4}}\.{_HEX}{{4}}{_END}(?!\.{_HEX})"
 )
-# IPv6, optionally in brackets with a port, with a zone, with an IPv4 tail (::ffff:192.0.2.1), or with WebSSH's
-# bracketless port after all eight groups. Compressed ("2001:db8::5", "::1") or 4 to 8 groups: three groups with no
-# "::" are left alone, so a clock ("12:13:14") is not taken for an address.
+# IPv6, optionally in brackets with a port, with a zone, or with WebSSH's bracketless port after all eight groups.
+# Only the forms that are addresses: eight groups; fewer with "::" ("2001:db8::5", "::1", "fe80::"); six groups or a
+# "::" form with an IPv4 tail ("::ffff:192.0.2.1"). Groups joined by single colons without "::" and fewer than eight
+# are not an address, so a clock ("12:13:14"), GPIO pins ("10:9:11:8") and "a:b:c:d" are left alone.
 _IPV6 = re.compile(
-    rf"\[?{_NOT_AFTER_HEX}"
-    rf"(?:(?:{_HEX}{{1,4}}:){{7}}{_HEX}{{1,4}}(?::\d{{1,5}})?"
+    rf"\[?{_START}"
+    rf"(?:(?:{_HEX}{{1,4}}:){{6}}{_IPV4_CORE}"
+    rf"|(?:{_HEX}{{1,4}}:){{7}}{_HEX}{{1,4}}(?::\d{{1,5}})?"
+    rf"|(?:{_HEX}{{1,4}}:){{0,6}}{_HEX}{{0,4}}::(?:{_HEX}{{1,4}}:){{0,5}}{_IPV4_CORE}"
     rf"|(?:{_HEX}{{1,4}}:){{1,7}}:{_HEX}{{1,4}}(?::{_HEX}{{1,4}}){{0,6}}"
     rf"|(?:{_HEX}{{1,4}}:){{2,7}}:"
-    rf"|::{_HEX}{{1,4}}(?::{_HEX}{{1,4}}){{0,6}}"
-    rf"|(?:{_HEX}{{1,4}}:){{3,6}}{_HEX}{{1,4}})"
-    rf"(?::?{_IPV4_CORE})?(?:%[0-9A-Za-z.]+)?{_NOT_BEFORE_HEX}(?:\](?::\d+)?)?"
+    rf"|::{_HEX}{{1,4}}(?::{_HEX}{{1,4}}){{0,6}})"
+    rf"(?:%[0-9A-Za-z.]+)?{_END}(?:\](?::\d+)?)?"
 )
 # What an IPv6 match leaves of an IPv4 tail its groups took the first octet of ("<address>.0.2.5").
 _V4_TAIL = re.compile(rf"{re.escape(MASK)}(?:\.\d{{1,3}}){{1,3}}(?!\.?\d)")
