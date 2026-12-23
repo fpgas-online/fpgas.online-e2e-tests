@@ -9,7 +9,7 @@ import pytest
 
 from e2e import board_names, known_failures, observed, protection
 from e2e.audit import NEEDS_DISRUPTIVE
-from e2e.evidence import EvidenceLog
+from e2e.evidence import EvidenceLog, checked
 from e2e.hold_plugin import DeployHoldPlugin
 from e2e.picker import OnDead
 from e2e.protection import DisruptionGuard, parse_boards_option, require_named_boards
@@ -225,9 +225,9 @@ def evidence() -> EvidenceLog:
 def _require_ground_truth(request, evidence):
     """A test may assert on the site's claims, but may not pass on them alone."""
     yield
-    if not request.node.get_closest_marker("live"):
-        return  # unit tests assert directly; only live journeys carry evidence
-    if request.node.get_closest_marker("claim_only"):
+    # Unit tests assert directly, only live journeys carry evidence, and a claim_only test is exempt. The same
+    # rule (e2e.evidence.checked) tells board_page's teardown whether this check will fail the test (#83).
+    if not request.node.get_closest_marker("live") or request.node.get_closest_marker("claim_only"):
         return
     # The ledger is printed whether the test passed or failed. A failing run is
     # the one where knowing which claims held and which did not matters most,
@@ -238,10 +238,8 @@ def _require_ground_truth(request, evidence):
     # Do not pile a second error on top of a real one. A setup error leaves no
     # rep_call at all, so both phases have to be checked or the true traceback
     # gets buried under "passed without observing anything".
-    for phase in ("rep_setup", "rep_call"):
-        report = getattr(request.node, phase, None)
-        if report is not None and not report.passed:
-            return
+    if not checked(request.node):
+        return
     # Claims are recorded rather than raised as they happen, so that a test
     # always gets as far as observing reality. They still have to hold: a
     # status box that never said what it should is a real finding, it is just

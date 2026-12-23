@@ -8,6 +8,7 @@ import os
 import pytest
 
 from e2e import board_names
+from e2e.evidence import will_fail
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.quote import quoted
 from e2e.session import BoardSession, open_board
@@ -186,18 +187,19 @@ def board_page(
     yield _open
 
     left_behind = []
-    # A picture only of a test that failed (#83): the setup or the test itself, or the evidence check that runs
-    # after this teardown. A passing run keeps and uploads nothing.
-    failed = any(
-        getattr(request.node, f"rep_{phase}", None) is not None and getattr(request.node, f"rep_{phase}").failed
-        for phase in ("setup", "call")
-    ) or evidence.would_fail(request.node.get_closest_marker("claim_only") is not None)
+    # A picture only of a test that failed (#83): its setup or call, or the evidence check that runs after this
+    # teardown; or, below, a window this teardown finds left behind. A skip or a passing run keeps nothing.
+    failed = will_fail(request.node, evidence)
+
+    def picture(session):
+        try:
+            session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
+        except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
+            print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
+
     for session in opened:
         if failed:
-            try:
-                session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
-            except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
-                print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
+            picture(session)
         # After the screenshot, so the record shows the terminal as the test left it.
         # A login that is not ended leaves its window in the board's shared tmux
         # session, on a board visitors use, until the board restarts: a failure.
@@ -212,6 +214,8 @@ def board_page(
             _report_left_for_tidy(session.board, leaving)
         elif not leaving.closed:
             left_behind.append(f"{named(session.board)}: {leaving.said}")
+            if not failed:
+                picture(session)  # the error raised below fails the test: the picture shows the window left
         session.close()
     if left_behind:
         raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))
