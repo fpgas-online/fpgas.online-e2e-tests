@@ -23,7 +23,7 @@ MASK = "<address>"
 _HEX = "[0-9A-Fa-f]"
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 _IPV4_CORE = rf"{_OCTET}(?:\.{_OCTET}){{3}}"
-# Not inside a longer run of hex digits, or of hex groups joined by single colons ("MD5:ab:cd:...", "addr:fd00::5"
+# Not inside a longer run of hex digits, or of hex groups joined by single colons ("MD5:ab:cd:...", "addr:2001:db8::5"
 # is still an address after "addr:" because "r" is not a hex digit). Letters that are not hex digits, "\n" and
 # "\t" from a repr, ANSI codes and words may sit right against an address.
 _NOT_AFTER_HEX = rf"(?<!{_HEX})(?<!{_HEX}:)"
