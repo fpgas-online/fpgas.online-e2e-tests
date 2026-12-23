@@ -73,7 +73,7 @@ A7-35T, 6 Sqrl Acorn CLE-215+, 4 TT FPGA emulation); PS1 has 9.
 
 **The web terminal is [WebSSH](https://github.com/huashengdun/webssh)** at
 `/wssh/`, embedded in an iframe whose URL carries the connection details:
-`?hostname=10.21.2.16&username=pi&title=pi-sw2-p16&password=<PI_PW>` (base64,
+`?hostname=192.0.2.18&username=pi&title=pi-sw2-p16&password=<PI_PW>` (base64,
 which WebSSH's client decodes with `atob`). It needs no credentials from us:
 the page supplies them.
 
