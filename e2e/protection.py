@@ -24,6 +24,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 from e2e.board import Board
+from e2e.picker import named
 from e2e.site import Site
 
 PROTECTED_FILE = Path(__file__).with_name("protected_boards.toml")
@@ -129,18 +130,23 @@ def read_registry(
     return parse_registry(text, protected)
 
 
+def _was(board: Board) -> str:
+    """", where <label> was" for a board the registry gave a label when the index was read; "" for one it did not."""
+    return f", where {board.label} was" if board.label else ""
+
+
 def disruption_refusal(board: Board, registry: dict[str, str], protected: dict[str, ProtectedBoard]) -> str:
     """Why `board` must not be disrupted, or "" if it may be."""
     serial = registry.get(board.hostname)
     if serial is None:
         return (
-            f"the site's registry has no machine present at {board.hostname}, so its identity is unknown "
+            f"the site's registry has no machine present at {board.hostname}{_was(board)}, so its identity is unknown "
             "and nothing disruptive is done to it"
         )
     entry = protected.get(serial)
     if entry is not None:
         return (
-            f"{board.hostname} is the protected device {entry.label}: {entry.reason}; "
+            f"{named(board)} is the protected device {entry.label}: {entry.reason}; "
             "nothing disruptive is done to it"
         )
     return ""
@@ -188,13 +194,14 @@ class DisruptionGuard:
         try:
             registry = read_registry(self.site, self.fetch, self.protected)
         except RegistryError as exc:
-            return f"{exc}, so the identity of {board.hostname} is unknown and nothing disruptive is done to it"
+            return f"{exc}, so the identity of {named(board)} is unknown and nothing disruptive is done to it"
         want = self.pinned.get(board.hostname)
         if want is not None and registry.get(board.hostname) != want:
             now = registry.get(board.hostname)
             there = f"the machine with serial {now}" if now else "no machine present"
             return (
-                f"--boards named the machine with serial {want or '(none given)'} at {board.hostname} when the run "
-                f"started, and the site's registry now has {there} there; nothing disruptive is done to it"
+                f"--boards named the machine with serial {want or '(none given)'} at {board.hostname}{_was(board)} "
+                f"when the run started, and the site's registry now has {there} there; nothing disruptive is done "
+                "to it"
             )
         return disruption_refusal(board, registry, self.protected)

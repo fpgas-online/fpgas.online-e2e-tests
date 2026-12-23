@@ -20,6 +20,7 @@ from pathlib import Path
 from e2e import acorn, ipv6, loader, releasefixtures
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
+from e2e.picker import named
 from e2e.quote import quoted
 from e2e.session import BoardSession
 from e2e.sshbanner import parse_instructions
@@ -96,14 +97,14 @@ def camera_is_live(session: BoardSession, evidence: EvidenceLog, timeout: float 
     if board.has_camera is False:
         # Nothing to watch, and nothing to fail: the other steps stand on their own.
         evidence.claim(
-            f"{board.hostname}: {NO_CAMERA}",
+            f"{named(board)}: {NO_CAMERA}",
             True,
             detail="the fleet registry lists no camera for it, so the camera step is not run",
         )
         return
     live, detail = camera.check_live_with_recovery(timeout=timeout)
     evidence.ground_truth(
-        f"{board.hostname}'s camera is showing a live picture",
+        f"{named(board)}'s camera is showing a live picture",
         live,
         # player_state() is DOM internals, which no user sees. It belongs in
         # the detail of a failure, not in the record of what proved a pass.
@@ -355,7 +356,7 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         session.status,
         session.terminal,
     )
-    name = board.hostname
+    name = named(board)
 
     live, detail = camera.check_live(timeout=60)
     evidence.ground_truth(f"{name}'s camera feed is live before the reset", live, detail=detail)
@@ -532,7 +533,7 @@ def can_upload(board) -> bool:
 def no_bitstream_reason(board) -> str:
     """Why the upload cannot be tried on this board; used when `loadable_for` is None."""
     return (
-        f"{board.hostname}: no bitstream fixture or loader command for FPGA type "
+        f"{named(board)}: no bitstream fixture or loader command for FPGA type "
         f"{quoted(board.fpga_type)} (the site shows {quoted(board.fpga_board)})"
     )
 

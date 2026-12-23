@@ -24,7 +24,7 @@ class _Session:
 
 def _audit(monkeypatch, tmp_path, outcomes):
     """Run the audit over one board per outcome: "ok", "fail" or "raise". Returns the boards pictured."""
-    boards = [SimpleNamespace(hostname=f"pi-sw2-p4{n}") for n in range(len(outcomes))]
+    boards = [SimpleNamespace(hostname=f"pi-sw2-p4{n}", label=None) for n in range(len(outcomes))]
     by_host = dict(zip((b.hostname for b in boards), outcomes, strict=True))
     pictured: list[str] = []
 

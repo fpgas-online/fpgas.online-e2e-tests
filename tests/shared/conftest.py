@@ -63,12 +63,14 @@ def board_page(
         evidence.claim(
             "the index page lists at least one board",
             bool(boards),
-            detail=f"listed: {[(b.hostname, b.fpga_board) for b in boards]}",
+            detail=f"listed: {[(named(b), b.fpga_board) for b in boards]}",
         )
 
         if disruptive_test and not boards_wanted:
             pytest.fail("a disruptive test never chooses its board: run it with --boards <label>", pytrace=False)
-        candidates = choose(boards, seed, wanted=boards_wanted)
+        candidates = choose(
+            boards, seed, wanted=boards_wanted, described={h: m.described for h, m in boards_resolved.machines.items()}
+        )
         problems = []
         for board in candidates:
             if board.hostname in tried or (of_kind is not None and kind(board) != of_kind):

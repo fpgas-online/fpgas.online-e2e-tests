@@ -24,6 +24,7 @@ import pytest
 
 from e2e import board_names
 from e2e.audit import audit_board, render_markdown, render_text, unopened_board_audit
+from e2e.picker import named, where
 from e2e.session import open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 
@@ -49,13 +50,15 @@ def test_every_board_at_the_site(
     evidence.claim(
         "the index page lists at least one board",
         True,
-        detail=f"listed: {[b.hostname for b in boards]}",
+        detail=f"listed: {[named(b) for b in boards]}",
     )
     if boards_wanted:
-        boards = [b for b in boards if b.hostname in boards_wanted]
+        listed, boards = boards, [b for b in boards if b.hostname in boards_wanted]
         assert boards, (
-            f"the machines --boards named were at {sorted(boards_wanted)} when the run started (the site's registry), "
-            "and the index lists none of them"
+            f"the machines --boards named were "
+            f"{where(boards_wanted, {h: m.described for h, m in boards_resolved.machines.items()})} when the run "
+            f"started (the site's registry), and the index lists none of them (it lists "
+            f"{'; '.join(sorted(map(named, listed)))})"
         )
 
     rows = []
@@ -67,14 +70,14 @@ def test_every_board_at_the_site(
         if wrong:
             row = unopened_board_audit(board, RuntimeError(f"refused: {wrong}"))
             rows.append(row)
-            print(f"[audit] {board.hostname}: {row.check('page').detail}", flush=True)
+            print(f"[audit] {named(board)}: {row.check('page').detail}", flush=True)
             continue
         try:
             session = open_board(browser, browser_context_args, site, board)
         except Exception as exc:  # noqa: BLE001 - a page that will not open is this board's row, not the run's end
             row = unopened_board_audit(board, exc)
             rows.append(row)
-            print(f"[audit] {board.hostname}: {row.check('page').detail}", flush=True)
+            print(f"[audit] {named(board)}: {row.check('page').detail}", flush=True)
             continue
         row = None
         try:
@@ -87,11 +90,11 @@ def test_every_board_at_the_site(
                 try:
                     session.snapshot(output_dir / f"audit-{site.name}" / f"{board.hostname}.png")
                 except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
-                    print(f"[audit] no screenshot of {board.hostname}: {exc}")
+                    print(f"[audit] no screenshot of {named(board)}: {exc}")
             session.close()
         rows.append(row)
         cells = "  ".join(f"{c.name}={c.timed}" for c in row.checks)
-        print(f"[audit] {board.hostname}: {cells}", flush=True)
+        print(f"[audit] {named(board)}: {cells}", flush=True)
 
     table = render_text(site.name, rows)
     print(f"\n{table}\n", flush=True)
