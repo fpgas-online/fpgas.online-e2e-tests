@@ -20,6 +20,7 @@ from pathlib import Path
 import pexpect
 
 from e2e import ocr
+from e2e.quote import quoted
 from e2e.screen import ScreenMirror, TextScreen
 from e2e.sshbanner import password_from_banner
 from e2e.terminal import (
@@ -128,13 +129,13 @@ def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float =
             bar = text_status_row(screen_of(transcript))
         window = current_window(bar) if bar is not None else None
         if bar is not None and window is None:
-            return Leaving(False, f"sent nothing: tmux's status line shows no current window ({bar.strip()!r})")
+            return Leaving(False, f"sent nothing: tmux's status line shows no current window ({quoted(bar.strip())})")
         which = f"window {window}" if window is not None else "its shell (no tmux)"
         screen = screen_of(transcript)
         line = read_text_screen(screen)
         if line.state != "free":
             return Leaving(
-                False, f"sent nothing, so {which} stays: the shell's line is {line.state} ({screen.describe()!r})"
+                False, f"sent nothing, so {which} stays: the shell's line is {line.state} ({quoted(screen.describe())})"
             )
         mark = len(transcript)
         child.sendline(WebTerminal.LEAVE_COMMAND)
@@ -151,23 +152,23 @@ def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float =
             if window is not None:
                 now = text_status_row(screen_of(transcript))
                 if now is not None and window_closed(now, window):
-                    return Leaving(True, f"closed {which}; tmux's bar now reads {now.strip()!r}")
+                    return Leaving(True, f"closed {which}; tmux's bar now reads {quoted(now.strip())}")
         if not child.isalive():
             return Leaving(True, f"exited {which}; the connection closed")
         return Leaving(
             False,
             f"sent the guarded exit, but after {timeout:.0f} s {which} is still there; "
-            f"the terminal shows {screen_of(transcript).describe()!r}",
+            f"the terminal shows {quoted(screen_of(transcript).describe())}",
         )
     except Exception as exc:  # noqa: BLE001 - reported to the caller, which fails on it
-        return Leaving(False, f"could not leave the shell: {exc!r}")
+        return Leaving(False, f"could not leave the shell: {quoted(exc)}")
 
 
 def printed_command_argv(command: str) -> list[str]:
     """The argv for the command exactly as the page prints it."""
     command = command.strip()
     if not _PRINTED_COMMAND.match(command):
-        raise ValueError(f"not an ssh command a page would print: {command!r}")
+        raise ValueError(f"not an ssh command a page would print: {quoted(command)}")
     return shlex.split(command)
 
 
@@ -200,8 +201,8 @@ def refuse_if_line_busy(screen: TextScreen) -> None:
         raise TerminalBusy(WebTerminal.busy_reason(line.text, screen.describe()))
     if line.state in ("broken", "unknown"):
         raise TerminalLost(
-            f"nothing was sent: the shell's line is {line.state} ({line.text!r}); "
-            f"the login shows {screen.describe()!r}"
+            f"nothing was sent: the shell's line is {line.state} ({quoted(line.text)}); "
+            f"the login shows {quoted(screen.describe())}"
         )
 
 
@@ -266,17 +267,17 @@ def log_in_with_the_printed_command(
         printed = ocr.normalise(transcript)
         if which == 3:
             if not printed:
-                raise SshUnreachable(f"{command!r} printed nothing at all within {timeout}s")
-            raise SshFailed(f"{command!r} printed nothing more within {timeout}s; so far: {printed!r}")
+                raise SshUnreachable(f"{quoted(command)} printed nothing at all within {timeout}s")
+            raise SshFailed(f"{quoted(command)} printed nothing more within {timeout}s; so far: {quoted(printed)}")
         if which == 2:
             if _UNREACHABLE.search(printed):
-                raise SshUnreachable(f"{command!r} could not reach the port; it printed {printed!r}")
-            raise SshFailed(f"{command!r} exited before asking for a password; it printed {printed!r}")
+                raise SshUnreachable(f"{quoted(command)} could not reach the port; it printed {quoted(printed)}")
+            raise SshFailed(f"{quoted(command)} exited before asking for a password; it printed {quoted(printed)}")
 
         banner = banner_from(transcript)
         password = password_from_banner(banner)
         if password is None:
-            raise SshNoBannerPassword(f"the login banner does not contain a password; it read {banner!r}")
+            raise SshNoBannerPassword(f"the login banner does not contain a password; it read {quoted(banner)}")
         child.sendline(password)
 
         # Until a prompt line is on the screen, free or not: the screen, not the
@@ -295,7 +296,7 @@ def log_in_with_the_printed_command(
         if read_text_screen(screen_of(transcript)).state != "free":
             raise SshFailed(
                 "no shell prompt after typing the banner's password; "
-                f"the login shows {screen_of(transcript).describe()!r}"
+                f"the login shows {quoted(screen_of(transcript).describe())}"
             )
 
         outputs: dict[str, str] = {}

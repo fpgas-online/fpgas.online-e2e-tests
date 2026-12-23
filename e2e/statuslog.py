@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 import time
 
+from e2e.quote import masked, quoted
+
 # What the page writes (fpgas.online-site pistat static/dcws.js, show_poe_result):
 # "<time>: <what>: PoE <state>" with <what> "status" after "Check PoE" and
 # "reset" after Reset; after Reset the state is "<a> then <b>". The status
@@ -56,9 +58,9 @@ class StatusLog:
             current = self.text()
             added = current[len(baseline):] if current.startswith(baseline) else current
             if needle.lower() in added.lower():
-                return True, f"after the click the box said: {added.strip()!r}"
+                return True, f"after the click the box said: {quoted(added.strip())}"
             self.page.wait_for_timeout(500)
-        return False, f"{needle!r} never appeared after the click; the box added: {added.strip()!r}"
+        return False, f"{needle!r} never appeared after the click; the box added: {quoted(added.strip())}"
 
     def wait_for_reset_report(self, baseline: str, timeout: float = 30.0) -> tuple[bool, str]:
         """Wait for a RESET_REPORT to be added after `baseline`: the port was switched."""
@@ -68,9 +70,9 @@ class StatusLog:
             current = self.text()
             added = current[len(baseline) :] if current.startswith(baseline) else current
             if RESET_REPORT.search(added):
-                return True, f"after the click the box said: {added.strip()!r}"
+                return True, f"after the click the box said: {quoted(added.strip())}"
             if time.monotonic() >= deadline:
-                return False, f"no report of a reset appeared after the click; the box added: {added.strip()!r}"
+                return False, f"no report of a reset appeared after the click; the box added: {quoted(added.strip())}"
             self.page.wait_for_timeout(500)
 
     def wait_for_poe_state(self, baseline: str, timeout: float = 30.0) -> tuple[str, str]:
@@ -93,11 +95,11 @@ class StatusLog:
             added = current[len(baseline) :] if current.startswith(baseline) else current
             state = self.poe_state(since=baseline)
             if state:
-                return state, f"after the click the box said: {added.strip()!r}"
+                return state, f"after the click the box said: {quoted(added.strip())}"
             if time.monotonic() >= deadline:
                 break
             self.page.wait_for_timeout(500)
-        return "", f"no 'PoE on' or 'PoE off' appeared after the click; the box added: {added.strip()!r}"
+        return "", f"no 'PoE on' or 'PoE off' appeared after the click; the box added: {quoted(added.strip())}"
 
     def poe_state(self, since: str = "") -> str:
         """The last PoE state the box reported: "on", "off", or "" if it never said.
@@ -124,4 +126,4 @@ class StatusLog:
                 return True, f"{needle!r} appeared in the status box"
             self.page.wait_for_timeout(500)
         tail = "\n".join(seen.splitlines()[-8:])
-        return False, f"{needle!r} never appeared within {timeout}s; box ended:\n{tail}"
+        return False, f"{needle!r} never appeared within {timeout}s; box ended:\n{masked(tail)}"

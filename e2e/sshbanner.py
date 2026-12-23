@@ -11,6 +11,8 @@ import dataclasses
 import re
 from collections.abc import Iterable
 
+from e2e.quote import quoted
+
 _DETAILS = re.compile(
     r"user:\s*(?P<user>\S+?),\s*host:\s*(?P<host>[\w.-]+),\s*port\s*(?P<port>\d+)",
     re.IGNORECASE,
@@ -60,7 +62,7 @@ def parse_instructions(page_text: str, blocks: Iterable[str] = ()) -> SshInstruc
     blocks = list(blocks)
     command = command_from_blocks(blocks)
     if not command and blocks:
-        raise ValueError(f"none of the page's {len(blocks)} command blocks is an ssh command: {blocks!r}")
+        raise ValueError(f"none of the page's {len(blocks)} command blocks is an ssh command: {quoted(blocks)}")
     if not command:
         found = _SSH_COMMAND.search(page_text)
         command = found.group(0) if found else ""

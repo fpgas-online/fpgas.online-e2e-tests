@@ -61,7 +61,7 @@ HINT = _bar("Shared session: everybody on this board sees this window. Leave: Ct
 def test_an_empty_prompt_line_after_login_is_free():
     from e2e.sshclient import refuse_if_line_busy, screen_of
 
-    refuse_if_line_busy(screen_of("Last login: Sat Sep 12 from 10.21.0.1\r\n06:25:33 pi@pi2:~/Demos $ " + BAR))
+    refuse_if_line_busy(screen_of("Last login: Sat Sep 12 from 192.0.2.1\r\n06:25:33 pi@pi2:~/Demos $ " + BAR))
 
 
 def test_a_half_typed_command_after_login_is_refused_before_anything_is_sent():

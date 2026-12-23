@@ -10,6 +10,7 @@ from collections.abc import Callable
 from bs4 import BeautifulSoup
 
 from e2e.board import Board
+from e2e.quote import quoted
 from e2e.sites import IPV6_SITES, SITES  # noqa: F401 - re-exported: e2e.site.SITES is read elsewhere
 
 # welland's card is headed with the board's own name ("acorn-sycamore") and carries its
@@ -69,7 +70,7 @@ def parse_boards(html: str) -> list[Board]:
         if named is not None:
             hostname = named["data-hostname"]
             if link["href"] != f"{hostname}.html":
-                raise ValueError(f"the card for {hostname!r} links {link['href']!r}")
+                raise ValueError(f"the card for {hostname!r} links {quoted(link['href'])}")
             kind = card.find("p", class_="type")
             fpga = " ".join(e.get_text(" ", strip=True) for e in (heading, kind) if e is not None)
         else:

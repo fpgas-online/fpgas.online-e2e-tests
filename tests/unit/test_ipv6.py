@@ -60,7 +60,7 @@ def test_only_what_says_nothing_of_the_site_is_a_reason_to_skip(network):
     network(FOUND)
     assert ipv6.why_not(WELLAND) == ""
     network(FOUND, no_route=OSError(errno.ENETUNREACH, "Network is unreachable"))
-    assert "this machine has no IPv6 route to welland.fpgas.online (2001:db8::1)" in ipv6.why_not(WELLAND)
+    assert "this machine has no IPv6 route to welland.fpgas.online (<address>)" in ipv6.why_not(WELLAND)
     network(FOUND, no_socket=OSError(errno.EAFNOSUPPORT, "Address family not supported"))
     assert "this machine has no IPv6 route" in ipv6.why_not(WELLAND), "IPv6 switched off in the kernel"
     for code in (socket.EAI_NONAME, socket.EAI_NODATA):
