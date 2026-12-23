@@ -135,6 +135,11 @@ def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] |
     `apart` names lines never to go on with, whatever their length or row: tmux's bar (e2e.terminal passes its
     test). The bar spans the width, so by length it "ends" at column 1 of a row, and a cursor coming back to
     column 2 or 3 would otherwise put the rest of an answer or an echo onto it, to be dropped with it.
+    Once a line `apart` names has been seen on a row, every line tmux places at the start of that row is apart
+    too, whatever it says (#59): a tmux message in the bar's place (`ESC[24;1H<text>ESC[K`) is only as long as
+    its text, and a cursor coming back just past its end would otherwise put the rest of an echo onto it. Only
+    a line placed there counts, not one whose row was counted from line feeds: that count does not follow
+    tmux's scrolling, so an echo can be counted onto the bar's row while it is really above it.
 
     This is not a screen: what a row overwrites is appended, never put in its place. It is enough to keep what
     one row shows on one line, which is what reading an echo and an answer needs.
@@ -142,6 +147,7 @@ def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] |
     lines: list[list[str]] = [[]]
     rows: list[int | None] = [None]
     touched: list[int] = [0]
+    placed: list[bool] = [False]  # opened by the cursor at the start of a row, not by a line feed
     clock = 0
     current = 0
 
@@ -152,13 +158,17 @@ def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] |
             lines[current].append(piece)
             touched[current] = clock
 
-    def open_line(at: int, row: int | None) -> int:
+    def open_line(at: int, row: int | None, by_cursor: bool = False) -> int:
         nonlocal clock
         clock += 1
         lines.insert(at, [])
         rows.insert(at, row)
         touched.insert(at, clock)
+        placed.insert(at, by_cursor)
         return at
+
+    def kept_apart(i: int, bar_rows: set[int]) -> bool:
+        return apart is not None and (apart("".join(lines[i])) or (placed[i] and rows[i] in bar_rows))
 
     position = 0
     for match in _LINE_TOKEN.finditer(text):
@@ -173,9 +183,12 @@ def as_lines(text: str, width: int | None = None, apart: Callable[[str], bool] |
         else:
             row, column = int(match.group(1) or 1), int(match.group(2) or 1)
             if column == 1:
-                current = open_line(len(lines), row)
+                current = open_line(len(lines), row, by_cursor=True)
                 continue
-            open_ = [i for i, line in enumerate(lines) if apart is None or not apart("".join(line))]
+            bar_rows = set()
+            if apart is not None:
+                bar_rows = {r for i, r in enumerate(rows) if r is not None and apart("".join(lines[i]))}
+            open_ = [i for i in range(len(lines)) if not kept_apart(i, bar_rows)]
             short = {i: _blanks_to(len("".join(lines[i])), column, width) for i in open_}
             ends_there = [i for i, gap in short.items() if gap is not None]
             on_row = [i for i in open_ if rows[i] == row]

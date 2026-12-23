@@ -395,6 +395,12 @@ def _is_status_bar(line: str) -> bool:
     return _status_windows(line.strip()) is not None
 
 
+def _tmuxs_own_row(line: str) -> bool:
+    """A line tmux paints, never output: its bar, or setup-pi's join hint in the bar's place (#59). The hint comes
+    in the first 15 s of a login, before tmux has painted a bar on this connection, so it is known by its text."""
+    return _is_status_bar(line) or JOIN_HINT in line
+
+
 def _bar_width(text: str) -> int | None:
     """The terminal's width, from tmux's bar in the stream (it spans the whole width), or None when there is none."""
     widths = [len(line.rstrip("\r")) for line in ocr.as_lines(text).split("\n") if _is_status_bar(line)]
@@ -431,7 +437,7 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
     An echo that wraps is joined over at most _ECHO_ROWS rows, and only when the rows after the first are exactly
     the rest of the command: a likeness over a join would take `echo $?` and its answer `0` for an echo.
     """
-    body = ocr.as_lines(text, _bar_width(text), apart=_is_status_bar)
+    body = ocr.as_lines(text, _bar_width(text), apart=_tmuxs_own_row)
     lines = [line.rstrip("\r") for line in body.split("\n")]
     if command.strip():
         # A command longer than the terminal is wide wraps: its echo ends on a later row than the prompt it follows.
@@ -444,7 +450,7 @@ def strip_prompt_and_echo(text: str, command: str, prompt: str = DEFAULT_PROMPT)
         ]
         if echoed:
             lines = lines[max(echoed) + 1 :]
-    lines = [line for line in lines if not _is_status_bar(line)]
+    lines = [line for line in lines if not _tmuxs_own_row(line)]
     while lines and (not lines[-1].strip() or re.search(prompt, lines[-1], re.MULTILINE)):
         lines = lines[:-1]
     return "\n".join(lines).strip()
