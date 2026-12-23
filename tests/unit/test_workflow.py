@@ -51,3 +51,16 @@ def test_the_dispatch_inputs_reach_the_scripts_through_env():
 def test_the_board_list_is_quoted_where_it_is_used():
     scripts = "\n".join(text for _, text in _run_scripts())
     assert '--boards "$BOARDS"' in scripts and '--seed "$SEED"' in scripts
+
+
+def test_artefacts_are_uploaded_only_from_a_failed_job_and_kept_briefly():
+    """#83: a passing run keeps and uploads nothing; a failure's pictures are kept 7 days, the audit's 14."""
+    text = WORKFLOW.read_text()
+    uploads = re.findall(r"- name: (Upload[^\n]*)\n((?:\s{8,}[^\n]*\n)+)", text)
+    assert {name for name, _ in uploads} == {"Upload artefacts", "Upload the report and artefacts"}
+    for name, body in uploads:
+        assert re.search(r"^\s+if: failure\(\)$", body, re.MULTILINE), name
+    kept = {name: int(re.search(r"retention-days: (\d+)", body).group(1)) for name, body in uploads}
+    assert kept == {"Upload artefacts": 7, "Upload the report and artefacts": 14}
+    flags = re.findall(r"--screenshot (\S+)", text)
+    assert flags == ["only-on-failure", "only-on-failure"]
