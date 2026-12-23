@@ -18,6 +18,7 @@ from collections.abc import Callable
 from e2e.acorn import CardNotEligible
 from e2e.board import Board
 from e2e.evidence import EvidenceLog
+from e2e.picker import named
 from e2e.terminal import TerminalBusy
 
 COLUMNS = ("page", "camera", "terminal", "poe status", "ssh", "upload", "power cycle")
@@ -205,32 +206,32 @@ def _stamp(when: dt.datetime | None) -> str:
 def render_text(site: str, rows: list[BoardAudit], when: dt.datetime | None = None) -> str:
     """A fixed-width table for the terminal, with the failures spelled out below it."""
     widths = {c: max([len(c), *(len(r.check(c).cell) if r.check(c) else 1 for r in rows)]) for c in COLUMNS}
-    name_width = max([len("board"), *(len(r.board.hostname) for r in rows)])
+    name_width = max([len("board"), *(len(named(r.board)) for r in rows)])
     lines = [f"### {site}: {len(rows)} boards, audited {_stamp(when)}"]
     lines.append("  ".join(["board".ljust(name_width), *(c.ljust(widths[c]) for c in COLUMNS)]))
     for row in rows:
         cells = [(row.check(c).cell if row.check(c) else "-").ljust(widths[c]) for c in COLUMNS]
-        lines.append("  ".join([row.board.hostname.ljust(name_width), *cells]))
-    failures = [(row.board.hostname, c) for row in rows for c in row.failures]
+        lines.append("  ".join([named(row.board).ljust(name_width), *cells]))
+    failures = [(named(row.board), c) for row in rows for c in row.failures]
     if failures:
         lines.append("")
         lines.append("why:")
-        for hostname, check in failures:
-            lines.append(f"  {hostname} {check.name} ({check.seconds:.0f}s): {check.detail}")
-    skipped = [(row.board.hostname, c) for row in rows for c in row.checks if c.skipped]
+        for name, check in failures:
+            lines.append(f"  {name} {check.name} ({check.seconds:.0f}s): {check.detail}")
+    skipped = [(named(row.board), c) for row in rows for c in row.checks if c.skipped]
     if skipped:
         lines.append("")
         lines.append("skipped:")
-        for hostname, check in skipped:
-            lines.append(f"  {hostname} {check.name}: {check.detail}")
-    passes = [(row.board.hostname, c) for row in rows for c in row.checks if c.passed and c.detail and not c.skipped]
+        for name, check in skipped:
+            lines.append(f"  {name} {check.name}: {check.detail}")
+    passes = [(named(row.board), c) for row in rows for c in row.checks if c.passed and c.detail and not c.skipped]
     if passes:
         # What proved each pass, because a table of "ok" is a claim until it
         # says what was seen.
         lines.append("")
         lines.append("seen:")
-        for hostname, check in passes:
-            lines.append(f"  {hostname} {check.name} ({check.seconds:.0f}s): {check.detail}")
+        for name, check in passes:
+            lines.append(f"  {name} {check.name} ({check.seconds:.0f}s): {check.detail}")
     return "\n".join(lines)
 
 
@@ -241,26 +242,26 @@ def render_markdown(site: str, rows: list[BoardAudit], when: dt.datetime | None 
     lines.append("|---|" + "|".join("---" for _ in COLUMNS) + "|")
     for row in rows:
         cells = [row.check(c).cell if row.check(c) else "-" for c in COLUMNS]
-        lines.append(f"| {row.board.hostname} | " + " | ".join(cells) + " |")
-    failures = [(row.board.hostname, c) for row in rows for c in row.failures]
+        lines.append(f"| {named(row.board)} | " + " | ".join(cells) + " |")
+    failures = [(named(row.board), c) for row in rows for c in row.failures]
     if failures:
         lines.append("")
         lines.append("Why:")
         lines.append("")
-        for hostname, check in failures:
-            lines.append(f"- **{hostname} {check.name}** ({check.seconds:.0f}s): {check.detail}")
-    skipped = [(row.board.hostname, c) for row in rows for c in row.checks if c.skipped]
+        for name, check in failures:
+            lines.append(f"- **{name} {check.name}** ({check.seconds:.0f}s): {check.detail}")
+    skipped = [(named(row.board), c) for row in rows for c in row.checks if c.skipped]
     if skipped:
         lines.append("")
         lines.append("Skipped:")
         lines.append("")
-        for hostname, check in skipped:
-            lines.append(f"- **{hostname} {check.name}**: {check.detail}")
-    passes = [(row.board.hostname, c) for row in rows for c in row.checks if c.passed and c.detail and not c.skipped]
+        for name, check in skipped:
+            lines.append(f"- **{name} {check.name}**: {check.detail}")
+    passes = [(named(row.board), c) for row in rows for c in row.checks if c.passed and c.detail and not c.skipped]
     if passes:
         lines.append("")
         lines.append("Seen:")
         lines.append("")
-        for hostname, check in passes:
-            lines.append(f"- {hostname} {check.name} ({check.seconds:.0f}s): {check.detail}")
+        for name, check in passes:
+            lines.append(f"- {name} {check.name} ({check.seconds:.0f}s): {check.detail}")
     return "\n".join(lines) + "\n"

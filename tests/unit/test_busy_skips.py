@@ -498,6 +498,15 @@ def test_the_runs_lines_about_a_board_lead_with_its_label(pytester):
                                  "usable: the camera feed never went live*"])
 
 
+def test_the_index_claim_lists_the_boards_by_label(pytester):
+    """#80: the ledger's "the index page lists at least one board" names each board by its label."""
+    labels = {P47: "acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0"}
+    test = "import pytest\n\n\n@pytest.mark.live\ndef test_it(board_page):\n    board_page()\n"
+    result = _nested(pytester, "None", labels=labels, test=test)
+    result.stdout.fnmatch_lines(["*listed: *('acorn-holly 0x00200c8664b04854 on Pi 5 2 GB 285df3f84af242d0 at "
+                                 "pi-sw2-p47', *"])
+
+
 def test_a_visitor_on_every_board_during_the_test_skips_naming_each(pytester):
     test = (
         "from e2e.terminal import TerminalBusy\n"
@@ -657,3 +666,10 @@ def test_the_board_page_is_pictured_only_when_the_test_fails(pytester, body, out
     result = _nested(pytester, "None", test=_LIVE + body, **kwargs)
     result.assert_outcomes(**outcome)
     assert ("[snapshot] pi-sw2-p4" in result.stdout.str()) is pictured, result.stdout.str()
+
+
+def test_a_named_board_the_index_does_not_list_is_named_by_label(pytester):
+    """#80: board_page hands choose() the resolved machines' labels, so the failure names the machine, not a port."""
+    result = _nested(pytester, "None", wanted={"pi-sw2-p99"}, resolved={"pi-sw2-p99": "Pi 5 2 GB abc123"})
+    result.assert_outcomes(failed=1)
+    result.stdout.fnmatch_lines(["*the machines --boards named were Pi 5 2 GB abc123 at pi-sw2-p99 when the run*"])

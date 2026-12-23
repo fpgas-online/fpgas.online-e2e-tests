@@ -19,6 +19,7 @@ from __future__ import annotations
 import enum
 import random
 import re
+from collections.abc import Collection, Mapping
 
 from e2e.board import Board
 
@@ -34,7 +35,12 @@ class NoSuchBoard(RuntimeError):
     pass
 
 
-def choose(boards: list[Board], seed: int, wanted: set[str] | frozenset[str] = frozenset()) -> list[Board]:
+def choose(
+    boards: list[Board],
+    seed: int,
+    wanted: set[str] | frozenset[str] = frozenset(),
+    described: Mapping[str, str] | None = None,
+) -> list[Board]:
     """Every board the site lists, in a seeded random order.
 
     With `wanted` (--boards) only the listed boards named there are candidates;
@@ -48,9 +54,8 @@ def choose(boards: list[Board], seed: int, wanted: set[str] | frozenset[str] = f
         candidates = [b for b in candidates if b.hostname in wanted]
         if not candidates:
             raise NoSuchBoard(
-                f"the machines --boards named were at {sorted(wanted)} when the run started (the site's registry), "
-                f"and the site's index lists none of them "
-                f"(it lists {sorted(b.hostname for b in boards)})"
+                f"the machines --boards named were {where(wanted, described)} when the run started (the site's "
+                f"registry), and the site's index lists none of them (it lists {'; '.join(sorted(map(named, boards)))})"
             )
     random.Random(seed).shuffle(candidates)
     # Stable, so the seeded order holds inside each group: boards with a
@@ -61,6 +66,14 @@ def choose(boards: list[Board], seed: int, wanted: set[str] | frozenset[str] = f
 
 def _camera_rank(board: Board) -> int:
     return {True: 0, None: 1, False: 2}[board.has_camera]
+
+
+def where(hostnames: Collection[str], described: Mapping[str, str] | None = None) -> str:
+    """Machines --boards named, each as "<description> at <hostname>", where `described` maps a hostname to what
+    e2e.board_names.Machine.described says of the machine there (its label, or "a machine with no label (serial
+    ...)"); a hostname it does not map is given bare."""
+    described = described or {}
+    return "; ".join(f"{described[h]} at {h}" if described.get(h) else h for h in sorted(hostnames))
 
 
 def named(board: Board) -> str:

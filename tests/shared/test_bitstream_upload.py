@@ -14,6 +14,7 @@ uploaded.
 import pytest
 
 from e2e import acorn, journeys
+from e2e.picker import named
 
 
 @pytest.mark.live
@@ -27,4 +28,4 @@ def test_uploaded_bitstream_programs_the_fpga_and_changes_the_leds(board_page, e
     except acorn.CardNotEligible as exc:
         if evidence.failures:  # a skip must not hide what already did not hold
             raise
-        pytest.skip(f"{session.board.hostname}: {exc}")
+        pytest.skip(f"{named(session.board)}: {exc}")
