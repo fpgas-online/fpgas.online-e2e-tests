@@ -236,11 +236,11 @@ A deploy restarts a site's boards, and a test there would fail on boards that ar
 deploy is in progress at `/fleet/deploy-hold.json` (fpgas.online-site #277), derived from the boards' root as the
 fleet watchdog reads it. The plan job reads it for each site (`e2e/deploy_hold.py`, #66):
 
-- **held**: the site is not tested in this run. The job "When a deploy holds a site: not tested (<site>)" says why
+- **held**: the site is not tested in this run. The job `When a deploy holds a site: not tested (<site>)` says why
   and until when. If every site is held, the run is not due.
 - **not held**, or **404** (a site without the feature, such as ps1): tested.
 - **anything else** (state `unknown`, an error, no answer, a document that is not the hold's): the site is not
-  tested, and the job "When a site's deploy hold cannot be read: not tested (<site>)" fails for it, its step naming
+  tested, and the job `When a site's deploy hold cannot be read: not tested (<site>)` fails for it, its step naming
   what the hold's address answered. The other site is still tested (#68). A hold that cannot be read is never "not
   held". If no site can be tested, the run tests nothing, and fails.
 
@@ -252,10 +252,10 @@ dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its failur
 (`--deploy-hold ignore` on the command line). A dispatch with `simulate_hold_at` set to a site holds that site without
 reading its hold: nothing is tested there, its held job's step begins "SIMULATED hold, no deploy is in progress", and
 the untested alarm does not count it. It shows the held path on GitHub without a deploy and without touching a board.
-The run is named "e2e (SIMULATED deploy hold at <site>)". The plan refuses it on a scheduled run, with
+The run is named `e2e (SIMULATED deploy hold at <site>)`. The plan refuses it on a scheduled run, with
 `ignore_deploy_hold`, and for a site the run does not test. `simulate_unreadable_hold_at` does the same for a hold that
 cannot be read: that site's unreadable job fails, its step begins "SIMULATED unreadable deploy hold", the run is named
-"e2e (SIMULATED unreadable deploy hold at <site>)", the other site is tested, and the alarm counts the simulated site
+`e2e (SIMULATED unreadable deploy hold at <site>)`, the other site is tested, and the alarm counts the simulated site
 as no result. The two simulations cannot be asked for together.
 
 ## Auditing a whole site
