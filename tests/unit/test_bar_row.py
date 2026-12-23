@@ -11,8 +11,8 @@ from e2e import ocr
 from e2e.terminal import JOIN_HINT, _is_status_bar, _tmuxs_own_row, strip_prompt_and_echo
 
 BAR = "[default-30:h- 1:bash# 3:bash*".ljust(80)
-PROMPT = "pi@pi-sw1-p2:~ $ "  # 17 characters: after "hostn" the cursor is at column 23
-MESSAGE = "Welcome to pi-sw1-p2"  # 20 characters: it ends at column 21, two short of the cursor
+PROMPT = "pi@pi-sw1-p2:~ $ "  # 17 characters: after "hostn" (columns 1-22) the cursor is at column 23
+MESSAGE = "Welcome to pi-sw1-p2"  # 20 characters, columns 1-20: the cursor comes back two columns past it
 CAPTURE = Path(__file__).parents[2] / "fixtures" / "terminal" / "tmux-message-on-the-bar-row-2026-12-23.bin"
 
 
@@ -59,7 +59,7 @@ def test_an_echo_counted_onto_the_bars_row_is_still_gone_on_with():
 
 
 def test_setup_pis_hint_is_tmuxs_own_before_any_bar():
-    """The hint comes in a login's first 15 s, before a bar: known by its text, never gone on with."""
+    """The hint comes in a login's first 15 s, before a bar: known by its text, and dropped from the answer."""
     hint = (JOIN_HINT + ". Leave: Ctrl-b d. Help:").ljust(80)[:80]
     text = f"\x1b[H{PROMPT}hostn\r\n" + "\r\n" * 22 + hint + "\x1b[1;23Hame\r\npi-sw1-p2\r\n" + PROMPT
     assert _tmuxs_own_row(hint) and not _is_status_bar(hint)
@@ -68,7 +68,7 @@ def test_setup_pis_hint_is_tmuxs_own_before_any_bar():
 
 def test_the_recorded_tmux_message_is_not_gone_on_with():
     """A real capture: what a tmux client was sent while `hostn` was typed, `display-message` painted on the bar's
-    row and the cursor came back to column 21, one past the message's end (see the fixture's README)."""
+    row (columns 1-19) and the cursor came back to column 21 (see the fixture's README)."""
     text = CAPTURE.read_bytes().decode("utf-8")
     assert "\x1b[24;1HWelcome to pi-test!" in text and "\x1b[1;21H" in text
     lines = [line.rstrip("\r") for line in ocr.as_lines(text, 80, apart=_is_status_bar).split("\n")]
@@ -84,3 +84,4 @@ def test_text_coming_back_just_past_the_full_width_hint_is_not_lost_with_it():
     # A bar first, so the width is known; the hint reached by line feeds, so only its text keeps it apart.
     text = _bar() + f"\x1b[H{PROMPT}ls\r\non\r\n{hint}\x1b[2;3He\r\n{PROMPT}"
     assert strip_prompt_and_echo(text, "ls") == "one"
+

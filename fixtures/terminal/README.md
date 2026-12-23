@@ -17,8 +17,8 @@ Every byte a tmux client was sent, recorded on 23 Dec 2026 for issue 59. It was 
 3. typed `ame` and Enter.
 
 **What the client was sent:**
-- the message as `ESC[24;1H` `Welcome to pi-test!` `ESC[K` (19 characters, ending at column 20);
-- then the cursor back at `ESC[1;21H`, one column past the message's end, which is where the rest of the echo goes.
+- the message as `ESC[24;1H` `Welcome to pi-test!` `ESC[K` (19 characters, columns 1–19);
+- then the cursor back at `ESC[1;21H`, where the rest of the echo goes: one blank column past the message, and right after `hostn` on the prompt's row.
 
 This tmux then sent cursor moves (`ESC[3C`, `ESC[15C`) instead of the text of `ame` and of what followed. So the test reads only the placement, not the rest of the echo.
 
