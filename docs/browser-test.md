@@ -13,9 +13,9 @@ disturbing visitors are in the [README](../README.md); the planned tests are in 
 
 ## What is tested
 
-The suite is `tests/shared`. It runs once per site, against `welland` and `ps1`, the two sites in `e2e/site.py`. At each
-site it opens the index page, picks one board at random, and drives its page in Google Chrome as a visitor would.
-A board with a camera is picked before one without.
+The suite is `tests/shared`. It runs once per site, against `welland` and `ps1`, the two sites in `e2e/sites.py`. At
+each site it opens the index page, picks one board at random, and drives its page in Google Chrome as a visitor would. A
+board with a camera is picked before one without.
 
 On the picked board the scheduled run does four things:
 
@@ -23,16 +23,17 @@ On the picked board the scheduled run does four things:
   player is stuck, it presses the page's "Restart the video" button first.
 - It measures the camera and the web terminal: each must be at least 300 px high in a 1280 by 900 window.
 - It types `hostname` and `uptime -p` into the web terminal. The first answer must name the board the page says it is,
-  on a line of its own. Each answer is read three ways, and all three must agree: the bytes the terminal's WebSocket
-  carried, a copy through the clipboard, and OCR of the screen.
+  on a line of its own. Each answer is read three ways: the bytes the terminal's WebSocket carried, a copy through the
+  clipboard, and OCR of the screen. The first two must show it, and the screen must show it or read like the first.
 - It logs in with the ssh command the page prints, using the password from the login banner, and runs `hostname`.
   The answer must name the same board.
 
 The test types only into a tmux window its own login made, which it knows from setup-pi's join hint on tmux's status
-row. A login that joined a window someone else made types nothing and fails
-([issue 74](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/74)). So does a terminal that is on the page
-but whose connection was never seen ([issue 70](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/70)).
-What tmux paints on its own row, its bar or that hint, is never read as part of a command's echo or answer
+row, or into a login where tmux never started, whose shell is its own. A login that joined a window someone else made
+types nothing and fails ([issue 74](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/74)). So does a
+terminal that is on the page but whose connection was never seen
+([issue 70](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/70)). What tmux paints on its own row, its
+bar or that hint, is never read as part of a command's echo or answer
 ([issue 59](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/59)).
 
 A site passes when every one of these holds. A test never passes on what the page says about itself alone: it must also
@@ -65,18 +66,18 @@ between runs was 8.9 hours, and GitHub started about 2.4 of the 12 daily slots. 
 hours. The table and the method are in
 [fpgas.online-e2e-tests issue 38: GitHub starts the two-hourly schedule about 2.4 times a day, so the browser test runs about every 9 hours, not 6](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/38).
 
-Measured again on 24 Dec 2026, from the scheduled runs the Actions API lists:
+Measured again on 24 Dec 2026, from the scheduled runs the Actions API lists, first to last run (UTC):
 
 | Workflow | Schedule | Scheduled runs | Slots in that time | Median gap | Longest gap |
 |---|---|---|---|---|---|
-| `e2e` | every 2 hours | 60, 28 Nov to 23 Dec 2026 | about 298 | 8.0 hours | 34.8 hours |
-| `alarm` | hourly, at minute 41 | 29, 17 to 23 Dec 2026 | about 157 | 5.5 hours | 9.9 hours |
+| `e2e` | every 2 hours | 60, 28 Nov 12:51 to 23 Dec 08:19 | about 298 | 8.0 hours | 34.8 hours |
+| `alarm` | hourly, at minute 41 | 29, 17 Dec 01:01 to 23 Dec 14:18 | about 157 | 5.4 hours | 9.9 hours |
 
 So GitHub starts about one slot in five of each, and the alarm's own schedule drops as often as the one it watches.
-GitHub says a scheduled run "can be delayed during periods of high loads" and that "some queued jobs may be
-dropped"; the repository is active, so GitHub's 60-day inactivity rule does not apply. The measurement, and a proposal for a check
-that does not use GitHub's scheduler, are in
-[fpgas.online-e2e-tests issue 87: GitHub drops most schedule slots, and the alarm runs on the same scheduler](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/87).
+GitHub says a scheduled run "can be delayed during periods of high loads" and that "some queued jobs may be dropped";
+the repository is active, so GitHub's 60-day inactivity rule does not apply. The measurement, and a proposal for a check
+that does not use GitHub's scheduler, are in [fpgas.online-e2e-tests issue 87: GitHub drops most schedule slots, and the
+alarm runs on the same scheduler](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/87).
 
 ## What opens and closes an alarm
 
@@ -114,7 +115,7 @@ An example of an open alarm is
   repository carries an address outside the documentation ranges
   ([issue 79](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/79)).
 - **Pictures only of failures.** Screenshots, videos and traces are kept only for a test that failed, and are uploaded
-  only when the job failed or was cancelled. They are kept 7 days, and an audit's report 14
+  only when the job failed or was cancelled. They are kept 7 days, and everything an audit uploads 14
   ([issue 83](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/83)). A run that passes uploads nothing.
 
 ## Who is told
@@ -146,7 +147,7 @@ Run the suite only by hand against a site you may test: it uses the live boards 
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
   skipped unless `--disruptive` is given with named boards. The scheduled workflow never passes it.
 - **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way.
-- **The Tiny Tapeout Commander page.** `tinytapeout.fpgas.online` is not among the sites in `e2e/site.py`, and
+- **The Tiny Tapeout Commander page.** `tinytapeout.fpgas.online` is not among the sites in `e2e/sites.py`, and
   `tests/tinytapeout` holds only a README that says it is not implemented.
 - **Page contents beyond the camera, terminal and ssh.** The board page's heading, "Check PoE" and the other
   buttons are checked only in the audit, which runs by hand, or not at all.

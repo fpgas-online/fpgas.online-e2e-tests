@@ -13,32 +13,27 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 
-# What a renderer takes for a tag: "<" and a letter or "/", up to the next ">" on the line. An autolink,
-# <https://...> or <mailto:...>, is shown as its address, so it is not swallowed.
-_TAG = re.compile(r"<(/?[A-Za-z][^<>\n]*)>")
-_AUTOLINK = re.compile(r"^(https?|mailto):", re.IGNORECASE)
-_CODE_SPAN = re.compile(r"(`+)(.+?)\1")
-_FENCE = re.compile(r"^\s*(```|~~~)")
+# What a renderer takes for a tag: "<" and a letter or "/", a name, and anything up to the next ">" on the line.
+# Not an autolink (<https://...>, <mailto:...>, any scheme: a name followed by ":"), not an escaped "\<".
+_TAG = re.compile(r"(?<!\\)</?([A-Za-z][\w-]*)(?![\w-]*:)[^>\n]*>")
+_EMAIL = re.compile(r"<[^\s<>@]+@[^\s<>@]+>")
+# A fence: three or more backticks with no backtick after them on the line (a line like ```x``` is inline code), or
+# three or more tildes; it ends at a line of the same character, at least as long. A blockquote's "> " may lead.
+_FENCE = re.compile(r"^[ >]*(`{3,}(?![^\n]*`)|~{3,}).*?\n(?:.*?\n)*?[ >]*\1[`~]*[ \t]*$", re.MULTILINE)
+# A code span: a run of backticks and the next run of the same length, across a line break too (CommonMark).
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)", re.DOTALL)
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def _blank(match: re.Match) -> str:
+    return re.sub(r"[^\n]", " ", match.group(0))
 
 
 def swallowed(text: str) -> list[tuple[int, str]]:
     """(line number, tag) for each piece of `text` that a Markdown renderer would hide as an HTML tag."""
-    found = []
-    fence = None
-    for number, line in enumerate(text.splitlines(), 1):
-        opened = _FENCE.match(line)
-        if opened:
-            if fence is None:
-                fence = opened.group(1)
-            elif opened.group(1) == fence:
-                fence = None
-            continue
-        if fence is not None:
-            continue
-        for tag in _TAG.finditer(_CODE_SPAN.sub("", line)):
-            if not _AUTOLINK.match(tag.group(1)):
-                found.append((number, tag.group(0)))
-    return found
+    for pattern in (_FENCE, _COMMENT, _CODE_SPAN, _EMAIL):
+        text = pattern.sub(_blank, text)
+    return [(text.count("\n", 0, tag.start()) + 1, tag.group(0)) for tag in _TAG.finditer(text)]
 
 
 def _markdown_pages() -> list[str]:
@@ -65,6 +60,10 @@ def test_no_page_hides_text_as_a_tag(page):
         'the job "When a deploy holds a site: not tested (<site>)" says why',
         "named `<label>` and then <hostname>",
         "a closing </details> tag",
+        "```x``` is inline code, not a fence\nthe job not tested (<site>) here",
+        "```x``` is inline code, not a fence\nnot tested (<site>)\n```\na real fence\n```",
+        "a `b\nc` <x> `d",
+        "`` <x> `",
     ],
 )
 def test_running_text_in_angle_brackets_is_found(text):
@@ -80,6 +79,12 @@ def test_running_text_in_angle_brackets_is_found(text):
         "a comparison, 1 < 2 and 3 > 2",
         "```\nprint('<site>')\n```",
         "~~~\n<site>\n```\nstill inside\n~~~",
+        "````\n```\n<site>\n```\n````",
+        "> ```\n> <site>\n> ```",
+        "a span across lines: `a\n<x>`",
+        "escaped: \\<site>",
+        "other autolinks: <ssh://example.org/> and <someone@example.org>",
+        "<!-- a comment with <site> in it -->",
     ],
 )
 def test_text_shown_as_written_is_not_found(text):
