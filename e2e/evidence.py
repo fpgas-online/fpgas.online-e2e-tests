@@ -32,6 +32,26 @@ class Evidence:
     passed: bool
 
 
+def checked(node) -> bool:
+    """Whether the evidence check after a test (tests/conftest.py) judges it: a live test, not claim_only, whose
+    setup and call both passed. A test that already failed, skipped or xfailed is left as pytest reported it."""
+    if not node.get_closest_marker("live") or node.get_closest_marker("claim_only"):
+        return False
+    return all(getattr(node, f"rep_{phase}", None) is None or getattr(node, f"rep_{phase}").passed
+               for phase in ("setup", "call"))
+
+
+def will_fail(node, log: EvidenceLog) -> bool:
+    """Whether pytest will report this test failed, as known before the evidence check runs: its setup or call
+    failed (not skipped, not xfailed), or the evidence check will fail it (a claim that did not hold, or nothing
+    observed outside the web application). board_page's teardown runs before that check and pictures a board
+    only when this is true (#83)."""
+    if any(getattr(node, f"rep_{phase}", None) is not None and getattr(node, f"rep_{phase}").failed
+           for phase in ("setup", "call")):
+        return True
+    return checked(node) and (bool(log.failures) or not log.has_ground_truth)
+
+
 class EvidenceLog:
     """Records every assertion a test makes, tagged by what kind it is."""
 

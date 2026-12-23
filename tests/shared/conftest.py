@@ -8,6 +8,7 @@ import os
 import pytest
 
 from e2e import board_names
+from e2e.evidence import will_fail
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.quote import quoted
 from e2e.session import BoardSession, open_board
@@ -36,9 +37,9 @@ def board_page(
 
     Any board the index lists will do, and what FPGA it is comes from what the
     index shows (Board.fpga_type).
-    Every board page opened is screenshotted and closed when the test ends,
-    whatever happened: pytest-playwright only records its own context, and
-    every failure happens on ours.
+    Every board page opened is closed when the test ends, whatever happened,
+    and screenshotted first if the test failed (#83): pytest-playwright only
+    records its own context, and every failure happens on ours.
     """
     opened: list[BoardSession] = []
     tried: set[str] = set()
@@ -186,11 +187,19 @@ def board_page(
     yield _open
 
     left_behind = []
-    for session in opened:
+    # A picture only of a test that failed (#83): its setup or call, or the evidence check that runs after this
+    # teardown; or, below, a window this teardown finds left behind. A skip or a passing run keeps nothing.
+    failed = will_fail(request.node, evidence)
+
+    def picture(session):
         try:
             session.snapshot(output_dir / request.node.name / f"{session.board.hostname}.png")
         except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
             print(f"[e2e] no screenshot of {named(session.board)}: {exc}")
+
+    for session in opened:
+        if failed:
+            picture(session)
         # After the screenshot, so the record shows the terminal as the test left it.
         # A login that is not ended leaves its window in the board's shared tmux
         # session, on a board visitors use, until the board restarts: a failure.
@@ -205,6 +214,8 @@ def board_page(
             _report_left_for_tidy(session.board, leaving)
         elif not leaving.closed:
             left_behind.append(f"{named(session.board)}: {leaving.said}")
+            if not failed:
+                picture(session)  # the error raised below fails the test: the picture shows the window left
         session.close()
     if left_behind:
         raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))

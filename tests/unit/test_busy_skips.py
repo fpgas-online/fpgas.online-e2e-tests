@@ -127,7 +127,15 @@ import tests.shared.conftest as shared
 from e2e.evidence import EvidenceLog
 from e2e.picker import OnDead
 from e2e.terminal import TerminalBusy
+from tests.conftest import _require_ground_truth  # noqa: F401 - the real check, for tests marked live
 from tests.shared.conftest import board_page  # noqa: F401
+
+
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    setattr(item, f"rep_{{call.when}}", outcome.get_result())
+
 
 HTML = Path({index!r}).read_text()
 
@@ -209,7 +217,7 @@ class Session:
         self.camera = Camera(board)
 
     def snapshot(self, path):
-        pass
+        print(f"[snapshot] {{path.name}}")
 
     def close(self):
         pass
@@ -608,3 +616,44 @@ def test_a_named_board_whose_label_is_no_longer_the_one_resolved_is_refused_befo
                      resolved={"pi-sw2-p47": "Pi 5 2 GB 285df3f84af242d0"})
     assert "refused: --boards named" not in result.stdout.str()  # the same machine: its page is opened
     result.stdout.fnmatch_lines(["*picked Pi 5 2 GB 285df3f84af242d0 at pi-sw2-p47: named by --boards*"])
+
+
+# -- a picture only of a test that failed (#83) -----------------------------------------------------------------
+
+# Each nested test is marked live, so the real evidence check (tests/conftest.py) judges it after board_page's
+# teardown: the outcome asserted is the one pytest reports, and the picture must follow it.
+_LIVE = "import pytest\n\n\n@pytest.mark.live\n"
+_OPEN = "def test_it(board_page, evidence):\n    board_page()\n"
+_SEEN = "    evidence.ground_truth('the board answered', True)\n"
+_CLAIM_FAILED = "    evidence.claim('the status box said so', False)\n"
+_LEFT = (False, "typed the guarded exit, but after 10 s window 3 is still there")
+
+
+@pytest.mark.parametrize(
+    ("body", "outcome", "pictured", "left"),
+    [
+        (_OPEN + _SEEN, {"passed": 1}, False, None),
+        (_OPEN + _SEEN + "    assert False, 'the clock stood still'\n", {"failed": 1}, True, None),
+        (_OPEN + _SEEN + _CLAIM_FAILED, {"passed": 1, "errors": 1}, True, None),
+        (_OPEN, {"passed": 1, "errors": 1}, True, None),  # nothing observed: the evidence check fails it
+        (_OPEN + "    pytest.skip('a visitor arrived')\n", {"skipped": 1}, False, None),
+        (_OPEN + "    pytest.xfail('a known failure')\n", {"xfailed": 1}, False, None),
+        ("@pytest.mark.claim_only('a button')\n" + _OPEN, {"passed": 1}, False, None),
+        (
+            "@pytest.mark.claim_only('a button')\n" + _OPEN + "    evidence.claim('the status box said so', False)\n",
+            {"passed": 1},
+            False,
+            None,
+        ),
+        (_OPEN + _SEEN, {"passed": 1, "errors": 1}, True, _LEFT),  # board_page's own teardown fails it
+    ],
+    ids=[
+        "passed", "the-test-failed", "a-claim-did-not-hold", "nothing-observed", "skipped", "xfailed",
+        "claim-only-passed", "claim-only-with-a-claim-that-did-not-hold", "window-left-behind",
+    ],
+)
+def test_the_board_page_is_pictured_only_when_the_test_fails(pytester, body, outcome, pictured, left):
+    kwargs = {"left": left} if left else {}
+    result = _nested(pytester, "None", test=_LIVE + body, **kwargs)
+    result.assert_outcomes(**outcome)
+    assert ("[snapshot] pi-sw2-p4" in result.stdout.str()) is pictured, result.stdout.str()

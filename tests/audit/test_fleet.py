@@ -76,15 +76,18 @@ def test_every_board_at_the_site(
             rows.append(row)
             print(f"[audit] {board.hostname}: {row.check('page').detail}", flush=True)
             continue
+        row = None
         try:
             row = audit_board(
                 session, known_hosts, disruptive=disruptive, refusal=lambda board=board: disruption_guard.refusal(board)
             )
         finally:
-            try:
-                session.snapshot(output_dir / f"audit-{site.name}" / f"{board.hostname}.png")
-            except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
-                print(f"[audit] no screenshot of {board.hostname}: {exc}")
+            # A picture only of a board whose row failed, or whose audit raised (#83).
+            if row is None or row.failures:
+                try:
+                    session.snapshot(output_dir / f"audit-{site.name}" / f"{board.hostname}.png")
+                except Exception as exc:  # noqa: BLE001 - a page that is gone still has to be closed
+                    print(f"[audit] no screenshot of {board.hostname}: {exc}")
             session.close()
         rows.append(row)
         cells = "  ".join(f"{c.name}={c.timed}" for c in row.checks)

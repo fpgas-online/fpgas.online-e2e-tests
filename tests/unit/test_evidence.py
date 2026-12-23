@@ -1,6 +1,6 @@
 import pytest
 
-from e2e.evidence import EvidenceKind, EvidenceLog
+from e2e.evidence import EvidenceKind, EvidenceLog, will_fail
 
 
 def test_a_true_claim_is_recorded_as_a_claim():
@@ -68,3 +68,42 @@ def test_a_failed_ground_truth_still_raises():
     log = EvidenceLog()
     with pytest.raises(AssertionError):
         log.ground_truth("the camera showed a live picture", False)
+
+
+class _Node:
+    def __init__(self, *markers, setup="passed", call="passed"):
+        self.markers = set(markers)
+        for phase, outcome in (("setup", setup), ("call", call)):
+            if outcome is not None:
+                setattr(self, f"rep_{phase}", type("Report", (), {
+                    "passed": outcome == "passed", "failed": outcome == "failed", "skipped": outcome == "skipped",
+                })())
+
+    def get_closest_marker(self, name):
+        return name if name in self.markers else None
+
+
+@pytest.mark.parametrize(
+    ("node", "log", "fails"),
+    [
+        (_Node("live"), "nothing", True),
+        (_Node("live"), "seen", False),
+        (_Node("live"), "seen-and-a-claim-failed", True),
+        (_Node("live", "claim_only"), "seen-and-a-claim-failed", False),
+        (_Node("live", "claim_only"), "nothing", False),
+        (_Node(), "nothing", False),  # a unit test: the evidence check does not judge it
+        (_Node("live", call="skipped"), "nothing", False),
+        (_Node("live", setup="skipped", call=None), "nothing", False),
+        (_Node("live", call="failed"), "seen", True),
+        (_Node(setup="failed", call=None), "seen", True),
+        (_Node("live", call=None), "nothing", True),  # torn down before a call report exists: judged on evidence
+    ],
+)
+def test_will_fail_says_what_pytest_will_report(node, log, fails):
+    """board_page's teardown runs before the evidence check, and pictures a board only if the test will fail (#83)."""
+    evidence = EvidenceLog()
+    if log.startswith("seen"):
+        evidence.ground_truth("the board answered", True)
+    if log.endswith("failed"):
+        evidence.claim("the status box said so", False)
+    assert will_fail(node, evidence) is fails

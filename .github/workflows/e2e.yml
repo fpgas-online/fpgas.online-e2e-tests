@@ -260,7 +260,7 @@ jobs:
           if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi
           rc=0
           xvfb-run -a uv run pytest tests/shared -v -s "${args[@]}" \
-            --screenshot on --video retain-on-failure --tracing retain-on-failure \
+            --screenshot only-on-failure --video retain-on-failure --tracing retain-on-failure \
             --output test-results || rc=$?
           if [ "$rc" -eq 6 ]; then
             echo "observed=false" >> "$GITHUB_OUTPUT"
@@ -278,12 +278,14 @@ jobs:
           echo "**Nothing observed at $SITE:** every live test skipped; see the suite step for each reason." >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: Upload artefacts
-        if: always()
+        # Only when the job failed, or was cancelled or stopped at its time limit, which is when a hung run's
+        # pictures and traces are needed (#83). A passing run uploads nothing.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ matrix.site }}-${{ github.run_id }}
           path: test-results/
-          retention-days: 14
+          retention-days: 7
 
   audit:
     # Every board at the site, one row per board, in the job summary. Only by
@@ -323,12 +325,14 @@ jobs:
           if [ "$IGNORE_HOLD" = "true" ]; then args+=(--deploy-hold ignore); fi
           if [ -n "$BOARDS" ]; then args+=(--boards "$BOARDS"); fi
           xvfb-run -a uv run pytest tests/audit -v -s "${args[@]}" \
-            --screenshot on --video retain-on-failure --tracing retain-on-failure \
+            --screenshot only-on-failure --video retain-on-failure --tracing retain-on-failure \
             --output test-results
       - name: Upload the report and artefacts
-        if: always()
+        # Only when the job failed, or was cancelled or stopped at its time limit, which is when a hung run's
+        # pictures and traces are needed (#83). A passing run uploads nothing.
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: audit-${{ matrix.site }}-${{ github.run_id }}
           path: test-results/
-          retention-days: 90
+          retention-days: 14
