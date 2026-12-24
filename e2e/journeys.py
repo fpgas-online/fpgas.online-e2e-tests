@@ -515,9 +515,20 @@ def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float)
     elapsed = time.monotonic() - clicked_at
     evidence.ground_truth(
         "the Pi booted after the button was pressed",
-        after <= elapsed + 30,
+        booted_since_the_press(after, elapsed),
         detail=f"uptime {after:.1f}s (was {before:.1f}s), {elapsed:.1f}s since the click",
     )
+
+
+def booted_since_the_press(uptime: float, elapsed: float) -> bool:
+    """Has the Pi been up for less time than has passed since the press: did it start after it?
+
+    `elapsed` is taken just before the click and read after the uptime, and the Pi's kernel starts only after the
+    power comes back, at least pagestate.OFF_SECONDS' low end after the press: so a Pi that restarted always reads
+    less, with no margin needed. (Until 25 Dec 2026 the check allowed 30 s more, a margin with no recorded reason,
+    while docs/browser-test.md said "less than the time since the press".)
+    """
+    return uptime < elapsed
 
 
 def _power_cycle_is_told(session: BoardSession, evidence: EvidenceLog, baseline: str, timeout: float = 60.0) -> None:
