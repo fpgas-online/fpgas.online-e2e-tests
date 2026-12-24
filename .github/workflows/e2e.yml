@@ -261,7 +261,7 @@ jobs:
           rc=0
           xvfb-run -a uv run pytest tests/shared -v -s "${args[@]}" \
             --screenshot only-on-failure --video retain-on-failure --tracing retain-on-failure \
-            --output test-results || rc=$?
+            --output test-results --junitxml test-results/junit.xml || rc=$?
           if [ "$rc" -eq 6 ]; then
             echo "observed=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -277,15 +277,65 @@ jobs:
           echo "::error title=Nothing observed::nothing observed at $SITE: every live test skipped (the reasons are in the suite step's summary)"
           echo "**Nothing observed at $SITE:** every live test skipped; see the suite step for each reason." >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      # A failure whose full recording is already kept uploads its screenshots only (issue 40): one fingerprint per
+      # site and per failed test (e2e/fingerprint.py), and a record of the full uploads still kept, carried from
+      # run to run in the Actions cache (no artefact storage). Every step of it may fail without failing the job,
+      # and any failure of it ends in the full upload, never in none. A disruptive run always uploads in full.
+      - name: Restore the record of full uploads
+        if: ${{ failure() && inputs.disruptive != true }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .e2e-fingerprints
+          key: e2e-fingerprints-${{ matrix.site }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: e2e-fingerprints-${{ matrix.site }}-
+      - name: Is each failure's full recording already kept?
+        id: same
+        if: ${{ failure() && inputs.disruptive != true }}
+        continue-on-error: true
+        env:
+          SITE: ${{ matrix.site }}
+        run: |
+          uv run python -m e2e.fingerprint check --site "$SITE" \
+            --junit test-results/junit.xml --record .e2e-fingerprints/record.json
       - name: Upload artefacts
+        id: full
         # Only when the job failed, or was cancelled or stopped at its time limit, which is when a hung run's
         # pictures and traces are needed (#83). A passing run uploads nothing.
-        if: failure() || cancelled()
+        if: ${{ (failure() || cancelled()) && steps.same.outputs.same != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ matrix.site }}-${{ github.run_id }}
           path: test-results/
-          retention-days: 7
+          # 3 days: a failure is read within a day, and the job's summary and log stay after the artefact is
+          # gone. Artefact storage may count against the organisation's allowance (issue 104).
+          retention-days: 3
+      - name: Upload the screenshots only
+        # Every failed test's full recording is kept from an earlier run: the job summary names each one, and
+        # the board, which the screenshots show too.
+        if: ${{ failure() && steps.same.outputs.same == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.site }}-${{ github.run_id }}-screenshots
+          path: test-results/**/*.png
+          retention-days: 3
+      - name: Record this full upload
+        id: record
+        if: ${{ failure() && steps.full.outcome == 'success' && inputs.disruptive != true }}
+        continue-on-error: true
+        env:
+          SITE: ${{ matrix.site }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          uv run python -m e2e.fingerprint record --site "$SITE" --run-id "$RUN_ID" \
+            --junit test-results/junit.xml --record .e2e-fingerprints/record.json
+      - name: Keep the record for the next run
+        if: ${{ failure() && steps.record.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .e2e-fingerprints
+          key: e2e-fingerprints-${{ matrix.site }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   audit:
     # Every board at the site, one row per board, in the job summary. Only by

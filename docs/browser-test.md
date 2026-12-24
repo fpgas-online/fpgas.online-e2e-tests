@@ -164,9 +164,21 @@ An example of an open alarm is
   fpgas.online-e2e-tests carries an address outside the documentation ranges
   ([fpgas.online-e2e-tests issue 79](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/79)).
 - **Pictures only of failures.** Screenshots, videos and traces are kept only for a test that failed, and are uploaded
-  only when the job failed or was cancelled. They are kept 7 days, and everything an audit uploads 14
+  only when the job failed or was cancelled. They are kept 3 days, and everything an audit uploads 14
   ([fpgas.online-e2e-tests issue 83](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/83)). A run that
-  passes uploads nothing.
+  passes uploads nothing. Each board page is recorded as well as the page that picks the board, beside its
+  screenshot: its own video, and in a disruptive test (the Reset, the load) its trace too. A trace stores every
+  video segment the page fetched (the index page's was 270 MB in one Reset, against 8.5 MB of video), so a board
+  page's is kept only where it explains what a failure did (fpgas.online-e2e-tests issue 104). A failure is
+  uploaded in full once: while that full upload is kept, a later run in which every failed test fails the same way
+  uploads its screenshots only, and its job summary names, for each failed test, the board and the run that holds
+  the full recording. "The same way" is the same site, the same test and the same reason, whichever board; a
+  disruptive run, a cancelled run and any fault in this check upload in full (fpgas.online-e2e-tests issue 40).
+- **Every camera reading of the Reset.** While the Reset test waits for the picture to stop, it prints each reading
+  as it takes it: the time, the clock read, which player showed it (WHEP or HLS) and how much of the clock changed
+  since the reading before from the same player (none for the first reading after the page changes player). Its
+  result lists all of them, passed or failed
+  (fpgas.online-e2e-tests issue 104).
 
 ## Who is told
 
