@@ -108,6 +108,11 @@ class _FakeCamera:
     def shot_with_selector(self):
         return self.shot(), "#video-player1 video"
 
+    def box_words(self):
+        return None  # a page with no camera-lost box (site issue 333)
+
+    _read = camera.Camera._read
+
     def check_stopped(self, *a, **k):
         return camera.Camera.check_stopped(self, *a, **k)
 
@@ -234,6 +239,9 @@ class _SwitchingCamera(camera.Camera):
 
     def player_state(self):
         return {}
+
+    def box_words(self):
+        return None  # a page with no camera-lost box (site issue 333)
 
 
 def _picture(colour, selector):
@@ -468,3 +476,226 @@ def test_a_tick_that_cannot_be_measured_never_ends_the_check(monkeypatch):
     stopped, detail = cam.check_stopped(timeout=5.0, gap=0.0)
     assert stopped, detail  # the same verdict main gives: five still, readable readings after the unreadable one
     assert "2: " in detail and "tick - (first shot of this player)" in detail
+
+
+# -- the Reset's camera, judged (issue 104) --------------------------------------------------------------------------
+
+import datetime  # noqa: E402
+
+from e2e.camera import BOX, ClockOrder, Reading, StopJudge, box_verdict, seconds_after  # noqa: E402
+
+# Run 51647102565 (welland, acorn-olive 0x0054e48664b04854, 24 Dec 2026): all 20 readings of its Reset, as its job log
+# printed them; the gateway cut the power at 19:01:41 and the board said cam-streaming at 19:02:42.
+RUN_51647102565 = [
+    ("19:01:52.148", "19:01:40", "WHEP", None), ("19:01:55.683", "19:01:40", "WHEP", 0.0),
+    ("19:01:59.283", "19:01:40", "WHEP", 0.0), ("19:02:03.771", "19:01:40", "WHEP", 0.0),
+    ("19:02:07.358", "19:01:02", "HLS", None), ("19:02:11.101", "19:01:06", "HLS", 0.01158),
+    ("19:02:14.556", "19:01:10", "HLS", 0.01920), ("19:02:17.986", "19:01:13", "HLS", 0.00841),
+    ("19:02:21.432", "19:01:17", "HLS", 0.00873), ("19:02:24.872", "19:01:20", "HLS", 0.02047),
+    ("19:02:28.341", "19:01:23", "HLS", 0.00873), ("19:02:32.772", "19:01:27", "HLS", 0.00889),
+    ("19:02:37.172", "19:01:31", "HLS", 0.01619), ("19:02:40.619", "19:01:36", "HLS", 0.01079),
+    ("19:02:44.092", "19:01:38", "HLS", 0.00825), ("19:02:48.937", "19:01:40", "HLS", 0.01872),
+    ("19:02:54.510", "19:01:40", "HLS", 0.0), ("19:02:59.195", "19:01:40", "HLS", 0.0),
+    ("19:03:02.863", "19:01:40", "HLS", 0.0), ("19:03:08.586", "19:01:40", "HLS", 0.0),
+]
+CUT = "19:01:41"
+
+
+def _at(clock: str) -> datetime.datetime:
+    return datetime.datetime.fromisoformat(f"2026-12-24T{clock}+00:00")
+
+
+def _readings(rows) -> list[Reading]:
+    return [Reading(_at(at), clock, player, tick) for at, clock, player, tick in rows]
+
+
+def _box(at: str, words: str, frames=((1200, 40.05), (900, 31.2))) -> Reading:
+    return Reading(_at(at), None, BOX, None, words, frames)
+
+
+def test_seconds_after_counts_across_midnight_both_ways():
+    assert seconds_after("19:01:45", CUT) == 4
+    assert seconds_after("19:01:02", CUT) == -39
+    assert seconds_after("00:00:02", "23:59:58") == 4
+    assert seconds_after("23:59:58", "00:00:02") == -4
+
+
+def test_run_51647102565_was_not_a_stop_its_frozen_whep_had_four_readings_and_hls_replayed_older_video():
+    """It passed on readings 16 to 20, the HLS replay ending on the frame WHEP froze on. Judged now: no stop before
+    the replay; and the five HLS readings of '19:01:40' at the end are still a stop, as that frame did stick."""
+    judge = StopJudge(5, CUT)
+    verdicts = [judge.feed(item) for item in _readings(RUN_51647102565)]
+    assert verdicts[:19] == [""] * 19
+    assert verdicts[19].startswith("clock stuck at '19:01:40' across 5 readable readings")
+
+
+def test_run_51647102565_shows_a_clock_going_back_in_time_at_reading_5():
+    order = ClockOrder()
+    for item in _readings(RUN_51647102565):
+        order.add(item)
+    ok, detail = order.verdict()
+    assert not ok
+    assert detail.startswith("19:02:07.358 UTC, clock '19:01:02', HLS, tick - (first shot of this player) came after "
+                             "19:02:03.771 UTC, clock '19:01:40', WHEP, tick 0.000%: 38 s back in time, and "
+                             "19:02:11.101 UTC, clock '19:01:06', HLS, tick 1.158% after it")
+
+
+def test_a_frozen_clock_carries_across_a_change_of_player():
+    rows = RUN_51647102565[:4] + [("19:02:07.358", "19:01:40", "HLS", None)]
+    judge = StopJudge(5, CUT)
+    verdicts = [judge.feed(item) for item in _readings(rows)]
+    assert verdicts[-1] == ("clock stuck at '19:01:40' across 5 readable readings (across a change of player: HLS, "
+                            "WHEP)")
+
+
+def test_a_run_needs_still_pixels_between_two_readings_of_one_player():
+    alternating = [(f"19:01:{50 + i}.0", "19:01:40", "WHEP" if i % 2 else "HLS", None) for i in range(8)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in _readings(alternating))
+    moving = [("19:01:50.0", "19:01:40", "WHEP", None)] + [(f"19:01:5{i}.0", "19:01:40", "WHEP", 0.02)
+                                                           for i in range(1, 6)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in _readings(moving))
+
+
+def test_a_clock_after_the_cut_came_from_a_camera_still_sending():
+    rows = [(f"19:01:5{i}.0", "19:01:45", "WHEP", 0.0 if i else None) for i in range(7)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in _readings(rows))
+    assert "7 readings showed a clock more than 1 s after the cut at 19:01:41 UTC" in judge.why_not()
+
+
+WORDS = "Camera reconnecting: no picture since 19:01:40 UTC; the board's power was cut at 19:01:41 UTC"
+
+
+def test_the_box_with_no_frame_decoded_under_it_is_a_stop():
+    items = _readings(RUN_51647102565[:1]) + [_box(f"19:01:5{i}.5", WORDS) for i in range(5)]
+    judge = StopJudge(5, CUT)
+    verdicts = [judge.feed(item) for item in items]
+    assert verdicts[-1].startswith("the page's camera-lost box stayed up across 5 readings and no <video> under it "
+                                   "decoded a frame (frames [(1200, 40.05), (900, 31.2)]); the last clock before it "
+                                   "'19:01:40'")
+    assert verdicts[:-1] == [""] * 5
+
+
+def test_the_box_is_no_stop_while_frames_still_arrive_under_it():
+    items = [_box(f"19:01:5{i}.5", WORDS, ((1200 + i, 40.0 + i), None)) for i in range(7)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in items)
+
+
+def test_the_box_needs_a_frame_count_and_the_box_of_a_host_with_no_stream_is_not_it():
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(_box(f"19:01:5{i}.5", WORDS, (None, None))) for i in range(7))
+    judge = StopJudge(5, CUT)
+    other = "No camera picture from this board right now"
+    assert not any(judge.feed(_box(f"19:01:5{i}.5", other)) for i in range(7))
+
+
+def test_the_box_is_no_stop_after_a_clock_from_after_the_cut():
+    items = _readings([("19:01:50.0", "19:01:49", "WHEP", None)]) + [_box(f"19:01:5{i}.5", WORDS) for i in range(6)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in items)
+
+
+def test_a_clock_ahead_of_when_it_was_read_is_a_misread_never_the_newest():
+    """Measured on welland pi37: '15:59:01' -> '15:59:45' -> '15:59:13', read at about 15:59:05 to 15:59:13."""
+    order = ClockOrder()
+    for at, clock in [("15:59:05.0", "15:59:01"), ("15:59:09.0", "15:59:45"), ("15:59:13.0", "15:59:13"),
+                      ("15:59:16.0", "15:59:16")]:
+        order.add(Reading(datetime.datetime.fromisoformat(f"2026-12-24T{at}+00:00"), clock, "HLS", 0.01))
+    ok, detail = order.verdict()
+    assert ok, detail
+    assert "1 readings ahead of their own time, taken as misreads" in detail
+
+
+def test_one_misread_back_in_time_is_not_a_finding_two_running_are():
+    def order_of(clocks):
+        order = ClockOrder()
+        for i, clock in enumerate(clocks):
+            order.add(Reading(_at("19:01:50.0") + datetime.timedelta(seconds=3 * i), clock, "WHEP", 0.01))
+        return order.verdict()
+
+    assert order_of(["19:01:49", "19:01:52", "19:01:25", "19:01:58", "19:02:01"])[0]
+    assert order_of(["19:01:49", "19:01:52", "19:01:54"])[0]  # 2 s: OCR and a second boundary
+    assert not order_of(["19:01:49", "19:01:52", "19:01:25", "19:01:28"])[0]
+    assert order_of([None, None]) == (False, "no clock was readable from the click until the picture was back, so the "
+                                             "order is not known")
+
+
+def test_the_box_claim_on_time_in_its_words_with_the_gateways_cut():
+    assert box_verdict((_at("19:01:42.300"), WORDS), CUT)[0]
+    ok, detail = box_verdict((_at("19:01:49.200"), WORDS), CUT)
+    assert not ok and detail.startswith("on 8.2 s after the cut, against 5 s")
+    ok, detail = box_verdict((_at("19:01:42.300"), WORDS.replace("since 19:01:40", "since 19:01:30")), CUT)
+    assert not ok and "its 'since' is -11 s from the cut" in detail
+    ok, detail = box_verdict((_at("19:01:42.300"), WORDS.replace("cut at 19:01:41", "cut at 19:01:39")), CUT)
+    assert not ok and "it says the power was cut at 19:01:39, the gateway at 19:01:41" in detail
+    assert box_verdict((_at("19:01:44.0"), "Camera reconnecting: no picture since 19:01:41 UTC"), CUT)[0]
+    ok, detail = box_verdict((_at("19:01:42.300"), "Camera gone"), CUT)
+    assert not ok and "not in the words" in detail
+    assert box_verdict(None, CUT) == (False, f"the page never showed its camera-lost box ({camera.NO_PICTURE}) after "
+                                             "the cut at 19:01:41 UTC")
+
+
+class _ScriptedCamera(_SwitchingCamera):
+    """Shots, the clock read from each, and the box, by script: (clock or None, player selector, frame step) or
+    ("box", words, frames)."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.item = None
+        self.selector = "#video-player1"
+        self.port = "1"
+
+    def _next(self):
+        if self.script:
+            self.item = self.script.pop(0)
+        return self.item
+
+    def box_words(self):
+        item = self._next()
+        return item[1] if item[0] == "box" else None
+
+    def frames(self):
+        return self.item[2]
+
+    def shot_with_selector(self):
+        clock, selector, step = self.item
+        self.clock_now = clock
+        return _frame(step), selector
+
+
+@pytest.fixture
+def scripted_ocr(monkeypatch):
+    holder = {}
+    monkeypatch.setattr(camera.ocr, "read_clock", lambda _img: holder["camera"].clock_now)
+    monkeypatch.setattr(camera.time, "sleep", lambda _s: None)
+    return holder
+
+
+def test_check_stopped_stops_on_the_box_and_feeds_the_order(scripted_ocr, capsys):
+    frames = ((500, 20.0), None)
+    cam = _ScriptedCamera([("19:01:40", WHEP, 1)] + [("box", WORDS, frames)] * 10)
+    scripted_ocr["camera"] = cam
+    order = ClockOrder()
+    stopped, detail = cam.check_stopped(timeout=5.0, gap=0.0, cut=CUT, order=order)
+    assert stopped, detail
+    assert "camera-lost box stayed up across 5 readings" in detail and f"box {WORDS!r}" in detail
+    assert order.count == 1
+    assert sum("waiting for the picture to stop" in ln for ln in capsys.readouterr().out.splitlines()) == 6
+
+
+def test_check_back_needs_an_advancing_clock_after_the_cut_not_a_replay(scripted_ocr):
+    replay = [(f"19:01:{i:02d}", HLS, i) for i in range(2, 40, 3)]
+    after = [(f"19:03:{i:02d}", WHEP, i) for i in range(21, 30, 3)]
+    cam = _ScriptedCamera(replay + after)
+    scripted_ocr["camera"] = cam
+    order = ClockOrder()
+    back, detail = cam.check_back(timeout=5.0, cut=CUT, order=order, gap=3.0)
+    assert back, detail
+    assert detail.startswith("clock '19:03:21' -> '19:03:24' on WHEP, after the cut at 19:01:41 UTC")
+    cam = _ScriptedCamera(replay)
+    scripted_ocr["camera"] = cam
+    back, detail = cam.check_back(timeout=0.2, cut=CUT, gap=3.0)
+    assert not back and detail.startswith("the picture was not back within 0.2s with a clock after the cut")

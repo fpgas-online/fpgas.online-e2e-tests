@@ -227,3 +227,16 @@ def test_the_reset_journey_chooses_the_wording_by_site():
 def test_the_pi_booted_since_the_press_only_when_its_uptime_is_less(uptime, elapsed, booted):
     assert journeys.booted_since_the_press(uptime, elapsed) is booted
     assert "booted_since_the_press(after, elapsed)" in inspect.getsource(journeys._reset_and_boot)
+
+
+
+def test_the_reset_judges_the_camera_against_the_cut_and_names_a_clock_going_back():
+    """Issue 104: the camera's stop and return are judged against the gateway's cut, every reading goes to one clock
+    order, and that order, and the box at welland, are claims of their own."""
+    source = inspect.getsource(journeys._reset_and_boot)
+    assert "camera.check_stopped(timeout=120, cut=cut, order=order)" in source
+    assert "camera.check_back_with_recovery(timeout=BOOT_BUDGET, cut=cut, order=order)" in source
+    assert 'evidence.claim("the picture never showed a clock older than one it had already shown"' in source
+    assert "box_verdict(box_seen[0] if box_seen else None, cut)" in source
+    assert "site_of(page.url) in NO_PICTURE_SITES" in source
+    assert "look_for_box()" in inspect.getsource(journeys._power_cycle_is_told)

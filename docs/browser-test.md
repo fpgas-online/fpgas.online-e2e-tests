@@ -176,8 +176,9 @@ An example of an open alarm is
   disruptive run, a cancelled run and any fault in this check upload in full (fpgas.online-e2e-tests issue 40).
 - **Every camera reading of the Reset.** While the Reset test waits for the picture to stop, it prints each reading
   as it takes it: the time, the clock read, which player showed it (WHEP or HLS) and how much of the clock changed
-  since the reading before from the same player (none for the first reading after the page changes player). Its
-  result lists all of them, passed or failed
+  since the reading before from the same player (none for the first reading after the page changes player). While
+  the page's camera-lost box covers the picture, a reading is the box's words and each player's count of decoded
+  frames. Its result lists all of them, passed or failed, and so does the wait for the picture to come back
   (fpgas.online-e2e-tests issue 104).
 
 ## Who is told
@@ -223,7 +224,14 @@ The upload and the Reset below are tested once a day by the daily full run, abov
   - that every state line read is in one of the site's wordings;
   - that the power stayed off 9 to 20 s by the gateway's times;
   - that the state line gives the same cut and on times as the gateway, to the second;
-  - that the camera stops sending, so the power really went, and then comes back;
+  - that the camera stops sending, so the power really went: the clock stays at one value no later than the cut for
+    five readings running, whichever player shows it, with its pixels still; or the page's camera-lost box covers it
+    and no player decodes a frame for five readings, the last clock before it no later than the cut;
+  - at welland, that the page puts its camera-lost box over the picture within 5 s of the cut, saying the last
+    picture came within 2 s of the cut, and the gateway's cut time when it gives one (fpgas.online-site issue 333);
+  - that the picture comes back: a clock after the cut that advances on one player, not merely the box going away;
+  - that the picture never shows a clock more than 2 s older than one it has already shown, from the press until it
+    is back: old video replayed as live fails this (fpgas.online-e2e-tests issue 104);
   - that the status log reports the Pi's ssh server back with the Pi's own line, `piview: ssh-up`. A site whose pages
     are older than those in `PAGE_STATE_SITES`, ps1 today, may still write "ssh server started.", and there only that
     counts: a `piview: ssh-up` line there fails at once, so that the site is added to `PAGE_STATE_SITES`
