@@ -46,7 +46,8 @@ exact tree being pushed:
 
     uv run python scripts/check_then_push.py BRANCH
 
-It runs as its own process, so it stops at the first failure. `set -e` in a
+It runs as its own process, so it stops at the first failure, refuses while any
+file is uncommitted or untracked, and pushes the commit it tested by its hash. `set -e` in a
 command line run inside an `&&` list, as Claude Code's Bash tool runs one, does
 not stop anything.
 

@@ -36,12 +36,16 @@ def _runner(git, fail=None):
     return run, ran
 
 
-def test_it_pushes_after_both_checks_pass_with_an_explicit_refspec():
+def test_it_pushes_the_tested_commit_by_its_hash_after_both_checks_pass():
+    """Review of PR 112: `br:br` pushed the local ref br, which need not be the HEAD that was tested."""
     git = Git()
     run, ran = _runner(git)
     assert check_then_push.check_then_push("br", ["fo-run"], run=run, out=git.out) == 0
-    assert ran == [["fo-run", *check_then_push.CHECKS[0]], ["fo-run", *check_then_push.CHECKS[1]],
-                   ["git", "push", "origin", "br:br"]]
+    assert ran == [
+        ["fo-run", *check_then_push.CHECKS[0]],
+        ["fo-run", *check_then_push.CHECKS[1]],
+        ["git", "push", "origin", f"{'a' * 40}:refs/heads/br"],
+    ]
 
 
 def test_a_failed_ruff_pushes_nothing(capsys):
@@ -59,11 +63,24 @@ def test_a_failed_unit_suite_pushes_nothing():
     assert not any(cmd[0] == "git" for cmd in ran)
 
 
-def test_uncommitted_changes_stop_it_before_any_check():
-    git = Git(status=" M e2e/camera.py")
-    run, ran = _runner(git)
-    assert check_then_push.check_then_push("br", run=run, out=git.out) == 1
-    assert ran == []
+def test_uncommitted_or_untracked_files_stop_it_before_any_check():
+    for status in (" M e2e/camera.py", "?? tests/unit/conftest.py"):
+        git = Git(status=status)
+        run, ran = _runner(git)
+        assert check_then_push.check_then_push("br", run=run, out=git.out) == 1
+        assert ran == []
+
+
+def test_it_asks_git_for_untracked_files_too():
+    asked = []
+
+    def out(*args):
+        asked.append(args)
+        return "a" * 40 if args[1] == "rev-parse" else ""
+
+    check_then_push.check_then_push("br", run=lambda cmd: 0, out=out)
+    assert ("git", "status", "--porcelain") in asked
+    assert not any("--untracked-files=no" in args for args in asked)
 
 
 def test_a_head_or_tree_that_moved_during_the_checks_pushes_nothing():
