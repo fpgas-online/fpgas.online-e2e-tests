@@ -236,7 +236,8 @@ deploy holds welland, and by nothing else.
   - that the picture never shows, in two readings running, a clock more than 15 s older than one it had already shown
     and confirmed by the next reading, from the gateway's on line until it is back: old video replayed as live (38 s
     old in fpgas.online-site issue 333) fails this, on any site whose page still does it, while a fall-back to the
-    slower view after a lost picture (7 to 12 s behind the camera, measured in real Chrome on 24 Dec 2026, UTC) does not
+    slower view after a lost picture does not: up to about 12 s behind the camera (7 to 12 s in five simulated losses
+    in real Chrome on 24 Dec 2026, UTC; 3 to 4 s after the one real Reset of run 51671988792)
     (fpgas.online-e2e-tests issue 104);
   - that the status log reports the Pi's ssh server back with the Pi's own line, `piview: ssh-up`. A site whose pages
     are older than those in `PAGE_STATE_SITES`, ps1 today, may still write "ssh server started.", and there only that
