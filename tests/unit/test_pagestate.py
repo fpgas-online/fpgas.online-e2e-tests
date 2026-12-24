@@ -493,18 +493,60 @@ def test_both_records_offer_the_board_only_after_the_new_boots_check(path):
 
 def test_the_times_are_printed_in_utc():
     ok, detail = registrywatch.offered_verdict(timed_samples(RESET_309), the_cut(RESET_309))
-    assert detail.startswith("the gateway cut the power at 00:07:27 UTC; reads begun from 00:07:28 UTC: ")
+    assert detail.startswith("the gateway cut the power at 00:07:27 UTC; the registry stopped offering it at "
+                             "00:07:29.8 UTC (+3 s): checking, offered False, check pass, 2.9 s after the off line's "
+                             "second began: ")
     assert "until 00:08:30.6 UTC (+64 s): checking, offered False, check verifying" in detail
     assert "then 00:09:05.2 UTC (+98 s): operational, offered True, check pass, its check set at 00:09:04 UTC" in detail
     assert "00:07:29.8 UTC (+3 s): checking" in registrywatch.verdict(timed_samples(RESET_309))[1]
 
 
-def test_a_read_in_the_cuts_own_second_may_still_offer_the_board():
-    """The 23 Dec record: the read begun 0.5 s into the off line's second still offered it, as the registry had not
-    yet heard of the cut."""
-    samples = timed_samples(RUN_2)
-    assert samples[1].offered is True and samples[1].at.second == the_cut(RUN_2).second
-    assert registrywatch.offered_verdict(samples, the_cut(RUN_2))[0]
+def filled(path: Path) -> list[registrywatch.Sample]:
+    """The record with the reads it did not log put back: it logged a row only when it changed, reading once a second
+    (fixtures/pagestate/README.md), so each gap holds reads that said what the row before said."""
+    samples, out = timed_samples(path), []
+    for here, there in zip(samples, samples[1:] + [None]):
+        out.append(here)
+        if there is None:
+            break
+        at = here.at + datetime.timedelta(seconds=1)
+        while at < there.at - datetime.timedelta(seconds=0.3):
+            out.append(dataclasses.replace(here, at=at, t=here.t + (at - here.at).total_seconds()))
+            at += datetime.timedelta(seconds=1)
+    return out
+
+
+@pytest.mark.parametrize("path", [RESET_309, RUN_2])
+def test_reads_still_offering_the_board_just_after_the_cut_are_the_registrys_lag_not_a_fault(path):
+    """Review of PR 109: at the recorder's 1 s, both records hold an unlogged read 1 to 2 s after the off line's
+    second that still offered the board; the window opens at the registry's own flip."""
+    samples = filled(path)
+    cut = the_cut(path)
+    lag = [s for s in samples if s.at >= cut + datetime.timedelta(seconds=1) and s.offered is True and s.t < 10]
+    assert lag, "the filled record holds a read after the cut's second that still offered the board"
+    ok, detail = registrywatch.offered_verdict(samples, cut)
+    assert ok, detail
+
+
+def test_a_registry_that_does_not_stop_offering_the_board_within_its_bound_fails():
+    cut = the_cut(RESET_309)
+    samples = [dataclasses.replace(s, offered=True, condition="operational") if s.at < cut + datetime.timedelta(
+        seconds=12) else s for s in filled(RESET_309)]
+    ok, detail = registrywatch.offered_verdict(samples, cut)
+    assert not ok and "did not stop offering the board by 00:07:38 UTC (10 s after the off line's second)" in detail
+    never = [dataclasses.replace(s, offered=True) for s in timed_samples(RESET_309)]
+    assert "none of" in registrywatch.offered_verdict(never, cut)[1]
+
+
+def test_a_check_time_with_no_zone_is_no_check_time():
+    row = {**recorded_rows(RESET_309)[-1]}
+    row["check"] = {**row["check"], "at": "2026-12-24T00:09:04.174444"}
+    sample = registrywatch.read_row(registry_document(row), SERIAL, 1.0)
+    assert sample.check_at is None and sample.check == "pass"
+    samples = timed_samples(RESET_309)
+    samples[-1] = dataclasses.replace(samples[-1], check_at=None)
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok and "with no check time after the cut" in detail
 
 
 def _replace(samples, i, **changes):
@@ -517,8 +559,16 @@ def test_still_offered_after_the_cut_fails():
     """Site issue 331's second case: the row stays operational and offered after the power is cut."""
     samples = _replace(timed_samples(RESET_309), 2, condition="operational", offered=True)
     ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok and "the registry did not stop offering the board by 00:07:38 UTC" in detail
+
+
+def test_offered_again_between_the_flip_and_the_new_check_fails():
+    """Site issue 331's case as it was seen: offered False after the cut, then offered on the old pass when the new
+    boot registers, before its check."""
+    samples = _replace(timed_samples(RESET_309), 3, condition="operational", offered=True, check="pass")
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
     assert not ok
-    assert "00:07:29.8 UTC (+3 s): operational, offered True, check pass, before any read said verifying" in detail
+    assert "00:08:29.2 UTC (+62 s): operational, offered True, check pass, before any read said verifying" in detail
 
 
 def test_offered_on_the_old_pass_after_verifying_fails():
@@ -526,7 +576,7 @@ def test_offered_on_the_old_pass_after_verifying_fails():
     old = samples[2].check_at  # the check of the boot before the cut
     samples = _replace(samples, -1, check_at=old)
     ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
-    assert not ok and "with a check time before the cut" in detail
+    assert not ok and "with no check time after the cut" in detail
 
 
 def test_offered_with_no_verifying_read_fails_even_with_a_new_check_time():

@@ -25,10 +25,12 @@ RESTARTING = ("operational", "checking")
 CONDITIONS_FROM = "fpgas.online-site 4b19559 management/src/management/views/fpgas.py:555 and 570"
 PERIOD = 1.0
 TIMEOUT = 10
-# The gateway's off line gives whole seconds, and a read begun within that second may come before the cut reaches the
-# registry: the 23 Dec record (fixtures/pagestate/reset-10s-run-2-2026-12-23.jsonl) has one, begun 0.5 s into the
-# off line's second, that still offered the board. So the window starts at the end of the cut's second.
-CUT_SECOND = datetime.timedelta(seconds=1)
+# The registry stops offering a board only when the gateway's power-cycle record reaches the site (site 6426bbe
+# fleet/src/fleet/services.py, _cut_since_beat): both recorded Resets (fixtures/pagestate) were still offered at a read
+# about 1 to 2 s after the off line's second, and offered False at the next. So the window is not opened at the cut:
+# it opens at the first read that says offered False, which must begin within FLIP of the off line's second. Measured
+# from the registry's own flip, clock skew between the runner and the gateway does not matter there.
+FLIP = datetime.timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,8 @@ def read_row(text: str, serial: str, t: float, at: datetime.datetime | None = No
         check_at = datetime.datetime.fromisoformat(check["at"]) if isinstance(check.get("at"), str) else None
     except ValueError:
         check_at = None
+    if check_at is not None and check_at.tzinfo is None:
+        check_at = None  # a time with no zone cannot be put against the cut: no check time
     return Sample(t, row.get("condition"), row.get("offered"), check.get("result"), at=at, check_at=check_at)
 
 
@@ -109,18 +113,25 @@ def cut_time(off_at: str, near: datetime.datetime) -> datetime.datetime:
 
 
 def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool, str]:
-    """From the end of the cut's second until the new boot's check has passed, no read offers the board (e2e-tests
-    issue 108; site issue 331's second case). The first read after the cut that offers it again must be operational
-    with check "pass", after a read that said "verifying", and with a check time after the cut: that pass is the new
-    boot's, not the old one carried over. An unreadable read, or one with no time, in the window fails: it cannot
-    show the board was not offered. A watch that ends before the board is offered again passes, and says so."""
-    begins = cut + CUT_SECOND
-    head = f"the gateway cut the power at {cut:%H:%M:%S} UTC; reads begun from {begins:%H:%M:%S} UTC"
+    """From the registry's first "offered False" after the cut until the new boot's check has passed, no read offers
+    the board (e2e-tests issue 108; site issue 331's second case). That first read must begin within FLIP of the off
+    line's second. The first read after it that offers the board again must be operational with check "pass", after a
+    read that said "verifying", and with a check time after the cut: that pass is the new boot's, not the old one
+    carried over. An unreadable read in the window fails: it cannot show the board was not offered. A watch that ends
+    before the board is offered again passes, and says so. An offer shorter than one read apart is not seen."""
+    head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
     if not samples or any(s.at is None for s in samples):
         return False, f"{head}: a read has no time, so the window cannot be placed"
-    window = [s for s in samples if s.at >= begins]
-    if not window:
-        return False, f"{head}: none (the last began at {samples[-1].when()})"
+    after = [s for s in samples if s.at >= cut]
+    flip = next((s for s in after if s.offered is False and not s.error), None)
+    by = cut + datetime.timedelta(seconds=1) + FLIP
+    if flip is None or flip.at > by:
+        seen = f"the first was {flip.said()}" if flip else f"none of {len(after)} reads after the cut"
+        return False, (f"{head}: the registry did not stop offering the board by {by:%H:%M:%S} UTC "
+                       f"({FLIP.seconds} s after the off line's second); {seen}")
+    head = (f"{head}; the registry stopped offering it at {flip.said()}, "
+            f"{(flip.at - cut).total_seconds():.1f} s after the off line's second began")
+    window = samples[samples.index(flip):]
     verifying = None
     for s in window:
         if s.error:
@@ -134,7 +145,7 @@ def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool
             return True, (f"{head}: {window.index(s)} reads offered False until {verifying.said()}, then "
                           f"{s.said()}, its check set at {s.check_at:%H:%M:%S} UTC, after the cut")
         why = ("before any read said verifying" if verifying is None
-               else "with a check time before the cut" if not new_pass else "and not as operational with check pass")
+               else "with no check time after the cut" if not new_pass else "and not as operational with check pass")
         return False, f"{head}: {s.said()}, {why}: offered while the board was off or not yet checked"
     return True, (f"{head}: all {len(window)} offered False; the board was not offered again before the watch ended "
                   f"({window[-1].said()})")
