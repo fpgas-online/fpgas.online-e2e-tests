@@ -1,4 +1,4 @@
-"""A board's row in the site's registry, read once a second while a Reset runs (e2e-tests issue 91).
+"""A board's row in the site's registry, read in rounds while a Reset runs (e2e-tests issue 91).
 
 A Reset's board is restarting, not gone: from the cut until its next boot's check ends the registry calls it
 "checking", and when the check passes "operational" again. "attention" is what a Pi gets that stopped checking in
@@ -7,10 +7,11 @@ fleet/src/fleet/services.py:541-562, condition(); the registry's words for them,
 fpgas.py:555 and 570). So a row that reads either during a Reset is the site taking the restart for an outage.
 
 Each round also reads the public board list, /fpgas/, which is what a visitor is offered: the site builds it with a
-reader of its own (fpgas.online-site 20eb2b0 pibfpgas/src/pibfpgas/views.py:18, pis.py:243-253: offered_checks), not
-the registry's, and leaves out every board it does not offer. A one-second sampler cannot show that an offer shorter
-than a read never happened: the site's own unit tests guard that race (site issue 331); these reads check that the
-list and the registry agree on a real Reset (e2e-tests issue 108).
+reader of its own (fpgas.online-site 20eb2b0 pibfpgas/src/pibfpgas/views.py:18, pis.py:243-253: offered_checks), not the
+registry's, and leaves out every board it does not offer. A round is the registry's read, the list's read, then a pause
+of PERIOD, so reads come PERIOD plus the time of two reads apart. A sampler cannot show that an offer shorter than the
+time between two reads never happened: the site's own unit tests guard that race (site issue 331); these reads check
+that the list and the registry agree on a real Reset (e2e-tests issue 108).
 
 The reads go through urllib in a thread of their own, as the visitor-side proofs of 24 Dec 2026 read the row
 (scratch data/visitor/2026-12-24/reset-309): Playwright's pages belong to the test's thread and are busy waiting on
@@ -161,7 +162,8 @@ def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool
     line's second. The first read after it that offers the board again must be operational with check "pass", after a
     read that said "verifying", and with a check time after the cut: that pass is the new boot's, not the old one
     carried over. An unreadable read in the window fails: it cannot show the board was not offered. A watch that ends
-    before the board is offered again passes, and says so. An offer shorter than one read apart is not seen."""
+    before the board is offered again passes, and says so. An offer shorter than the time between two reads is not
+    seen."""
     head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
     if not samples or any(s.at is None for s in samples):
         return False, f"{head}: a read has no time, so the window cannot be placed"
@@ -207,9 +209,10 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
     the registry is no fault; a listing at the new boot's first beat (site issue 331) is followed by registry reads that
     still say offered False, so it fails. Both times are this runner's own, so the gateway's clock does not matter.
     Registry reads after its re-offer are not judged here, as offered_verdict does not judge them. An unreadable read in
-    the window fails, of the list or of the registry between a listing and the re-offer. Every change of the list is
-    printed, with the longest gap between two registry reads, which a list read widens. An offer shorter than one read
-    apart is not seen."""
+    the window fails, of the list or of the registry between a listing and the re-offer, as does a registry read there
+    that does not say whether it offers the board. Every change of the list is printed, with the longest gap between
+    two registry reads, which a list read widens, whatever the verdict. An offer shorter than the time between two reads
+    is not seen."""
     head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
     if not listings or any(x.at is None or x.done is None for x in listings):
         return False, f"{head}: a read of the board list has no time, so the window cannot be placed"
@@ -220,6 +223,8 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
             shown.append(x.said())
             last = key
     changes = f"; the list changed ({LISTED_FROM}): " + "; ".join(shown)
+    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
+    changes += f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
     after = [x for x in listings if x.at >= cut]
     flip = next((x for x in after if x.listed is False and not x.error), None)
     by = cut + datetime.timedelta(seconds=1) + FLIP
@@ -236,8 +241,6 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
     # The registry's own flip, as offered_verdict places it: its reads just after the cut may still offer the board.
     stopped = next((s for s in timed if s.at >= cut and s.offered is False), None)
     reoffer = None if stopped is None else next((s for s in timed if s.at > stopped.at and s.offered is True), None)
-    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
-    changes += f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
     window = listings[listings.index(flip):]
     for x in window:
         if x.error:
@@ -245,7 +248,8 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
         if not x.listed:
             continue
         unknown = None if reoffer is None else next(
-            (s for s in samples if s.error and s.at is not None and x.done < s.at < reoffer.at), None)
+            (s for s in samples if s.at is not None and x.done < s.at < reoffer.at
+             and (s.error or not isinstance(s.offered, bool))), None)
         if unknown is not None:
             return False, (f"{head}: {x.said()}, then the registry read {unknown.said()}, before its re-offer, so "
                            f"whether the list was ahead of it then is not known{changes}")

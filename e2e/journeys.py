@@ -447,7 +447,7 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         evidence.ground_truth("the web terminal works before the reset, so uptime can be read", False, detail=str(exc))
     before = _uptime_seconds(terminal, evidence, "before the reset")
 
-    # The board's row in the site's registry, once a second from before the click to the end (e2e.registrywatch): a
+    # The board's row in the site's registry, in rounds from before the click to the end (e2e.registrywatch): a
     # restart is never an outage there. A board whose row cannot be found is not reset.
     site = urlsplit(page.url)
     watch = RegistryWatch(f"{site.scheme}://{site.netloc}", board.hostname)

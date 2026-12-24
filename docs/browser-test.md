@@ -252,15 +252,16 @@ deploy holds welland, and by nothing else.
     until its new boot's check passed: the first read that offers it again comes after a read saying "verifying",
     and its check is dated after the cut. Each read is printed with its UTC time; an offer shorter than the time
     between two reads is not seen (fpgas.online-e2e-tests issue 108).
-  - that the public board list, the site's `/fpgas/` page, left the board out within 10 s of the gateway's off line,
-    and did not list it again until the registry offered it again. The page is what a visitor is offered, and the site
-    builds it with a reader of its own, not the registry's (fpgas.online-site issue 331). It is read in each round just
-    after the registry's row, and every change is printed beside the registry's, with the longest gap between two
-    registry reads. A read that lists the board passes when the registry's re-offer began before it ended or is the
-    next registry read after it (the check may pass between the two reads of one round); both are timed by the
-    runner's clock. A sampler that reads once a second cannot show that an offer shorter than a
-    read never happened: the site's own unit tests are the guard for that race; this checks that the two readers agree
-    on a real Reset (fpgas.online-e2e-tests issue 108).
+  - that the public board list, the site's `/fpgas/` page, left the board out within 10 s of the gateway's off line, and
+    did not list it again until the registry offered it again. The page is what a visitor is offered, and the site
+    builds it with a reader of its own, not the registry's (fpgas.online-site issue 331). Each round reads the
+    registry's row, then the list, then pauses 1 s, so two reads of either are 1 s plus the time of both reads apart.
+    Every change of the list is printed beside the registry's, with the longest gap between two registry reads. A read
+    that lists the board passes when the registry's re-offer began before it ended or is the next registry read after it
+    (the check may pass between the two reads of one round); both are timed by the runner's clock. An offer shorter than
+    the time between two reads is not seen, so a pass cannot show that such an offer never happened: the site's own unit
+    tests are the guard for that race; this checks that the two readers agree on a real Reset (fpgas.online-e2e-tests
+    issue 108).
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power
   cycle makes, and `tests/test_release.py` for the release command.
