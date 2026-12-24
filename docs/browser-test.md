@@ -97,10 +97,39 @@ fpgas.online-e2e-tests is active, so GitHub's 60-day inactivity rule does not ap
 a check that does not use GitHub's scheduler, are in
 [fpgas.online-e2e-tests issue 87: GitHub drops most schedule slots, and the alarm runs on the same scheduler](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/87).
 
+## The daily full run
+
+Once a day a third workflow, `daily-full.yml`, runs the whole suite at welland with the two tests the two-hourly run
+skips: the Reset, a power cut of about two minutes, and an Acorn load, `load.md`'s volatile load and never the flash
+(fpgas.online-e2e-tests issue 96). Nothing else on a schedule tests them: a site change of 12 Dec 2026 broke the Reset
+test, and nothing noticed until a run by hand on 24 Dec.
+
+- **Which board.** The first idle one of the list in `e2e/daily_boards.toml`, by label: acorn-olive
+  0x0054e48664b04854, then acorn-willow 0x0054b48664b04854. Only Acorn hosts at welland are on it: never a protected
+  board, a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host. A unit test holds the list to that.
+- **A visitor first.** The suite's in-use check decides each time. A board with a visitor on its terminal is passed
+  over, never Reset, and the next on the list is tried. A board that is absent from welland's registry stops the run:
+  absent is not idle. That is the rule visitors already live with when someone runs the suite.
+- **What counts as tested.** The first board not passed over decides, and no board after it is run. The day passes
+  only when both the Reset and the load ran and passed there. If either skipped because a visitor came or a deploy
+  began, or every board had a visitor, the job's step `The Reset and the load did not both run: not tested` says so.
+  A skip for any other reason fails the day.
+- **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
+  meet the board gone. Not on the hour, where GitHub drops most slots.
+- **Apart from the two-hourly run.** It is its own workflow, so its failure never turns an `e2e` run red, and the
+  site's `/management/` page and the alarms above do not read it. It shares their lock on welland's boards, so it never
+  runs beside a run by hand, an audit or the scheduled run there: one waits for the other. GitHub keeps one waiting run
+  per lock, so a third queued meanwhile cancels the waiting one, in either workflow.
+- **A deploy.** Welland's deploy hold is read as in `e2e` when the run starts: held, nothing is tested; unreadable, the
+  job fails. The suite reads it again just before each Reset and each load, as it does for every run that obeys the
+  hold, and refuses while a deploy is in progress or the hold cannot be read. Nothing in it names or reaches the other
+  site.
+
 ## What opens and closes an alarm
 
 A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issues true. It reads the runs of
-`e2e.yml` on `main`; runs of other branches never count.
+`e2e.yml` on `main`, and for its last two rows those of `daily-full.yml`; runs of other branches never count. The
+48-hour alarm is quiet in the daily workflow's first 48 hours.
 
 | Issue title | Opens when | Closes when |
 |---|---|---|
@@ -109,6 +138,8 @@ A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issu
 | `welland: not tested for 24 hours` | no run in 24 hours tested welland, and a deploy hold kept it from being tested in at least one | a run tests welland |
 | `ps1: not tested for 24 hours` | the same for ps1 | a run tests ps1 |
 | `no scheduled browser test has started for 24 hours` | the newest scheduled run is more than 24 hours old, or there is none | a scheduled run starts |
+| `daily full run: failed` | the newest daily run that tested a board failed, or a fault stopped it before the suite ran | a daily run passes |
+| `daily full run: not tested for 48 hours` | no daily run in 48 hours tested a board, whatever the cause: no run started, a hold, every board busy | a daily run tests a board |
 
 Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
 the other's issue. A run that broke before testing, with failed unit tests or a failed plan job, counts as a failure
@@ -166,6 +197,8 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
   tests nothing there; the job's step says "SIMULATED", and the alarm does not count it as a real hold.
   `simulate_unreadable_hold_at` likewise treats one site's hold as unreadable without reading it: that site's job
   fails, marked "SIMULATED", the other site is tested, and the alarm counts the simulated site as no result.
+- After a site deploy at welland the coordinator dispatches one run of the `daily full run` workflow by hand;
+  nothing starts it automatically, because this repository does not know of deploys.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:
@@ -175,10 +208,13 @@ Run the suite only by hand against a site you may test: it uses the live boards 
 
 ## What nothing tests
 
+The upload and the Reset below are tested once a day by the daily full run, above, and by nothing else.
+
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
-  skipped unless `--disruptive` is given with named boards. The scheduled workflow never passes it.
-- **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way. Run by hand, it
-  checks, in order:
+  skipped unless `--disruptive` is given with named boards. The two-hourly workflow never passes it; the daily full
+  run does, on one board a day (above).
+- **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way, except in the
+  daily full run. When it runs, it checks, in order:
   - that the camera is live and the Pi's uptime can be read, before the press;
   - that the status box reports the switch;
   - the gateway's two lines in the pressing page's own log, the off and then the on, "by the Reset" or by the switch

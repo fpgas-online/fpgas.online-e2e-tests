@@ -539,3 +539,42 @@ def test_a_disruptive_audit_with_no_identity_check_refuses_both_cells(monkeypatc
     row, ran = _audit(monkeypatch, disruptive=True)
     assert "upload" not in ran and "power cycle" not in ran
     assert "no identity check" in row.check("upload").detail
+
+
+# -- the deploy hold, read again before each disruptive action (issue 96) --------------------------------------------
+
+
+def _hold(held=None, unreadable=None):
+    from e2e.deploy_hold import Hold, HoldUnreadable
+
+    def read():
+        if unreadable:
+            raise HoldUnreadable(unreadable)
+        return Hold("welland", held is not None, held or "welland is not held: tested")
+
+    return read
+
+
+def test_a_deploy_in_progress_refuses_the_disruption_even_for_a_listed_idle_board():
+    text = _registered(("pi-sw2-p11", "00000000665fad00", "operational"))
+    guard = DisruptionGuard(SITE, fetch=lambda _url: text, hold=_hold(held="welland: a deploy is in progress"))
+    said = guard.refusal(_board("pi-sw2-p11"))
+    assert "a deploy is in progress" in said and "nothing disruptive is done" in said
+
+
+def test_a_hold_that_cannot_be_read_refuses_too():
+    text = _registered(("pi-sw2-p11", "00000000665fad00", "operational"))
+    guard = DisruptionGuard(SITE, fetch=lambda _url: text, hold=_hold(unreadable="HTTP 502"))
+    assert "cannot be read (HTTP 502)" in guard.refusal(_board("pi-sw2-p11"))
+
+
+def test_not_held_or_no_hold_reader_lets_the_other_checks_decide():
+    text = _registered(("pi-sw2-p11", "00000000665fad00", "operational"))
+    assert DisruptionGuard(SITE, fetch=lambda _url: text, hold=_hold()).refusal(_board("pi-sw2-p11")) == ""
+    assert DisruptionGuard(SITE, fetch=lambda _url: text, hold=None).refusal(_board("pi-sw2-p11")) == ""
+
+
+def test_the_suites_guard_reads_the_hold_unless_told_to_ignore_it():
+    text = (Path(__file__).parents[2] / "tests" / "conftest.py").read_text()
+    assert 'hold=(lambda: deploy_hold.read(site.name)) if obey else None' in text
+    assert 'obey = pytestconfig.getoption("--deploy-hold") == "obey"' in text
