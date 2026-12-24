@@ -552,7 +552,8 @@ EXIT_FAILED = "exit-status-failed-"  # and the status number
 STATUS_COMMAND = (
     "e2e_status=$?; case $e2e_status in 0) echo exit-''status-ok;; *) echo exit-''status-failed-$e2e_status;; esac"
 )
-_STATUS_LINE = re.compile(r"^[ \t]*(exit-status-(?:ok|failed-(\d+)))[ \t]*$", re.MULTILINE)
+# A failure's number never starts with 0, so the parser alone never reads a failure word as 0.
+_STATUS_LINE = re.compile(r"^[ \t]*(exit-status-(?:ok|failed-([1-9]\d*)))[ \t]*$", re.MULTILINE)
 
 
 def read_exit_status(out: TerminalOutput) -> tuple[int | None, str]:

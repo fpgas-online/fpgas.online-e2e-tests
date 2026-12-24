@@ -81,7 +81,8 @@ def test_the_status_is_the_words(printed, status):
 @pytest.mark.parametrize(
     "printed",
     ["xexit-status-ok", "exit-status-ok!", "exit-status-failed-", "exit-status-failed-x", f"{EXIT_OK}\n{EXIT_OK}",
-     f"{EXIT_OK}\n{EXIT_FAILED}1", "exit-status-okay"],
+     f"{EXIT_OK}\n{EXIT_FAILED}1", "exit-status-okay", "exit-status-", "exit-status-failed-0",
+     "exit-status-failed-01"],
 )
 def test_anything_but_one_whole_answer_line_is_no_status(printed):
     assert read_exit_status(three(printed))[0] is None
