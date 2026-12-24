@@ -39,7 +39,7 @@ RETENTION_DAYS = 3
 # A board as the suite names it (e2e.picker.named: "<label> on <Pi label> at <hostname>", or the hostname alone):
 # board labels, Pi labels and hostnames of both sites.
 _BOARD = re.compile(
-    r"\b(?:acorn-[a-z]+ 0x[0-9a-f]{16}"
+    r"\b(?:[a-z0-9]+-[a-z]+ 0x[0-9a-f]{16}"
     r"|TT FPGA [0-9a-f]{16}"
     r"|Pi \d+(?: Model [AB]\+?)?(?: Rev [\d.]+)? \d+ GB [0-9a-f]{8,16}"
     r"|pi-sw\d+-p\d+"
@@ -53,6 +53,10 @@ _SCRUB = [
     (re.compile(r"\bseed \d+\b"), "seed <n>"),
     (re.compile(r"\b\d{8,}\b"), "<n>"),  # run and job numbers, epoch times
     (re.compile(r"\b\d+(\.\d+)?\s?(ms|s|min|h|%)(?![A-Za-z])"), "<amount>"),
+    (re.compile(r"\b\d{1,2}:\d{2}\s?(am|pm)\b", re.IGNORECASE), "<time>"),
+    # Every number left: window numbers, login counts, tmux session numbers change from run to run. Two failures
+    # that differ only in a number are taken as one; their screenshots and logs still carry it.
+    (re.compile(r"(?<![A-Za-z_])\d+(?![A-Za-z_])"), "<n>"),  # not inside a name ("e2e")
 ]
 
 
@@ -74,11 +78,18 @@ def scrubbed(text: str) -> str:
     return " ".join(text.split())
 
 
+def _clause(line: str) -> str:
+    """A line's first clause: up to its first " (" or "; ", where measurements and detail begin."""
+    return re.split(r" \(|; ", line.strip(), maxsplit=1)[0]
+
+
 def reason(message: str) -> str:
-    """A failure's reason: its first line, and the lines indented one step under it up to each one's first " (",
-    scrubbed. Deeper lines are detail (measurements, quoted page text) and are left out."""
+    """A failure's reason, scrubbed: its first line's first clause, and the first clause of each line indented one
+    step under it. Deeper lines are detail (measurements, quoted page text) and are left out. A Playwright timeout
+    names only the action on its first line ("Page.click: Timeout 30000ms exceeded."); what it waited for is the
+    first "waiting for" line of its call log, which is kept too."""
     lines = message.splitlines() or [""]
-    parts = [lines[0].strip()]
+    parts = [_clause(lines[0])]
     step = None
     for line in lines[1:]:
         if not line.strip() or not line[:1].isspace():
@@ -86,7 +97,11 @@ def reason(message: str) -> str:
         indent = len(line) - len(line.lstrip())
         step = indent if step is None else step
         if indent == step:
-            parts.append(line.strip().split(" (", 1)[0])
+            parts.append(_clause(line))
+    if any(line.strip() == "Call log:" for line in lines):
+        waited = next((line.strip() for line in lines if line.strip().startswith(("waiting for", "- waiting for"))), "")
+        if waited:
+            parts.append(_clause(waited.lstrip("- ")))
     return scrubbed(" | ".join(parts))
 
 
@@ -192,7 +207,23 @@ def recorded(site: str, failures: list[Failure], record: dict, run_id: str, now:
 
 
 def _read(path: Path) -> dict:
-    return json.loads(path.read_text()) if path.exists() else {}
+    """The record; raises if it cannot be read, so `check` fails and the job uploads in full."""
+    record = json.loads(path.read_text()) if path.exists() else {}
+    for entry in record.values():
+        datetime.datetime.fromisoformat(entry["until"])  # raises on a record this code cannot read
+        str(entry["run_id"])
+    return record
+
+
+def _read_or_start_again(path: Path) -> dict:
+    """The record for `record`: one that cannot be read is replaced, and the log says so. Kept, it would be restored
+    at every run and make every later check fail, so every failure would upload in full with nothing saying why."""
+    try:
+        return _read(path)
+    except Exception as exc:  # noqa: BLE001 - any unreadable record is replaced the same way
+        print(f"::warning title=Fingerprint record replaced::the record of full uploads could not be read ({exc!r}); "
+              "this run starts a new one")
+        return {}
 
 
 def _append(variable: str, text: str) -> None:
@@ -212,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     now = datetime.datetime.now(datetime.UTC)
     failures = failures_from_junit(args.junit)
-    record = _read(args.record)
+    record = _read(args.record) if args.command == "check" else _read_or_start_again(args.record)
     if args.command == "check":
         same, lines = decide(args.site, failures, record, now)
         for line in lines:

@@ -42,7 +42,9 @@ PS1 = [
     _ps1("pi3", "None"),
 ]
 
-# Run 51582748739 (issue 93): the Reset test's teardown raised an exception group of two.
+# Run 51582748739 (issue 93): the Reset test's teardown raised an exception group of two. The frames are shortened
+# (marked "..."), and the claim's detail and the long tmux bar are cut where marked "[cut]"; every kept line is as
+# the log has it.
 ISSUE_93_TEXT = textwrap.dedent(
     """\
       + Exception Group Traceback (most recent call last):
@@ -55,12 +57,12 @@ ISSUE_93_TEXT = textwrap.dedent(
         |     assert not evidence.failures, (
         | AssertionError: test_reset_button_power_cycles_the_board[chromium] recorded evidence that did not hold:
         |     [claim] the status box reports the Pi's ssh server coming back
-        |       'ssh server started.' never appeared after the click; the box added: '12:19:29 UTC: visitor: pressed Reset'
-        | assert not [Evidence(kind=<EvidenceKind.CLAIM: 'claim'>, …)]
+        |       'ssh server started.' never appeared after the click; the box added: '12:19:29 UTC: visitor: pressed Reset\\n12:19:29 UTC: reset: the power is cut, [cut]
+        | assert not [Evidence(kind=<EvidenceKind.CLAIM: 'claim'>, [cut]
         +---------------- 2 ----------------
         | Traceback (most recent call last):
         |   File ".../tests/shared/conftest.py", line 222, in board_page
-        | e2e.terminal.WindowLeftBehind: the test left its web terminal window behind on the board: acorn-olive 0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8 at pi-sw2-p44: closed window 3 (it was window 1)
+        | e2e.terminal.WindowLeftBehind: the test left its web terminal window behind on the board: acorn-olive 0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8 at pi-sw2-p44: closed window 1; tmux's bar now reads '[default-20:h* [cut] pi-sw2-p44 12:24pm' (this page made 3 logins; a window of an earlier one cannot be reached from here)
         +------------------------------------
     """
 )
@@ -112,14 +114,25 @@ def test_an_exception_groups_sub_exceptions_are_in_its_reason():
         "AssertionError: test_reset_button_power_cycles_the_board[chromium] recorded evidence that did not hold:\n"
         "    [claim] the status box reports the Pi's ssh server coming back\n"
         "      'ssh server started.' never appeared after the click; the box added: '12:19:29 UTC: visitor: pressed "
-        "Reset'",
+        "Reset\\n12:19:29 UTC: reset: the power is cut, [cut]",
         "e2e.terminal.WindowLeftBehind: the test left its web terminal window behind on the board: acorn-olive "
-        "0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8 at pi-sw2-p44: closed window 3 (it was window 1)",
+        "0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8 at pi-sw2-p44: closed window 1; tmux's bar now reads "
+        "'[default-20:h* [cut] pi-sw2-p44 12:24pm' (this page made 3 logins; a window of an earlier one cannot be "
+        "reached from here)",
     ]
     reason = ISSUE_93.reason()
     assert "[claim] the status box reports the Pi's ssh server coming back" in reason
     assert "never appeared" not in reason  # a deeper line is detail
     assert "WindowLeftBehind" in reason and "acorn-olive" not in reason
+    assert reason.endswith("e2e.terminal.WindowLeftBehind: the test left its web terminal window behind on the board: "
+                           "<board>: closed window <n>")  # the tmux bar's time and the login count are out
+
+
+def test_a_window_left_behind_in_another_run_is_the_same_failure():
+    """Review of PR 107: the window number, the tmux session, its clock and the login count change every run."""
+    again = ISSUE_93_TEXT.replace("closed window 1", "closed window 2").replace("default-20", "default-30")
+    again = again.replace("12:24pm", "3:07am").replace("made 3 logins", "made 2 logins")
+    assert Failure(RESET, ISSUE_93.message, again).fingerprint("welland") == ISSUE_93.fingerprint("welland")
 
 
 def test_two_different_teardown_failures_of_one_test_are_two_fingerprints():
@@ -135,19 +148,35 @@ def test_the_same_failure_at_two_sites_is_two_fingerprints():
     ("text", "scrubbed"),
     [
         ("off at 17:36:20 UTC, on at 17:36:30.5", "off at <time> UTC, on at <time>"),
-        ("at 05:33 UTC", "at <time> UTC"),
-        ("lspci -nn -s 0001:01:00.0", "lspci -nn -s 0001:01:00.0"),  # a PCI address is not a time
+        ("at 05:33 UTC, bar 12:24pm", "at <time> UTC, bar <time>"),
+        ("lspci -nn -s 0001:01:00.0", "lspci -nn -s <n>:<n>:<n>.<n>"),  # a PCI address is not a time
         ("2026-12-24T17:39:44.123Z", "<when>"),
         ("seed 1625377322", "seed <n>"),
         ("run 51633775863", "run <n>"),
         ("within 120s, 2.5 ms, 0.71%", "within <amount>, <amount>, <amount>"),
+        ("closed window 3 of default-20 in e2e.terminal", "closed window <n> of default-<n> in e2e.terminal"),
         ("ssh to 192.0.2.7 failed", "ssh to <address> failed"),
         ("pi-sw2-p44 and Pi 4 Model B 2 GB 1000000040f6bf6d", "<board> and <board>"),
         ("TT FPGA fd1a167bd863a198 on Pi 4 Model B 2 GB 1000000040f6bf6d at pi-sw2-p33", "<board>"),
+        ("netv2-basil 0x0038a44663258854 on Pi 4 Model B 2 GB 1000000040f6bf6d", "<board>"),
     ],
 )
 def test_scrubbed_takes_out_what_changes_from_run_to_run(text, scrubbed):
     assert fp.scrubbed(text) == scrubbed
+
+
+def test_a_playwright_timeout_keeps_what_it_waited_for():
+    """Review of PR 107: the first line names only the action; two timeouts on two elements are two failures."""
+    def timeout(selector):
+        return (
+            "TimeoutError: Page.click: Timeout 30000ms exceeded.\nCall log:\n"
+            f'  - waiting for locator("{selector}")\n    - locator resolved to <button>\n'
+        )
+
+    assert fp.reason(timeout("#wssh-connect")) == (
+        'TimeoutError: Page.click: Timeout <amount> exceeded. | waiting for locator("#wssh-connect")'
+    )
+    assert fp.reason(timeout("#wssh-connect")) != fp.reason(timeout("#refresh-video-player3"))
 
 
 def test_a_hostname_already_in_a_full_name_is_not_named_twice():
@@ -278,6 +307,18 @@ def test_a_report_with_no_failed_test_is_an_error_so_the_upload_is_full(tmp_path
     junit.write_text('<testsuites><testsuite><testcase classname="t" name="ok"/></testsuite></testsuites>')
     with pytest.raises(ValueError, match="no failed test"):
         fp.main(["check", "--site", "ps1", "--junit", str(junit), "--record", str(tmp_path / "r.json")])
+
+
+def test_a_record_that_cannot_be_read_fails_the_check_and_is_replaced_by_the_next_full_upload(pytester, tmp_path):
+    """Review of PR 107: kept, an unreadable record would be restored at every run and fail every later check."""
+    junit = _junit(pytester)
+    record = tmp_path / "record.json"
+    record.write_text('{"abc": {"run_id": "1"}}')  # no "until"
+    args = ["--site", "ps1", "--junit", str(junit), "--record", str(record)]
+    with pytest.raises(KeyError):
+        fp.main(["check", *args])
+    assert fp.main(["record", *args, "--run-id", "7"]) == 0
+    assert {e["run_id"] for e in json.loads(record.read_text()).values()} == {"7"}
 
 
 def test_a_missing_report_is_an_error_so_the_upload_is_full(tmp_path):
