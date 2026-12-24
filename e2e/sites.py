@@ -10,3 +10,9 @@ SITES = {
 # The sites whose name has an IPv6 address. e2e.ipv6 fails a site that is here and has none, and one that has one and
 # is not here.
 IPV6_SITES = {"welland"}
+
+# The sites whose board pages are the ones e2e.pagestate was read from (fpgas.online-site 4b19559 and later): the state
+# line and the status socket's heartbeat are checked there (e2e-tests issue 91). At any other site the board page is
+# older (ps1 publishes no deploy hold and its registry lists no cameras, as each run's log there shows) and they are
+# not checked; a page there that has the state line fails, so that the site is added here rather than left unchecked.
+PAGE_STATE_SITES = {"welland"}

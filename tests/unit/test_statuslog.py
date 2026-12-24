@@ -149,6 +149,7 @@ def test_the_reset_report_in_a_visitors_words_counts_and_a_refusal_does_not():
 
 def test_the_reset_journey_waits_through_the_status_logs_reset_report():
     """Pins the journey to the site's wording by way of StatusLog, not a literal of its own."""
-    source = inspect.getsource(journeys.reset_power_cycles_the_board)
+    source = "".join(inspect.getsource(f) for f in (journeys.reset_power_cycles_the_board, journeys._reset_and_boot,
+                                                     journeys._power_cycle_is_told))
     assert "wait_for_reset_report" in source
-    assert "set power" not in source
+    assert "set power" not in source  # the gateway's lines are read by e2e.pagestate, which says where each is from

@@ -1,0 +1,168 @@
+{"at": "20:09:11.420", "page": "A", "what": "page loaded", "url": "https://welland.fpgas.online/fpgas/pi-sw2-p44.html"}
+{"at": "20:09:14.442", "page": "B", "what": "page loaded", "url": "https://welland.fpgas.online/fpgas/pi-sw2-p44.html"}
+{"at": "20:09:14.455", "page": "A", "what": "state line", "text": "Passed its boot check 5 h ago, and has been running since. It is checked each time its Raspberry Pi starts. What was tested: pcie-link, pcie-bar0, rp1-pio, jtag, flash, ddr, p2-uart, p2-serial, scratch, p2-gpio, wiring. The full results"}
+{"at": "20:09:14.455", "page": "A", "what": "beside Reset", "text": ""}
+{"at": "20:09:14.455", "page": "A", "what": "log", "line": "20:09:11 UTC: socket connected"}
+{"at": "20:09:14.456", "page": "A", "what": "log", "line": "20:09:11 UTC: checking status: 44"}
+{"at": "20:09:14.456", "page": "A", "what": "log", "line": "20:09:11 UTC: status: PoE on"}
+{"at": "20:09:14.465", "page": "B", "what": "state line", "text": "Passed its boot check 5 h ago, and has been running since. It is checked each time its Raspberry Pi starts. What was tested: pcie-link, pcie-bar0, rp1-pio, jtag, flash, ddr, p2-uart, p2-serial, scratch, p2-gpio, wiring. The full results"}
+{"at": "20:09:14.465", "page": "B", "what": "beside Reset", "text": ""}
+{"at": "20:09:14.465", "page": "B", "what": "log", "line": "20:09:14 UTC: socket connected"}
+{"at": "20:09:14.465", "page": "B", "what": "log", "line": "20:09:14 UTC: checking status: 44"}
+{"at": "20:09:15.715", "page": "registry", "what": "before", "condition": "operational", "offered": true, "check": {"result": "pass", "at": "2026-12-23T14:22:31.251852+00:00"}, "last_seen": "2026-12-23T20:08:58.147352+00:00"}
+{"at": "20:09:15.744", "page": "A", "what": "pressing Reset"}
+{"at": "20:09:15.786", "page": "A", "what": "dialog", "text": "Reset this board? Everyone using it will be interrupted, and the files on its Raspberry Pi, uploads included, will be lost."}
+{"at": "20:09:15.793", "page": "A", "what": "toggle sent"}
+{"at": "20:09:16.367", "page": "A", "what": "toggle answered", "status": 200, "body": "{\"44\": [\"off\", \"pending\"]}", "took_s": 0.572}
+{"at": "20:09:16.536", "page": "registry", "what": "changed", "t_s": 0.0, "condition": "operational", "offered": true, "check": {"result": "pass", "at": "2026-12-23T14:22:31.251852+00:00"}, "last_seen": "2026-12-23T20:08:58.147352+00:00"}
+{"at": "20:09:17.659", "page": "C", "what": "page loaded", "url": "https://welland.fpgas.online/fpgas/pi-sw2-p44.html"}
+{"at": "20:09:17.662", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC. This line says when it is ready again."}
+{"at": "20:09:17.662", "page": "A", "what": "beside Reset", "text": "The power is cut, and comes back on by itself in a few seconds. The board then starts again and is checked before it can be used, which takes one and a half to three minutes, by board."}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: reset: the power is cut, and comes back on by itself in a few seconds; this log says when. The board then starts again and is checked before it can be used, which takes one and a half to three minutes, by board. The terminal and the camera connect again by themselves; if one does not, use its button under \"Only this page\"."}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: socket connected"}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: checking status: 44"}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: dhcp: del <v4> <pi-mac>"}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: visitor: pressed Reset"}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:16 UTC: status: PoE off"}
+{"at": "20:09:17.662", "page": "A", "what": "log", "line": "20:09:17 UTC: dhcp: released <v4> <pi-mac> (power-cycle)"}
+{"at": "20:09:17.666", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC. This line says when it is ready again."}
+{"at": "20:09:17.666", "page": "B", "what": "log", "line": "20:09:14 UTC: status: PoE on"}
+{"at": "20:09:17.666", "page": "B", "what": "log", "line": "20:09:16 UTC: snmp: set power off at 20:09:16 UTC; on due at 20:09:26 UTC"}
+{"at": "20:09:17.666", "page": "B", "what": "log", "line": "20:09:16 UTC: dhcp: del <v4> <pi-mac>"}
+{"at": "20:09:17.666", "page": "B", "what": "log", "line": "20:09:16 UTC: visitor: pressed Reset"}
+{"at": "20:09:17.666", "page": "B", "what": "log", "line": "20:09:17 UTC: dhcp: released <v4> <pi-mac> (power-cycle)"}
+{"at": "20:09:17.671", "page": "C", "what": "state line", "text": "(no state line) acorn-olive is restarting\n\nIts power was cut 1 s ago, so it is restarting: that takes about two minutes, and then the board is checked before it can be used again.\n\nThis page looks again every 30 seconds and opens the board as soon as it is ready.\n\nDetails of its Raspberry Pi \u00b7 All boards \u00b7 What fpgas.online is"}
+{"at": "20:09:17.671", "page": "C", "what": "no status log on this page"}
+{"at": "20:09:18.518", "page": "registry", "what": "changed", "t_s": 2.1, "condition": "checking", "offered": false, "check": {"result": "pass", "at": "2026-12-23T14:22:31.251852+00:00"}, "last_seen": "2026-12-23T20:08:58.147352+00:00"}
+{"at": "20:09:19.638", "page": "A", "what": "log", "line": "20:09:18 UTC: switch: link down"}
+{"at": "20:09:19.646", "page": "B", "what": "log", "line": "20:09:18 UTC: switch: link down"}
+{"at": "20:09:27.349", "page": "A", "what": "log", "line": "20:09:26 UTC: snmp: set power on at 20:09:26 UTC"}
+{"at": "20:09:27.357", "page": "B", "what": "log", "line": "20:09:26 UTC: snmp: set power on at 20:09:26 UTC"}
+{"at": "20:09:39.108", "page": "A", "what": "log", "line": "20:09:39 UTC: switch: link up"}
+{"at": "20:09:39.112", "page": "B", "what": "log", "line": "20:09:39 UTC: switch: link up"}
+{"at": "20:09:44.827", "page": "A", "what": "log", "line": "20:09:44 UTC: dhcp: add <v4> <pi-mac>"}
+{"at": "20:09:44.829", "page": "B", "what": "log", "line": "20:09:44 UTC: dhcp: add <v4> <pi-mac>"}
+{"at": "20:09:48.015", "page": "C", "what": "read failed", "error": "Page.evaluate: Execution context was destroyed, most likely because of a navigation"}
+{"at": "20:09:48.913", "page": "C", "what": "state line", "text": "(no state line) acorn-olive is restarting\n\nIts power was cut 31 s ago, and its network connection came up 9 s ago, so it is restarting: that takes about two minutes, and then the board is checked before it can be used again.\n\nThis page looks again every 30 seconds and opens the board as soon as it is ready.\n\nDetails of its Raspberry Pi \u00b7 All boards \u00b7 What fpgas.online is"}
+{"at": "20:09:59.159", "page": "A", "what": "log", "line": "20:09:58 UTC: switch: link down (the Pi's own system takes over its network port: an expected step of a network boot)"}
+{"at": "20:09:59.165", "page": "B", "what": "log", "line": "20:09:58 UTC: switch: link down (the Pi's own system takes over its network port: an expected step of a network boot)"}
+{"at": "20:10:00.052", "page": "A", "what": "log", "line": "20:09:59 UTC: dhcp: del <v4> <pi-mac>"}
+{"at": "20:10:00.052", "page": "A", "what": "log", "line": "20:09:59 UTC: dhcp: released <v4> <pi-mac> (link-down) (the Pi's own system takes over its network port: an expected step of a network boot)"}
+{"at": "20:10:00.056", "page": "B", "what": "log", "line": "20:09:59 UTC: dhcp: del <v4> <pi-mac>"}
+{"at": "20:10:00.056", "page": "B", "what": "log", "line": "20:09:59 UTC: dhcp: released <v4> <pi-mac> (link-down) (the Pi's own system takes over its network port: an expected step of a network boot)"}
+{"at": "20:10:05.469", "page": "A", "what": "log", "line": "20:10:04 UTC: switch: link up"}
+{"at": "20:10:05.475", "page": "B", "what": "log", "line": "20:10:04 UTC: switch: link up"}
+{"at": "20:10:10.881", "page": "A", "what": "log", "line": "20:10:10 UTC: dhcp: add <v4> <pi-mac>"}
+{"at": "20:10:10.884", "page": "B", "what": "log", "line": "20:10:10 UTC: dhcp: add <v4> <pi-mac>"}
+{"at": "20:10:11.100", "page": "A", "what": "log", "line": "20:10:10 UTC: dhcp: old <v4> <pi-mac>"}
+{"at": "20:10:11.108", "page": "B", "what": "log", "line": "20:10:10 UTC: dhcp: old <v4> <pi-mac>"}
+{"at": "20:10:14.227", "page": "A", "what": "log", "line": "20:10:14 UTC: dhcp: old <v4> <pi-mac>"}
+{"at": "20:10:14.234", "page": "B", "what": "log", "line": "20:10:14 UTC: dhcp: old <v4> <pi-mac>"}
+{"at": "20:10:15.593", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: online at 20:10:15 UTC. This line says when it is ready again."}
+{"at": "20:10:15.593", "page": "A", "what": "log", "line": "20:10:15 UTC: piview: online"}
+{"at": "20:10:15.597", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: online at 20:10:15 UTC. This line says when it is ready again."}
+{"at": "20:10:15.597", "page": "B", "what": "log", "line": "20:10:15 UTC: piview: online"}
+{"at": "20:10:16.539", "page": "registry", "what": "changed", "t_s": 60.0, "condition": "checking", "offered": false, "check": {"result": null, "at": null}, "last_seen": "2026-12-23T20:10:15.376997+00:00"}
+{"at": "20:10:16.542", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-verifying at 20:10:16 UTC. This line says when it is ready again."}
+{"at": "20:10:16.542", "page": "A", "what": "log", "line": "20:10:15 UTC: piview: cam-streaming"}
+{"at": "20:10:16.543", "page": "A", "what": "log", "line": "20:10:15 UTC: piview: network-online"}
+{"at": "20:10:16.543", "page": "A", "what": "log", "line": "20:10:15 UTC: piview: ssh-up"}
+{"at": "20:10:16.543", "page": "A", "what": "log", "line": "20:10:15 UTC: piview: time-synced"}
+{"at": "20:10:16.543", "page": "A", "what": "log", "line": "20:10:16 UTC: piview: fpga-verifying"}
+{"at": "20:10:16.545", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-verifying at 20:10:16 UTC. This line says when it is ready again."}
+{"at": "20:10:16.545", "page": "B", "what": "log", "line": "20:10:15 UTC: piview: cam-streaming"}
+{"at": "20:10:16.545", "page": "B", "what": "log", "line": "20:10:15 UTC: piview: network-online"}
+{"at": "20:10:16.546", "page": "B", "what": "log", "line": "20:10:15 UTC: piview: ssh-up"}
+{"at": "20:10:16.546", "page": "B", "what": "log", "line": "20:10:16 UTC: piview: time-synced"}
+{"at": "20:10:16.546", "page": "B", "what": "log", "line": "20:10:16 UTC: piview: fpga-verifying"}
+{"at": "20:10:16.750", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: network-state at 20:10:16 UTC. This line says when it is ready again."}
+{"at": "20:10:16.750", "page": "A", "what": "log", "line": "20:10:16 UTC: piview: network-state"}
+{"at": "20:10:16.752", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: network-state at 20:10:16 UTC. This line says when it is ready again."}
+{"at": "20:10:16.752", "page": "B", "what": "log", "line": "20:10:16 UTC: piview: network-state"}
+{"at": "20:10:17.833", "page": "registry", "what": "changed", "t_s": 61.2, "condition": "checking", "offered": false, "check": {"result": "verifying", "at": "2026-12-23T20:10:16.349786+00:00"}, "last_seen": "2026-12-23T20:10:15.376997+00:00"}
+{"at": "20:10:17.842", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:17 UTC. This line says when it is ready again."}
+{"at": "20:10:17.843", "page": "A", "what": "log", "line": "20:10:17 UTC: piview: pi-identified"}
+{"at": "20:10:17.844", "page": "A", "what": "log", "line": "20:10:17 UTC: piview: fpga-board-found"}
+{"at": "20:10:17.844", "page": "A", "what": "log", "line": "20:10:17 UTC: piview: fpga-test-started"}
+{"at": "20:10:17.851", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:17 UTC. This line says when it is ready again."}
+{"at": "20:10:17.852", "page": "B", "what": "log", "line": "20:10:17 UTC: piview: pi-identified"}
+{"at": "20:10:17.852", "page": "B", "what": "log", "line": "20:10:17 UTC: piview: fpga-board-found"}
+{"at": "20:10:17.852", "page": "B", "what": "log", "line": "20:10:17 UTC: piview: fpga-test-started"}
+{"at": "20:10:18.916", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-finished at 20:10:18 UTC. This line says when it is ready again."}
+{"at": "20:10:18.916", "page": "A", "what": "log", "line": "20:10:17 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.917", "page": "A", "what": "log", "line": "20:10:17 UTC: piview: network-state"}
+{"at": "20:10:18.917", "page": "A", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:18.917", "page": "A", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.917", "page": "A", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:18.917", "page": "A", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.919", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-finished at 20:10:18 UTC. This line says when it is ready again."}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:17 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:17 UTC: piview: network-state"}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:18.919", "page": "B", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-finished"}
+{"at": "20:10:18.922", "page": "C", "what": "state line", "text": "(no state line) acorn-olive is being checked\n\nIts Raspberry Pi checks the board each time it starts. The board can be used when the check passes.\n\nThis page looks again every 30 seconds and opens the board as soon as it is ready.\n\nDetails of its Raspberry Pi \u00b7 All boards \u00b7 What fpgas.online is"}
+{"at": "20:10:19.889", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:19 UTC. This line says when it is ready again."}
+{"at": "20:10:19.889", "page": "A", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:19.889", "page": "A", "what": "log", "line": "20:10:19 UTC: piview: fpga-test-finished"}
+{"at": "20:10:19.890", "page": "A", "what": "log", "line": "20:10:19 UTC: piview: fpga-board-identified"}
+{"at": "20:10:19.890", "page": "A", "what": "log", "line": "20:10:19 UTC: piview: fpga-test-started"}
+{"at": "20:10:19.893", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:19 UTC. This line says when it is ready again."}
+{"at": "20:10:19.893", "page": "B", "what": "log", "line": "20:10:18 UTC: piview: fpga-test-started"}
+{"at": "20:10:19.893", "page": "B", "what": "log", "line": "20:10:19 UTC: piview: fpga-test-finished"}
+{"at": "20:10:19.894", "page": "B", "what": "log", "line": "20:10:19 UTC: piview: fpga-board-identified"}
+{"at": "20:10:19.894", "page": "B", "what": "log", "line": "20:10:19 UTC: piview: fpga-test-started"}
+{"at": "20:10:33.188", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-finished at 20:10:33 UTC. This line says when it is ready again."}
+{"at": "20:10:33.189", "page": "A", "what": "log", "line": "20:10:33 UTC: piview: fpga-test-finished"}
+{"at": "20:10:33.203", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-finished at 20:10:33 UTC. This line says when it is ready again."}
+{"at": "20:10:33.204", "page": "B", "what": "log", "line": "20:10:33 UTC: piview: fpga-test-finished"}
+{"at": "20:10:34.051", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:33 UTC. This line says when it is ready again."}
+{"at": "20:10:34.051", "page": "A", "what": "log", "line": "20:10:33 UTC: piview: fpga-test-started"}
+{"at": "20:10:34.057", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:33 UTC. This line says when it is ready again."}
+{"at": "20:10:34.058", "page": "B", "what": "log", "line": "20:10:33 UTC: piview: fpga-test-started"}
+{"at": "20:10:40.733", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:39 UTC. This line says when it is ready again."}
+{"at": "20:10:40.734", "page": "A", "what": "log", "line": "20:10:39 UTC: piview: fpga-test-finished"}
+{"at": "20:10:40.735", "page": "A", "what": "log", "line": "20:10:39 UTC: piview: fpga-test-started"}
+{"at": "20:10:40.743", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:39 UTC. This line says when it is ready again."}
+{"at": "20:10:40.743", "page": "B", "what": "log", "line": "20:10:39 UTC: piview: fpga-test-finished"}
+{"at": "20:10:40.744", "page": "B", "what": "log", "line": "20:10:39 UTC: piview: fpga-test-started"}
+{"at": "20:10:43.952", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:43 UTC. This line says when it is ready again."}
+{"at": "20:10:43.953", "page": "A", "what": "log", "line": "20:10:43 UTC: piview: fpga-test-finished"}
+{"at": "20:10:43.953", "page": "A", "what": "log", "line": "20:10:43 UTC: piview: fpga-test-started"}
+{"at": "20:10:43.959", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:43 UTC. This line says when it is ready again."}
+{"at": "20:10:43.960", "page": "B", "what": "log", "line": "20:10:43 UTC: piview: fpga-test-finished"}
+{"at": "20:10:43.960", "page": "B", "what": "log", "line": "20:10:43 UTC: piview: fpga-test-started"}
+{"at": "20:10:48.149", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-started at 20:10:47 UTC. This line says when it is ready again."}
+{"at": "20:10:48.149", "page": "A", "what": "log", "line": "20:10:47 UTC: piview: fpga-test-finished"}
+{"at": "20:10:48.150", "page": "A", "what": "log", "line": "20:10:47 UTC: piview: fpga-test-started"}
+{"at": "20:10:48.156", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-started at 20:10:47 UTC. This line says when it is ready again."}
+{"at": "20:10:48.156", "page": "B", "what": "log", "line": "20:10:47 UTC: piview: fpga-test-finished"}
+{"at": "20:10:48.157", "page": "B", "what": "log", "line": "20:10:47 UTC: piview: fpga-test-started"}
+{"at": "20:10:48.681", "page": "C", "what": "read failed", "error": "Page.evaluate: Execution context was destroyed, most likely because of a navigation"}
+{"at": "20:10:51.716", "page": "A", "what": "state line", "text": "Restarting: its power was cut at 20:09:16 UTC; last step: fpga-test-finished at 20:10:51 UTC. This line says when it is ready again."}
+{"at": "20:10:51.716", "page": "A", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-finished"}
+{"at": "20:10:51.717", "page": "A", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-started"}
+{"at": "20:10:51.717", "page": "A", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-finished"}
+{"at": "20:10:51.721", "page": "B", "what": "state line", "text": "Restarting: its power was cut at 20:09:17 UTC; last step: fpga-test-finished at 20:10:51 UTC. This line says when it is ready again."}
+{"at": "20:10:51.721", "page": "B", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-finished"}
+{"at": "20:10:51.722", "page": "B", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-started"}
+{"at": "20:10:51.722", "page": "B", "what": "log", "line": "20:10:51 UTC: piview: fpga-test-finished"}
+{"at": "20:10:51.933", "page": "A", "what": "log", "line": "20:10:51 UTC: piview: fpga-verified"}
+{"at": "20:10:51.938", "page": "B", "what": "log", "line": "20:10:51 UTC: piview: fpga-verified"}
+{"at": "20:10:51.938", "page": "B", "what": "log", "line": "20:10:51 UTC: piview: tt-daemon-up"}
+{"at": "20:10:52.740", "page": "registry", "what": "changed", "t_s": 96.3, "condition": "operational", "offered": true, "check": {"result": "pass", "at": "2026-12-23T20:10:51.506403+00:00"}, "last_seen": "2026-12-23T20:10:15.376997+00:00"}
+{"at": "20:10:52.743", "page": "A", "what": "state line", "text": "Passed its boot check 0 s ago, and has been running since. It is checked each time its Raspberry Pi starts. What was tested: pcie-link, pcie-bar0, rp1-pio, jtag, flash, ddr, p2-uart, p2-serial, scratch, p2-gpio, wiring. The full results"}
+{"at": "20:10:52.743", "page": "A", "what": "log", "line": "20:10:51 UTC: piview: tt-daemon-up"}
+{"at": "20:10:52.745", "page": "B", "what": "state line", "text": "Passed its boot check 0 s ago, and has been running since. It is checked each time its Raspberry Pi starts. What was tested: pcie-link, pcie-bar0, rp1-pio, jtag, flash, ddr, p2-uart, p2-serial, scratch, p2-gpio, wiring. The full results"}
+{"at": "20:11:16.316", "page": "A", "what": "log", "line": "20:11:15 UTC: piview: online"}
+{"at": "20:11:16.319", "page": "B", "what": "log", "line": "20:11:15 UTC: piview: online"}
+{"at": "20:11:19.018", "page": "C", "what": "read failed", "error": "Page.evaluate: Execution context was destroyed, most likely because of a navigation"}
+{"at": "20:11:19.937", "page": "C", "what": "state line", "text": "(no state line) "}
+{"at": "20:11:21.089", "page": "C", "what": "state line", "text": "Passed its boot check 27 s ago, and has been running since. It is checked each time its Raspberry Pi starts. What was tested: pcie-link, pcie-bar0, rp1-pio, jtag, flash, ddr, p2-uart, p2-serial, scratch, p2-gpio, wiring. The full results"}
+{"at": "20:11:21.089", "page": "C", "what": "beside Reset", "text": ""}
+{"at": "20:11:21.319", "page": "C", "what": "log", "line": "20:11:21 UTC: socket connected"}
+{"at": "20:11:21.320", "page": "C", "what": "log", "line": "20:11:21 UTC: checking status: 44"}
+{"at": "20:11:22.200", "page": "C", "what": "log", "line": "20:11:21 UTC: status: PoE on"}
+{"at": "20:11:46.234", "page": "-", "what": "150 s after the press: the reads stop"}
+{"at": "20:11:46.652", "page": "-", "what": "browser closed"}

@@ -27,9 +27,13 @@ _POE_REPORT = re.compile(
     r"(?:^|\s)(?:status|reset): PoE ((?:on|off)(?: then (?:on|off))*)[ \t\r]*$", re.IGNORECASE | re.MULTILINE
 )
 # What a click on Reset adds to the box when the port was switched: since fpgas.online-site issue 217 in a visitor's
-# words, with what happens next behind them; before, the two states.
+# words, with what happens next behind them; before, the two states. Where the gateway switches the power back on by
+# itself after a pause (fpgas.online-poe's finisher, on at welland), the answer is that the power is cut and comes
+# back on by itself (fpgas.online-site 4b19559 pistat/src/pistat/static/dcws.js:60), and the gateway's own lines say
+# when (e2e.pagestate.power_cycle).
 RESET_REPORT = re.compile(
-    r"(?:^|\s)reset: (?:the power was cut and restored\b|PoE (?:on|off) then (?:on|off)[ \t\r]*$)",
+    r"(?:^|\s)reset: (?:the power was cut and restored\b|the power is cut, and comes back on by itself in a few "
+    r"seconds\b|PoE (?:on|off) then (?:on|off)[ \t\r]*$)",
     re.IGNORECASE | re.MULTILINE,
 )
 

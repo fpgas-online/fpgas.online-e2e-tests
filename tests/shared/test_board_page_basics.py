@@ -18,6 +18,10 @@ def test_a_board_page_gives_you_a_live_camera_and_a_working_terminal(board_page,
         journeys.camera_is_live(session, evidence)
         journeys.camera_and_terminal_are_large_enough(session, evidence)
         journeys.terminal_reaches_the_board(session, evidence)
+        # What the page says of the board and of its own connection (issue 91): last, so the heartbeat's wait
+        # overlaps the steps above.
+        journeys.state_line_says_ready(session, evidence)
+        journeys.status_log_stays_connected(session, evidence)
 
     # A visitor on the shared terminal: nothing typed, and the next idle board
     # of the same kind is tested; a skip only when there is none. A dead
