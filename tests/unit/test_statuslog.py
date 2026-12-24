@@ -218,7 +218,7 @@ def test_the_reset_journey_chooses_the_wording_by_site():
     ("uptime", "elapsed", "booted"),
     [
         (33.5, 81.5, True),  # run 51589942593 (24 Dec 2026): "uptime 33.5s (was 2670.5s), 81.5s since the click"
-        (250.8, 297.5, True),  # run 51582748739: "uptime 250.8 s after, 297.5 s since the click"
+        (250.8, 297.5, True),  # run 51582748739: "uptime 250.8s (was 43872.0s), 297.5s since the click"
         (2670.5, 81.5, False),  # the uptime before the press: no restart
         (81.5, 81.5, False),
         (100.0, 81.5, False),  # up to 30 s over passed before 25 Dec 2026

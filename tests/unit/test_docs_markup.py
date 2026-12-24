@@ -101,14 +101,15 @@ COPIED_BY_THE_DOCS = ["docs/browser-test.md"]
 LINK_LIMIT = 15
 # Each form a reader sees as a link, counted once per use. A reference definition ("[r]: url") shows nothing by itself;
 # each use of a defined label ("[r]", "[text][r]", "[r][]") is a link. A picture inside a link's text is part of it.
-_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*\S.*$", re.MULTILINE)
+_DEFINITION = re.compile(r"^(?:[ \t]*>)*[ ]{0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*\S.*$", re.MULTILINE)
 _INLINE = re.compile(
-    r"(?<!!)\[(?:[^\[\]\n]|!?\[[^\[\]\n]*\](?:\([^)\s]*\))?)*\]\([^)\s]*(?:[ \t]+\"[^\"\n]*\")?\)"
+    r"(?<!!)\[(?:[^\[\]\n]|!?\[[^\[\]\n]*\](?:\([^)\s]*\))?)*\]"
+    r"\((?:<[^<>\n]*>|[^)\s]*)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)"
 )
-_REFERENCE = re.compile(r"(?<![!\]\\])\[([^\[\]\n]+)\](?:\[([^\[\]\n]*)\])?(?![(:\[])")
-_AUTOLINK = re.compile(r"<[A-Za-z][\w+.-]{1,31}:[^\s<>]*>")
-_HTML_LINK = re.compile(r"<a\s[^>]*\bhref=", re.IGNORECASE)
-_BARE = re.compile(r"(?<![<(\"'/\w])(?:https?://|www\.)[^\s)<>]+")
+_REFERENCE = re.compile(r"(?<![!\]\\])\[(?!\^)([^\[\]\n]+)\](?:\[([^\[\]\n]*)\])?(?![(:\[])")
+_AUTOLINK = re.compile(r"<[A-Za-z][\w+.-]{1,31}:[^\s<>]*>|<[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>")
+_HTML_LINK = re.compile(r"<a\s[^>]*\bhref=[^>]*>", re.IGNORECASE)
+_BARE = re.compile(r"(?<![/\w.])(?:https?://|www\.)[^\s)<>\"']+")
 
 
 def links(text: str) -> list[str]:
@@ -156,6 +157,13 @@ def test_links_are_counted_as_a_reader_sees_them():
         ('<a href="https://x.example/1">x</a>', 1),
         ("www.example.org/page", 1),
         ("a <b:c> is no link, nor is <x>", 0),
+        # the second review's cases
+        ('a quoted "https://x.example/1" and (https://x.example/2) are linked by GitHub', 2),
+        ("[t](https://x.example/1 'x') [u](https://x.example/2 (y)) [v](<a b>)", 3),
+        ("<me@example.org>", 1),
+        ("> [r]: https://x.example/1\n\nsee [r]", 1),
+        ("a footnote[^1]\n\n[^1]: the note", 0),
+        ("foo.www.example.org is no address", 0),
     ],
 )
 def test_the_rarer_link_forms_are_counted_as_a_reader_sees_them(text, count):
