@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from e2e import board_names, known_failures, observed, protection
+from e2e import board_names, deploy_hold, known_failures, observed, protection
 from e2e.audit import NEEDS_DISRUPTIVE
 from e2e.evidence import EvidenceLog, checked
 from e2e.hold_plugin import DeployHoldPlugin
@@ -132,10 +132,16 @@ def boards_wanted(boards_resolved) -> set[str]:
 
 
 @pytest.fixture(scope="session")
-def disruption_guard(site, boards_resolved) -> DisruptionGuard:
-    """Says whether a board may be disrupted: not a protected device, whatever hostname it has now, and, for a
-    board --boards named, still the machine (by serial) it named."""
-    return DisruptionGuard(site, pinned={h: m.serial for h, m in boards_resolved.machines.items()})
+def disruption_guard(pytestconfig, site, boards_resolved) -> DisruptionGuard:
+    """Says whether a board may be disrupted: not a protected device, whatever hostname it has now, for a board
+    --boards named still the machine (by serial) it named, and, unless --deploy-hold ignore, no deploy in progress at
+    the site just now (issue 96). A refusal for a hold fails the test, and e2e.hold_plugin makes that a skip."""
+    obey = pytestconfig.getoption("--deploy-hold") == "obey"
+    return DisruptionGuard(
+        site,
+        pinned={h: m.serial for h, m in boards_resolved.machines.items()},
+        hold=(lambda: deploy_hold.read(site.name)) if obey else None,
+    )
 
 
 @pytest.fixture(scope="session")

@@ -24,6 +24,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 
 from e2e.board import Board
+from e2e.deploy_hold import HoldUnreadable
 from e2e.picker import named
 from e2e.site import Site
 
@@ -183,14 +184,24 @@ class DisruptionGuard:
 
     def __init__(
         self, site: Site, fetch: Callable[[str], str] = http_get, protected: dict | None = None,
-        pinned: dict[str, str] | None = None,
+        pinned: dict[str, str] | None = None, hold: Callable[[], object] | None = None,
     ):
         self.site = site
         self.fetch = fetch
         self.protected = load_protected() if protected is None else protected
         self.pinned = {hostname: serial.strip().lower() for hostname, serial in (pinned or {}).items()}
+        # The site's deploy hold, read again before each disruptive action (issue 96): a deploy that began after the
+        # run's start is met with a refusal, never with a Reset or a load. None with --deploy-hold ignore.
+        self.hold = hold
 
     def refusal(self, board: Board) -> str:
+        if self.hold is not None:
+            try:
+                hold = self.hold()
+            except HoldUnreadable as exc:
+                return f"the site's deploy hold cannot be read ({exc}), so nothing disruptive is done to {named(board)}"
+            if hold.held:
+                return f"a deploy is in progress ({hold.why}), so nothing disruptive is done to {named(board)}"
         try:
             registry = read_registry(self.site, self.fetch, self.protected)
         except RegistryError as exc:
