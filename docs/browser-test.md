@@ -135,7 +135,14 @@ An example of an open alarm is
 - **Pictures only of failures.** Screenshots, videos and traces are kept only for a test that failed, and are uploaded
   only when the job failed or was cancelled. They are kept 7 days, and everything an audit uploads 14
   ([fpgas.online-e2e-tests issue 83](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/83)). A run that
-  passes uploads nothing.
+  passes uploads nothing. Each board page is recorded as well as the page that picks the board, in its own video and
+  trace, beside its screenshot: the board page is opened in a browser context of its own, which the test's recording
+  options did not cover before
+  (fpgas.online-e2e-tests issue 104).
+- **Every camera reading of the Reset.** While the Reset test waits for the picture to stop, it prints each reading
+  as it takes it: the time, the clock read, which player showed it (WHEP or HLS) and how much of the clock changed
+  since the reading before. Its result lists all of them, passed or failed
+  (fpgas.online-e2e-tests issue 104).
 
 ## Who is told
 

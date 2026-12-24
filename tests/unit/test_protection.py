@@ -404,10 +404,10 @@ class Session:
     def __init__(self, board):
         self.board, self.terminal, self.camera = board, Terminal(), Camera()
     def snapshot(self, path): pass
-    def close(self): pass
+    def close(self, failed=False): return []
 
 
-def fake_open_board(browser, args, site, board):
+def fake_open_board(browser, args, site, board, recording=None):
     OPENED.write_text(OPENED.read_text() + board.hostname + "\\n" if OPENED.exists() else board.hostname + "\\n")
     return Session(board)
 
