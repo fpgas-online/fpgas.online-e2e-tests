@@ -125,12 +125,53 @@ def test_every_board_busy_is_not_tested_and_not_a_failure(tmp_path):
 )
 def test_only_a_visitor_on_every_disruptive_test_passes_a_board_over(tmp_path, cases):
     path = junit(tmp_path, "x", cases)
-    assert not passed_over(disruptive_results(path))
+    assert not passed_over(disruptive_results(path), 0)
+
+
+def test_a_busy_board_where_another_test_failed_decides_the_day_as_a_failure(tmp_path):
+    """The review of PR 103: a failure on a passed-over board was dropped, and the next board's pass hid it."""
+    run, tried = runner(tmp_path, {OLIVE: (1, ALL_BUSY), WILLOW: (0, ALL_PASS)})
+    assert decide([OLIVE, WILLOW], run=run)[0] == 1
+    assert tried == [OLIVE]
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        [("test_bitstream_upload", "passed", ""), ("test_power_cycle", "skipped", BUSY)],
+        [("test_bitstream_upload", "skipped", BUSY), ("test_power_cycle", "passed", "")],
+        [("test_bitstream_upload", "passed", ""),
+         ("test_power_cycle", "skipped", "a deploy started during the run: welland: not tested, a deploy is in")],
+    ],
+)
+def test_one_disruptive_test_skipped_for_a_visitor_or_a_deploy_is_not_tested_and_no_next_board(tmp_path, cases):
+    """The review of PR 103: such a day counted as passed, so the alarms went quiet with the Reset never run."""
+    run, tried = runner(tmp_path, {OLIVE: (0, cases), WILLOW: (0, ALL_PASS)})
+    rc, out, _ = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out, tried) == (0, {"tested": "false", "board": OLIVE}, [OLIVE])
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        [("test_bitstream_upload", "skipped", "acorn-olive: the card is not eligible"),
+         ("test_power_cycle", "passed", "")],
+        [("test_bitstream_upload", "skipped", "no bitstream"), ("test_power_cycle", "skipped", "no bitstream")],
+    ],
+)
+def test_a_disruptive_test_skipped_for_another_reason_fails_the_day(tmp_path, cases):
+    run, _ = runner(tmp_path, {OLIVE: (0, cases)})
+    assert decide([OLIVE], run=run)[0] == 1
 
 
 def test_a_pass_without_both_disruptive_tests_in_the_report_fails(tmp_path):
     run, _ = runner(tmp_path, {OLIVE: (0, [("test_power_cycle", "passed", "")])})
     assert decide([OLIVE], run=run)[0] == 1
+
+
+def test_a_board_whose_suite_failed_decides_with_its_exit_code(tmp_path):
+    run, _ = runner(tmp_path, {OLIVE: (1, ALL_PASS)})
+    assert decide([OLIVE], run=run)[:2] == (1, {"tested": "true", "board": OLIVE})
 
 
 def test_nothing_observed_is_said_by_its_own_step(tmp_path):
@@ -217,6 +258,52 @@ def test_an_unreadable_hold_or_a_plan_failure_is_a_failure():
 )
 def test_not_tested_for_48_hours_is_loud_however_it_came_about(runs, firing):
     assert run_alarm.daily_untested_alarm(runs, jobs_of(runs), NOW, OLD).firing is firing
+
+
+def test_a_run_under_way_holds_the_untested_alarm_and_old_runs_are_not_read():
+    going = run(3, "2026-12-30T11:00:00Z", [])
+    going["status"] = "in_progress"
+    old = run(1, "2026-12-20T08:00:00Z", [daily("success")])
+    read = []
+
+    def jobs(rid):
+        read.append(rid)
+        return next(r["jobs"] for r in (going, old) if r["id"] == rid)
+
+    assert run_alarm.daily_untested_alarm([going, old], jobs, NOW, OLD).firing is None
+    assert 1 not in read
+
+
+def test_a_fault_reading_the_daily_workflow_leaves_e2e_alarms_written_and_fails_loud(monkeypatch):
+    calls = []
+
+    class FakeGitHub:
+        def __init__(self, repo):
+            pass
+
+        def runs(self, event=None, per_page=40, workflow="e2e.yml"):
+            if workflow != "e2e.yml":
+                raise SystemExit("gh api .../daily-full.yml/runs failed (1): HTTP 404")
+            return []
+
+        def jobs(self, run_id):
+            return []
+
+        def issue(self, title):
+            return None
+
+        def texts(self, issue):
+            return []
+
+        def apply(self, title, issue, steps):
+            calls.append(title)
+            return "done"
+
+    monkeypatch.setattr(run_alarm, "GitHub", FakeGitHub)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert run_alarm.main([]) == 1
+    assert run_alarm.STALE_TITLE in calls  # e2e.yml's alarms were kept before the fault
 
 
 def test_a_new_workflow_does_not_fire_before_its_first_48_hours():

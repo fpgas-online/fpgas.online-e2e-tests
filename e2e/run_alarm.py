@@ -345,7 +345,7 @@ def daily_outcome(run: dict, jobs: list[dict]) -> tuple[str, str] | None:
     if daily is not None and daily.get("conclusion") in PASSED | FAILED:
         steps = daily.get("steps") or []
         if any(st.get("name") == NOT_TESTED_STEP and st.get("conclusion") in PASSED for st in steps):
-            return "untested", "no board on the list was idle"
+            return "untested", "the Reset and the load did not both run (a visitor on every board, or a deploy began)"
         why = f"job '{DAILY_JOB}' {daily['conclusion']}"
         if any(st.get("name") == observed.STEP and st.get("conclusion") in FAILED for st in steps):
             why += f": {observed.MESSAGE}, every live test skipped"
@@ -382,18 +382,22 @@ def daily_untested_alarm(runs: list[dict], jobs_of, now: datetime, workflow_crea
     if workflow_created is None or workflow_created > since:
         return Alarm(DAILY_UNTESTED_TITLE, None, "", "", "")
     hours = int(DAILY_UNTESTED_AFTER.total_seconds() // 3600)
-    seen = []
+    seen, under_way = [], False
     for run in runs:
         created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        if created < since:
+            break  # newest first: the rest are older than the window
         got = daily_outcome(run, jobs_of(run["id"]))
         if got is None:
+            under_way = True  # a run is still going: it may test, so nothing is said until it ends
             continue
-        if got[0] in ("passed", "failed") and created >= since:
+        if got[0] in ("passed", "failed"):
             clear = f"A daily run tested a board again: run {run['id']} (created {run['created_at']}): "
             clear += run["html_url"]
             return Alarm(DAILY_UNTESTED_TITLE, False, str(run["id"]), "", clear)
-        if created >= since:
-            seen.append(f"- run {run['id']} (created {run['created_at']}): {got[1]}: {run['html_url']}")
+        seen.append(f"- run {run['id']} (created {run['created_at']}): {got[1]}: {run['html_url']}")
+    if under_way:
+        return Alarm(DAILY_UNTESTED_TITLE, None, "", "", "")
     listed = "\n".join(seen) or "- none: GitHub started no run of the workflow in that time (#87)"
     body = (
         f"**No daily full run tested a board in the last {hours} hours.** The Reset and the Acorn load are tested "
@@ -558,28 +562,42 @@ def main(argv: list[str]) -> int:
     alarms = [site_alarm(site, site_result(site, runs, jobs_of)) for site in SITES]
     alarms.extend(untested_alarm(site, runs, jobs_of, now) for site in SITES)
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
-    daily_runs = gh.runs(per_page=10, workflow=DAILY_WORKFLOW)
-    alarms.append(daily_failed_alarm(daily_runs, jobs_of))
-    alarms.append(daily_untested_alarm(daily_runs, jobs_of, now, gh.created(DAILY_WORKFLOW)))
-    lines = []
-    for alarm in alarms:
-        issue = gh.issue(alarm.title)
-        key = last_key(gh.texts(issue)) if issue else None
-        state = {True: "FIRING", False: "quiet", None: "no result found"}[alarm.firing]
-        steps = plan(alarm, issue, key)
-        if dry_run:
-            done = ", ".join(step for step, _ in steps) or "no change"
-            done = f"would: {done} (issue {'#' + str(issue['number']) + ' ' + issue['state'] if issue else 'none'})"
-        else:
-            done = gh.apply(alarm.title, issue, steps)
-        lines.append(f"- {alarm.title}: {state}; {done}")
+    lines = [_keep(gh, alarm, dry_run) for alarm in alarms]
+    # The daily full run's alarms after e2e.yml's are written, so that a fault reading daily-full.yml never keeps
+    # e2e.yml's alarms from being true; it still fails this run, loud (issue 96).
+    failed = ""
+    try:
+        daily_runs = gh.runs(per_page=10, workflow=DAILY_WORKFLOW)
+        daily = [daily_failed_alarm(daily_runs, jobs_of),
+                 daily_untested_alarm(daily_runs, jobs_of, now, gh.created(DAILY_WORKFLOW))]
+        lines += [_keep(gh, alarm, dry_run) for alarm in daily]
+    except SystemExit as exc:
+        failed = f"the daily full run's alarms could not be kept: {exc}"
+        lines.append(f"- {failed}")
     report = "## Browser test alarms\n\n" + "\n".join(lines) + "\n"
     print(report)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as f:
             f.write(report)
+    if failed:
+        print(f"::error title=Daily full run alarms::{failed}", file=sys.stderr)
+        return 1
     return 0
+
+
+def _keep(gh: "GitHub", alarm: Alarm, dry_run: bool) -> str:
+    """Open, update or close the alarm's issue (or say what would be done): one line for the report."""
+    issue = gh.issue(alarm.title)
+    key = last_key(gh.texts(issue)) if issue else None
+    state = {True: "FIRING", False: "quiet", None: "no result found"}[alarm.firing]
+    steps = plan(alarm, issue, key)
+    if dry_run:
+        done = ", ".join(step for step, _ in steps) or "no change"
+        done = f"would: {done} (issue {'#' + str(issue['number']) + ' ' + issue['state'] if issue else 'none'})"
+    else:
+        done = gh.apply(alarm.title, issue, steps)
+    return f"- {alarm.title}: {state}; {done}"
 
 
 if __name__ == "__main__":

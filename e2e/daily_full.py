@@ -6,10 +6,16 @@ until a dispatch on 24 Dec, which found two more faults only a disruptive run re
 `.github/workflows/daily-full.yml` runs this.
 
 For each board on the list, in order, it runs `pytest tests/shared --site welland --disruptive --boards <label>`.
-A board is passed over only when every disruptive test skipped because a visitor was on its terminal: the suite's
-in-use check, so a busy board is a skip, never a Reset. The first board that is not passed over decides the result,
-exactly as the run's exit code says. If every board is passed over, nothing was tested: the job says so in a step
-of its own (NOT_TESTED_STEP) and e2e.run_alarm counts the day as untested.
+A board is passed over only when every disruptive test skipped because a visitor was on its terminal (the suite's
+in-use check, so a busy board is a skip, never a Reset) and nothing else failed there. The first board not passed
+over decides the day, and no board after it is run:
+
+* a failure of any test there fails the day;
+* both disruptive tests ran and passed: the day passed;
+* a disruptive test skipped because a visitor came or a deploy began (the suite re-reads the hold before each
+  disruptive action): not tested, said by a step of its own (NOT_TESTED_STEP), which e2e.run_alarm counts so;
+* a disruptive test skipped for any other reason, or missing from the report: the day failed, as its purpose,
+  the Reset and the load, was not met.
 
 usage (in the workflow, under xvfb-run, with GITHUB_OUTPUT set):
     python -m e2e.daily_full
@@ -25,16 +31,18 @@ import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from e2e import observed
+from e2e import hold_plugin, observed
 from e2e.protection import load_protected
 
 SITE = "welland"
 BOARDS_FILE = Path(__file__).with_name("daily_boards.toml")
 # The step daily-full.yml runs when no board on the list was idle, read by name by e2e.run_alarm.
-NOT_TESTED_STEP = "No board on the list was idle: not tested"
+NOT_TESTED_STEP = "The Reset and the load did not both run: not tested"
 # The two disruptive tests (pytest.mark.disruptive in tests/shared).
 DISRUPTIVE = ("test_bitstream_upload", "test_power_cycle")
 BUSY = "in use by a visitor"
+# A skip e2e.hold_plugin made of a failure while the site is held: a deploy began during the run.
+HELD = hold_plugin.PREFIX
 # A generated Acorn label: "acorn-<name> 0x<16 hex digits>".
 _ACORN_LABEL = re.compile(r"^acorn-[a-z]+ 0x[0-9a-f]{16}$")
 
@@ -73,9 +81,10 @@ def disruptive_results(junit: Path) -> dict[str, tuple[str, str]]:
     return found
 
 
-def passed_over(results: dict[str, tuple[str, str]]) -> bool:
-    """Whether a board's run left it untouched because a visitor was on it: every disruptive test skipped as busy."""
-    return set(results) == set(DISRUPTIVE) and all(o == "skipped" and BUSY in m for o, m in results.values())
+def passed_over(results: dict[str, tuple[str, str]], rc: int) -> bool:
+    """Whether a board was left untouched because a visitor was on it, and nothing failed there: try the next."""
+    busy = set(results) == set(DISRUPTIVE) and all(o == "skipped" and BUSY in m for o, m in results.values())
+    return busy and rc in (0, observed.EXIT_CODE)
 
 
 def run_board(label: str, out: Path) -> tuple[int, Path]:
@@ -105,18 +114,29 @@ def decide(labels: list[str], run=run_board, results_of=disruptive_results) -> t
             lines.append(f"{label}: the suite wrote no report (exit {rc}): this board decides, as a failure")
             return (rc or 1), {"tested": "true", "board": label}, lines
         results = results_of(junit)
-        if passed_over(results):
+        if passed_over(results, rc):
             lines.append(f"{label}: a visitor was on its terminal, so it was not disrupted: "
                          + "; ".join(m for _, m in results.values()))
             continue
         said = "; ".join(f"{t}: {o}" + (f" ({m})" if m else "") for t, (o, m) in sorted(results.items()))
-        lines.append(f"{label}: tested, exit {rc}; {said or 'no disruptive test in the report'}")
+        lines.append(f"{label}: exit {rc}; {said or 'no disruptive test in the report'}")
+        done = {"tested": "true", "board": label}
         if rc == observed.EXIT_CODE:
-            return 0, {"tested": "true", "board": label, "observed": "false"}, lines
-        if rc == 0 and set(results) != set(DISRUPTIVE):
-            lines.append(f"{label}: the report lacks a disruptive test, so the day's purpose was not met")
-            return 1, {"tested": "true", "board": label}, lines
-        return rc, {"tested": "true", "board": label}, lines
+            return 0, {**done, "observed": "false"}, lines
+        if rc != 0:
+            return rc, done, lines
+        missing = set(DISRUPTIVE) - set(results)
+        if missing:
+            lines.append(f"{label}: the report lacks {', '.join(sorted(missing))}: the day's purpose was not met")
+            return 1, done, lines
+        skipped = {t: m for t, (o, m) in results.items() if o == "skipped"}
+        if not skipped:
+            return 0, done, lines
+        if all(BUSY in m or HELD in m for m in skipped.values()):
+            lines.append(f"{label}: not tested: {', '.join(sorted(skipped))} skipped for a visitor or a deploy")
+            return 0, {"tested": "false", "board": label}, lines
+        lines.append(f"{label}: {', '.join(sorted(skipped))} skipped for another reason: the day's purpose was not met")
+        return 1, done, lines
     lines.append("no board on the list was idle: nothing was disrupted and nothing tested")
     return 0, {"tested": "false"}, lines
 
