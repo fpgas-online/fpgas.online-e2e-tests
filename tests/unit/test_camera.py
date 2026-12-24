@@ -562,7 +562,7 @@ def test_a_clock_after_the_cut_came_from_a_camera_still_sending():
     rows = [(f"19:01:5{i}.0", "19:01:45", "WHEP", 0.0 if i else None) for i in range(7)]
     judge = StopJudge(5, CUT)
     assert not any(judge.feed(item) for item in _readings(rows))
-    assert "7 readings showed a clock more than 1 s after the cut at 19:01:41 UTC" in judge.why_not()
+    assert "7 readings showed a clock more than 2 s after the cut at 19:01:41 UTC" in judge.why_not()
 
 
 WORDS = "Camera reconnecting: no picture since 19:01:40 UTC; the board's power was cut at 19:01:41 UTC"
@@ -699,3 +699,33 @@ def test_check_back_needs_an_advancing_clock_after_the_cut_not_a_replay(scripted
     scripted_ocr["camera"] = cam
     back, detail = cam.check_back(timeout=0.2, cut=CUT, gap=3.0)
     assert not back and detail.startswith("the picture was not back within 0.2s with a clock after the cut")
+
+
+def test_one_misread_ahead_on_a_player_behind_live_does_not_make_true_readings_look_old():
+    """Review of PR 110: HLS 6 s behind, '19:03:18' misread as '19:03:28' (within AHEAD of its reading)."""
+    order = ClockOrder()
+    for at, clock in [("19:03:20.0", "19:03:14"), ("19:03:23.5", "19:03:28"), ("19:03:27.0", "19:03:21"),
+                      ("19:03:31.0", "19:03:25"), ("19:03:34.0", "19:03:28")]:
+        order.add(Reading(_at(at), clock, "HLS", 0.01))
+    ok, detail = order.verdict()
+    assert ok, detail
+
+
+def test_two_readings_behind_with_a_box_between_are_not_two_running():
+    order = ClockOrder()
+    items = [Reading(_at("19:01:50.0"), "19:01:40", "WHEP", None), Reading(_at("19:01:53.0"), "19:01:40", "WHEP", 0.0),
+             Reading(_at("19:01:56.0"), "19:01:20", "WHEP", 0.0)]
+    items += [_box(f"19:02:0{i}.0", WORDS) for i in range(5)]
+    items += [Reading(_at("19:02:10.0"), "19:01:21", "WHEP", 0.0)]
+    for item in items:
+        order.add(item)
+    assert order.verdict()[0]
+
+
+def test_a_frozen_frame_misread_past_the_cut_is_no_stop_so_the_check_fails_not_passes():
+    rows = [(f"19:01:5{i}.0", "19:01:47", "WHEP", 0.0 if i else None) for i in range(8)]
+    judge = StopJudge(5, CUT)
+    assert not any(judge.feed(item) for item in _readings(rows))
+    within = [(f"19:01:5{i}.0", "19:01:43", "WHEP", 0.0 if i else None) for i in range(5)]
+    judge = StopJudge(5, CUT)
+    assert [judge.feed(item) for item in _readings(within)][-1].startswith("clock stuck at '19:01:43'")

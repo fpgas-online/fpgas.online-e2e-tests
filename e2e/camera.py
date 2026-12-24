@@ -153,18 +153,19 @@ NONE = "none"  # a reading in which no picture could be taken, in check_back onl
 # head of site PR 334 before it is merged: RE-PIN NO_PICTURE_FROM, NO_PICTURE and NO_PICTURE_WORDS to the merged
 # commit's lines before this is merged.
 NO_PICTURE_FROM = (
-    "fpgas.online-site 9265222 (PR 334, not merged) pibfpgas/src/pibfpgas/static/js/whep-live.js:157-158 (the words) "
-    "and 173-176 (the element)"
+    "fpgas.online-site cfa49f3 (PR 334, not merged) pibfpgas/src/pibfpgas/static/js/whep-live.js:193-194 (the words) "
+    "and 223-226 (the element)"
 )
 NO_PICTURE = '.no-picture.whep-gone[role="status"]'
 NO_PICTURE_WORDS = re.compile(
     r"Camera reconnecting: no picture since (?P<since>\d\d:\d\d:\d\d) UTC"
     r"(?:; the board's power was cut at (?P<cut>\d\d:\d\d:\d\d) UTC)?"
 )
-# What the page tells the browser apart from the camera: the gateway's clock and the camera's agree to the second
-# (run 51647102565: the picture froze on 19:01:40, the gateway cut at 19:01:41). A clock read more than this past the
-# cut came from a camera that was still sending.
-CUT_SLACK = 1
+# The gateway's clock and the camera's agree to about a second (run 51647102565: the picture froze on 19:01:40, the
+# gateway cut at 19:01:41), and both are truncated to whole seconds. A clock read more than this past the cut came from
+# a camera that was still sending. A frozen frame misread by more than this, every reading alike, is not seen as a stop
+# on a page with no camera-lost box (review of PR 110): the check then fails, never passes.
+CUT_SLACK = 2
 # A clock this much older than one already shown is the picture going back in time, not OCR or a second boundary.
 BACKWARDS = 2
 # No camera frame carries a clock later than the moment it is read, give or take the two clocks' difference: a
@@ -210,30 +211,45 @@ def _ahead_of_its_reading(item: Reading) -> bool:
 class ClockOrder:
     """Every readable clock the page showed from the click until the picture was back, across players (issue 104).
 
-    A clock more than BACKWARDS seconds older than the newest already shown, in two readings running (one may be a
-    misread), is the picture going back in time: old video shown as live (site issue 333). A clock later than the
-    moment it was read is a misread, listed and never taken as the newest."""
+    A clock more than BACKWARDS seconds older than the newest confirmed clock, in two readings running, is the picture
+    going back in time: old video shown as live (site issue 333). A clock becomes the newest only once the next
+    readable reading confirms it (the same clock, or a plausible step on from it), so one misread ahead cannot make
+    later true readings look old; one misread behind is not two running. A clock later than the moment it was read is
+    a misread, listed and never taken as newest. Any reading with no clock (the box, unreadable) ends a run behind."""
 
     def __init__(self):
-        self.newest: Reading | None = None
+        self.newest: Reading | None = None  # confirmed
+        self.candidate: Reading | None = None
         self.behind: list[Reading] = []
         self.finding = ""
         self.misreads: list[Reading] = []
         self.count = 0
 
     def add(self, item: Reading) -> None:
-        if item.clock is None:
-            return
         try:
-            _seconds(item.clock)
+            _seconds(item.clock) if item.clock is not None else None
         except ValueError:
+            item = Reading(item.at, None, item.player, item.tick)
+        if item.clock is None:
+            self.behind = []
             return
         self.count += 1
         if _ahead_of_its_reading(item):
             self.misreads.append(item)
+            self.behind = []
             return
+        candidate, self.candidate = self.candidate, None
+        if candidate is not None:
+            step = seconds_after(item.clock, candidate.clock)
+            if 0 <= step <= (item.at - candidate.at).total_seconds() + 5:
+                self.newest, self.behind = item, []
+                return
         if self.newest is None or seconds_after(item.clock, self.newest.clock) >= 0:
-            self.newest, self.behind = item, []
+            if self.newest is not None and item.clock == self.newest.clock:
+                self.newest = item
+            else:
+                self.candidate = item
+            self.behind = []
             return
         if seconds_after(self.newest.clock, item.clock) <= BACKWARDS:
             self.behind = []
@@ -250,7 +266,8 @@ class ClockOrder:
             return False, f"{self.finding}{misread}"
         if not self.count:
             return False, "no clock was readable from the click until the picture was back, so the order is not known"
-        return True, f"{self.count} readable clocks, none more than {BACKWARDS} s older than one shown before{misread}"
+        return True, (f"{self.count} readable clocks, never two running more than {BACKWARDS} s older than a "
+                      f"confirmed clock shown before{misread}")
 
 
 class StopJudge:
@@ -480,10 +497,19 @@ class Camera:
         """The words of the page's camera-lost box over this camera's low-latency view, if it is shown (site issue
         333; NO_PICTURE_FROM), else None."""
         hls_id = self.selector.lstrip("#")
-        box = self.page.locator(f'.whep-live[data-hls-id="{hls_id}"] {NO_PICTURE}')
-        if box.count() and box.first.is_visible():
-            return " ".join(box.first.inner_text().split())
-        return None
+        # Seen and read in one step: the page removes the box when the picture moves again, and a read after a
+        # separate visibility check would wait for it (review of PR 110).
+        words = self.page.evaluate(
+            """(selector) => {
+              const box = document.querySelector(selector);
+              if (!box) return null;
+              const r = box.getBoundingClientRect(), st = getComputedStyle(box);
+              if (!r.width || !r.height || st.display === "none" || st.visibility === "hidden") return null;
+              return box.innerText;
+            }""",
+            f'.whep-live[data-hls-id="{hls_id}"] {NO_PICTURE}',
+        )
+        return " ".join(words.split()) if words is not None else None
 
     def frames(self) -> tuple:
         """For each of the camera's <video> elements, shown or not: (frames decoded, current time), or None if it is not

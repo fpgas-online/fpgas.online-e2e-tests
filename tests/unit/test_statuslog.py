@@ -238,5 +238,5 @@ def test_the_reset_judges_the_camera_against_the_cut_and_names_a_clock_going_bac
     assert "camera.check_back_with_recovery(timeout=BOOT_BUDGET, cut=cut, order=order)" in source
     assert 'evidence.claim("the picture never showed a clock older than one it had already shown"' in source
     assert "box_verdict(box_seen[0] if box_seen else None, cut)" in source
-    assert "site_of(page.url) in NO_PICTURE_SITES" in source
+    assert "site_of(page.url) in NO_PICTURE_SITES and whep_before" in source
     assert "look_for_box()" in inspect.getsource(journeys._power_cycle_is_told)

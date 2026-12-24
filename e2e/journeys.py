@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from e2e import acorn, ipv6, loader, pagestate, releasefixtures
-from e2e.camera import CameraNotShown, ClockOrder, box_verdict
+from e2e.camera import CameraNotShown, ClockOrder, box_verdict, player_name
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.quote import quoted
@@ -499,6 +499,11 @@ def _reset_and_boot(
     # state, so without this baseline the status assertion matches text the
     # click produced whether or not the port was ever switched.
     require_may_disrupt(session)
+    # The page draws its camera-lost box only over a low-latency view that had a picture (site PR 334, `lose`).
+    try:
+        whep_before = player_name(camera.video_selector()) == "WHEP"
+    except Exception:  # noqa: BLE001 - no picture shown before the press: no box to expect
+        whep_before = False
     baseline = status.text()
     clicked_at = time.monotonic()
     click_and_confirm(page, f"#reset{board.port}")
@@ -511,10 +516,13 @@ def _reset_and_boot(
     if cycle is not None:
         cycles.append(cycle)
     cut = cycle.off_at if cycle is not None else None
-    if cut is not None and site_of(page.url) in NO_PICTURE_SITES:
+    if cut is not None and site_of(page.url) in NO_PICTURE_SITES and whep_before:
         ok, detail = box_verdict(box_seen[0] if box_seen else None, cut)
         evidence.claim("the page put its camera-lost box over the picture at the cut, with the cut's times", ok,
                        detail=detail)
+    elif cut is not None and site_of(page.url) in NO_PICTURE_SITES:
+        print("[e2e] the camera-lost box is not checked: the low-latency view showed no picture before the press, "
+              "and the page draws the box only over one that did", flush=True)
 
     # Every clock the page shows from here until the picture is back, across both players (issue 104).
     order = ClockOrder()
