@@ -1418,3 +1418,69 @@ def test_a_reconnect_with_its_new_socket_not_yet_seen_is_not_a_moved_path():
     page, term = _no_socket_terminal(sockets=[_FakeSocket()])
     term._socket = term._mirror = term._seen = None  # as reconnect() does before its click
     term.wait_for_terminal(timeout=1)  # no raise
+
+
+# Issue 94, run 51582748739 (24 Dec 2026, acorn-olive 0x0054e48664b04854): the page logged in once before the Reset
+# and twice after it. leave() closed window 1, and tmux's bar then listed the help window alone, 119 columns wide:
+AFTER_RESET_COLS = 119
+AFTER_RESET_BAR = "[default-20:h*" + " " * 87 + "pi-sw2-p44 12:24pm"  # exactly as the run's teardown quoted it
+BEFORE_LEAVE_BAR = "[default-20:h- 1:bash*" + " " * 79 + "pi-sw2-p44 12:24pm"
+
+
+def _repaint(bar, cols=AFTER_RESET_COLS, rows=24):
+    return f"\x1b7\x1b[{rows};1H\x1b[30;42m{bar.ljust(cols)[:cols]}\x1b[0m\x1b8".encode()
+
+
+def _leaving_after_logins(logins, after_bar):
+    echo = (WebTerminal.LEAVE_COMMAND + "\r\n").encode()
+    mirror = _mirror(PROMPT, BEFORE_LEAVE_BAR, cols=AFTER_RESET_COLS)
+    page, term = _leaving_terminal(mirror, answer=echo + _repaint(after_bar))
+    term._logins = logins
+    return page, term
+
+
+def test_the_runs_bars_are_the_width_it_quoted():
+    assert len(AFTER_RESET_BAR) == len(BEFORE_LEAVE_BAR) == AFTER_RESET_COLS
+
+
+def test_leave_after_a_reset_is_clean_when_the_bar_lists_only_the_help_window():
+    """Every login's session is in one group (setup-pi's `new-session -t default`), so the bar lists every login's
+    window: with the help window alone left, no earlier login's window exists to be left behind."""
+    page, term = _leaving_after_logins(3, AFTER_RESET_BAR)
+
+    leaving = term.leave(wait=2)
+
+    assert page.keyboard.pressed == [WebTerminal.LEAVE_COMMAND, "Enter"]
+    assert leaving.closed, leaving.said
+    assert leaving.said.startswith("closed window 1; tmux's bar now reads '[default-20:h*")
+    assert "no earlier login's window is left" in leaving.said
+
+
+@pytest.mark.parametrize(
+    "after_bar",
+    [
+        "[default-20:h* 2:bash" + " " * 80 + "pi-sw2-p44 12:24pm",  # an earlier login's window still there
+        "[default-20:h* 2:bash-" + " " * 79 + "pi-sw2-p44 12:24pm",
+        "[default-20:<h* 9:ba>" + " " * 80 + "pi-sw2-p44 12:24pm",  # a cropped list: windows out of view
+        "[default-20:h* >" + " " * 85 + "pi-sw2-p44 12:24pm",  # cropped after the help window: more out of view
+        "[default-20:h* 3:sleep#desktop 12:24pm" + " " * 81,  # the last window run into status-right
+        "[default-20:bash*" + " " * 84 + "pi-sw2-p44 12:24pm",  # one window, not the help window
+        "[default-20:h* 2:" + " " * 84 + "pi-sw2-p44 12:24pm",  # a window with no name (the review of PR 97)
+        "[default-22:h*" + " " * 87 + "pi-sw2-p44 12:24pm",  # a window named h as window 2: not setup-pi's
+    ],
+)
+def test_leave_after_several_logins_still_fails_when_another_window_may_be_there(after_bar):
+    page, term = _leaving_after_logins(3, after_bar)
+
+    leaving = term.leave(wait=0.3)
+
+    assert not leaving.closed, leaving.said
+    assert "this page made 3 logins" in leaving.said
+
+
+def test_leave_after_one_login_is_unchanged_by_the_group_check():
+    page, term = _leaving_after_logins(1, AFTER_RESET_BAR)
+
+    leaving = term.leave(wait=2)
+
+    assert leaving.closed and "earlier" not in leaving.said

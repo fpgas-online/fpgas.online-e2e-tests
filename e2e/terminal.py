@@ -282,6 +282,32 @@ def lists_window(status_row: str, index: str) -> bool:
     return any(shown == index for shown, _word in _status_windows(status_row) or [])
 
 
+# Every login's session is a member of one session group, "default" (fpgas.online-setup-pi 88eae1d
+# onpi/tmux/zprofile:151, `exec tmux new-session -t default \; new-window`), and the members of a group share their
+# windows: so the bar of any login lists the window of every login, earlier ones included, while that window exists.
+# The group's first window is the help window, "h" (zprofile:99, `new-session -d -s default -n h`).
+_HELP_WINDOW = re.compile(r"h[-*#!~MZ]*")
+
+
+def only_the_help_window(status_row: str) -> bool:
+    """Does the bar list the help window and nothing else, in a list that is not cropped?
+
+    Then no window of any login is open, an earlier login's included (issue 94: after a Reset, the windows of the
+    logins before it went with the old boot). A cropped list ("<", ">"), a window run into status-right or a row that
+    is not the bar is never this.
+    """
+    windows = _status_windows(status_row)
+    if windows is None or "<" in status_row or ">" in status_row:
+        return False
+    # A window with no name shows as "2:", which ends the list _status_windows reads: so no other "N:" may stand in
+    # the row after status-left, clock aside.
+    close = status_row.find("] ")
+    rest = status_row[close + 2 :] if 0 < close < _STATUS_LEFT_COLUMNS else status_row[_STATUS_LEFT_COLUMNS:]
+    if len(re.findall(r"(?<!\S)\d+:", _CLOCK.sub("", rest))) != 1:
+        return False
+    return len(windows) == 1 and windows[0][0] == "0" and _HELP_WINDOW.fullmatch(windows[0][1]) is not None
+
+
 def window_closed(status_row: str, window: str) -> bool:
     """Does the bar show that this login's window `window` is gone?
 
@@ -1011,6 +1037,14 @@ class WebTerminal:
             if window is not None:
                 now = text_status_row(self.text_screen())
                 if now is not None and window_closed(now, window):
+                    if earlier and only_the_help_window(now):
+                        # The bar lists every login's window (only_the_help_window): none of an earlier one is open.
+                        return Leaving(
+                            True,
+                            f"closed {which}; tmux's bar now reads {quoted(now.strip())} (this page made "
+                            f"{self._logins} logins, and the bar lists the help window alone, so no earlier login's "
+                            f"window is left)",
+                        )
                     return Leaving(not earlier, f"closed {which}; tmux's bar now reads {quoted(now.strip())}{earlier}")
             if time.monotonic() >= deadline:
                 break

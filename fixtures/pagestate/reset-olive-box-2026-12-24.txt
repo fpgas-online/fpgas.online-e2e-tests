@@ -1,0 +1,54 @@
+12:19:29 UTC: visitor: pressed Reset
+12:19:29 UTC: reset: the power is cut, and comes back on by itself in a few seconds; this log says when. The board then starts again and is checked before it can be used, which takes one and a half to three minutes, by board. The terminal and the camera connect again by themselves; if one does not, use its button under "Only this page".
+12:19:29 UTC: snmp: set power off at 12:19:29 UTC; on due at 12:19:39 UTC
+12:19:29 UTC: dhcp: del <address> <address>
+12:19:29 UTC: dhcp: released <address> <address> (power-cycle)
+12:19:30 UTC: switch: link down
+12:19:39 UTC: snmp: set power on at 12:19:39 UTC, by the Reset
+12:19:50 UTC: switch: link up
+12:19:57 UTC: dhcp: add <address> <address>
+12:20:02 UTC: piview: offline (connection-lost); last heard from at 12:18:31 UTC
+12:20:12 UTC: switch: link down (the Pi's own system takes over its network port: an expected step of a network boot)
+12:20:13 UTC: dhcp: del <address> <address>
+12:20:13 UTC: dhcp: released <address> <address> (link-down) (the Pi's own system takes over its network port: an expected step of a network boot)
+12:20:18 UTC: switch: link up
+12:20:23 UTC: dhcp: add <address> <address>
+12:20:23 UTC: dhcp: old <address> <address>
+12:20:27 UTC: dhcp: old <address> <address>
+12:20:29 UTC: piview: online
+12:20:29 UTC: piview: network-online
+12:20:29 UTC: piview: cam-streaming
+12:20:29 UTC: piview: ssh-up
+12:20:29 UTC: piview: time-synced
+12:20:30 UTC: piview: fpga-verifying
+12:20:30 UTC: piview: network-state
+12:20:31 UTC: piview: pi-identified
+12:20:31 UTC: piview: fpga-board-found
+12:20:31 UTC: piview: fpga-test-started
+12:20:31 UTC: piview: fpga-test-finished
+12:20:31 UTC: piview: network-state
+12:20:31 UTC: piview: fpga-test-started
+12:20:32 UTC: piview: fpga-test-finished
+12:20:32 UTC: piview: fpga-test-started
+12:20:32 UTC: piview: fpga-test-finished
+12:20:32 UTC: piview: fpga-test-started
+12:20:33 UTC: piview: fpga-test-finished
+12:20:33 UTC: piview: fpga-board-identified
+12:20:33 UTC: piview: fpga-test-started
+12:20:47 UTC: piview: fpga-test-finished
+12:20:47 UTC: piview: fpga-test-started
+12:20:53 UTC: piview: fpga-test-finished
+12:20:53 UTC: piview: fpga-test-started
+12:20:56 UTC: piview: fpga-test-finished
+12:20:57 UTC: piview: fpga-test-started
+12:21:01 UTC: piview: fpga-test-finished
+12:21:01 UTC: piview: fpga-test-started
+12:21:04 UTC: piview: fpga-test-finished
+12:21:05 UTC: piview: fpga-test-started
+12:21:05 UTC: piview: fpga-test-finished
+12:21:05 UTC: piview: fpga-verified
+12:21:05 UTC: piview: tt-daemon-up
+12:21:29 UTC: piview: online
+12:22:29 UTC: piview: online
+12:22:57 UTC: dhcp: old <address> <address>
+12:23:29 UTC: piview: online

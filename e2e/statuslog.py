@@ -37,6 +37,17 @@ RESET_REPORT = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+# The Pi's sshd is up again (issue 93). The Pi's fleet agent reports the boot stage "ssh-up", bound to ssh.service
+# (fpgas.online-setup-pi 88eae1d onpi/fleet/stage-dropins/ssh-up.conf); the site writes it to the box as
+# "piview: <stage>" (fpgas.online-site 4b19559 fleet/src/fleet/consumer.py:52-53), after the page's time
+# "HH:MM:SS UTC: " (dcws.js:98), and the page logs its terminal in again on it (dcws.js:656). The wording before
+# site f5cd66c (12 Dec 2026), "piview: ssh ssh server started.", is gone there. A whole line, so a visitor's line that
+# quotes it ("… UTC: visitor: piview: ssh-up") is not the Pi's.
+SSH_UP = re.compile(r"^\d{2}:\d{2}:\d{2} UTC: piview: ssh-up[ \t\r]*$", re.MULTILINE)
+# The line before site f5cd66c, as this test read it until then (a page there showed "piview: ssh ssh server
+# started."): kept for a site whose pages are older (e2e.sites.PAGE_STATE_SITES).
+OLD_SSH_UP = re.compile(r"ssh server started\.", re.IGNORECASE)
+
 
 class StatusLog:
     def __init__(self, page, port: int):
@@ -77,6 +88,38 @@ class StatusLog:
                 return True, f"after the click the box said: {quoted(added.strip())}"
             if time.monotonic() >= deadline:
                 return False, f"no report of a reset appeared after the click; the box added: {quoted(added.strip())}"
+            self.page.wait_for_timeout(500)
+
+    def wait_for_ssh_up(self, baseline: str, timeout: float = 180.0, older_site: bool = False) -> tuple[bool, str]:
+        """Wait for the Pi's SSH_UP line to be added after `baseline`: its ssh server is back.
+
+        `older_site`: a site whose pages are older than e2e.sites.PAGE_STATE_SITES's, which may still write
+        OLD_SSH_UP; there the old line counts, and an SSH_UP fails at once, so that the site is added there.
+        """
+        deadline = time.monotonic() + timeout
+        added = ""
+        while True:
+            current = self.text()
+            added = current[len(baseline) :] if current.startswith(baseline) else current
+            match = SSH_UP.search(added)
+            if older_site and match:
+                return False, (
+                    f"the box said {quoted(match.group(0).strip())}, the wording of site f5cd66c and later, at a site "
+                    f"e2e.sites.PAGE_STATE_SITES calls older: add it there; the box added: {quoted(added.strip())}"
+                )
+            if older_site:
+                match = OLD_SSH_UP.search(added)
+            if match:
+                said = quoted(match.group(0).strip())
+                return True, f"the box said {said}; after the click it said: {quoted(added.strip())}"
+            if time.monotonic() >= deadline:
+                wanted = (
+                    f"{OLD_SSH_UP.pattern!r} (the words before fpgas.online-site f5cd66c)"
+                    if older_site
+                    else f"{SSH_UP.pattern!r} (fpgas.online-site 4b19559 fleet/src/fleet/consumer.py:52-53)"
+                )
+                said = quoted(added.strip())
+                return False, f"no line matching {wanted} appeared after the click; the box added: {said}"
             self.page.wait_for_timeout(500)
 
     def wait_for_poe_state(self, baseline: str, timeout: float = 30.0) -> tuple[str, str]:

@@ -203,3 +203,52 @@ def test_the_load_command_is_the_docs_with_the_uploaded_file():
     assert acorn.load_command("~/Uploads/acorn-cle-215p-sqrl_acorn.bit") == (
         "openFPGALoader --cable libgpiod --pins 10:9:11:8 ~/Uploads/acorn-cle-215p-sqrl_acorn.bit"
     )
+
+
+# -- issue 95: lspci's two lines read as one -------------------------------------------------------
+
+# Run 51582748739 (24 Dec 2026, acorn-olive 0x0054e48664b04854): the terminal reader gave IDENTIFY's two lines as one
+# (issue 54's gluing), with no break and no tab between the slot's line and its Subsystem line. Exactly as quoted:
+GLUED_CLE215P = (
+    "0001:01:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7021]"
+    "Subsystem: Squirrels Research Labs Device [1e24:021f]"
+)
+
+
+def test_the_runs_glued_listing_is_a_converted_cle_215p():
+    eligible, seen = acorn.identify(GLUED_CLE215P)
+    assert eligible, seen
+    assert seen == "a converted CLE-215+: 10ee:7021, subsystem 1e24:021f"
+
+
+def test_the_slot_id_is_the_slots_own_not_the_subsystems():
+    assert acorn._slot_id(GLUED_CLE215P) == "10ee:7021"
+    assert acorn.came_back(GLUED_CLE215P)[0]
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "0001:01:00.0 Processing accelerators [1200]: Squirrels Research Labs Device [1e24:021f]"
+        "Subsystem: Squirrels Research Labs Device [1e24:021f]",  # the factory image, glued
+        "0001:01:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7021]"
+        "Subsystem: Squirrels Research Labs Device [1e24:0101]",  # a CLE-101, glued
+    ],
+)
+def test_a_glued_listing_of_another_card_is_still_refused(output):
+    assert not acorn.identify(output)[0]
+
+
+def test_a_slot_line_with_two_ids_before_any_subsystem_is_not_read():
+    """Two lines glued some other way: which ID is the slot's cannot be told, so none is."""
+    two = "0001:01:00.0 Memory controller [0580]: Xilinx Corporation Device [10ee:7021] [1e24:021f]"
+    assert acorn._slot_id(two) is None
+    assert not acorn.identify(two)[0]
+
+
+def test_a_glued_gpiodetect_listing_still_names_the_rp1_chip():
+    """The same gluing in `gpiodetect`'s answer: each of its lines starts "gpiochipN [", so a line began there."""
+    glued = GPIODETECT_AT_13.replace("\n", "")
+    assert acorn.rp1_chip(glued) == 13
+    assert acorn.gpiochip0_action(glued, LS_LINK_13)[0] == "ok"
+    assert acorn.rp1_chip(GPIODETECT_NO_RP1.replace("\n", "")) is None

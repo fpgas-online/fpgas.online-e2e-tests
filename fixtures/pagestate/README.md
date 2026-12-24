@@ -36,3 +36,9 @@ The tests use it for what a check must refuse:
 - **The pressing page has no off line.** Page A got only `reset: the power is cut, …`; the off line reached page B alone (site issue 305).
 - **The on line does not say who switched the power on:** `snmp: set power on at 20:09:26 UTC`, from before poe's lines named it.
 - **No heartbeat frames:** the heartbeat came with site PR 309, later.
+
+## reset-olive-box-2026-12-24.txt
+
+What the status box added after the Reset click in e2e-tests run 51582748739 (24 Dec 2026, 12:19:29Z), on acorn-olive 0x0054e48664b04854. The site was 4b19559. It is the text the Reset test quoted when its old ssh claim failed (issue 93), copied from the run's log with the quote marks taken off and its `\n` escapes made line breaks. The log had already masked addresses as `<address>`.
+
+The tests of `e2e/statuslog.py` read the Pi's `12:20:29 UTC: piview: ssh-up` line from it: the line the site writes when the Pi's ssh server is back.

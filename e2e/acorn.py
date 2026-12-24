@@ -91,12 +91,26 @@ def _lines(output: str) -> list[str]:
     return [line.strip() for line in output.replace("\r", "").split("\n") if line.strip()]
 
 
+def _lspci_lines(output: str) -> list[str]:
+    """lspci's lines, with a line glued to the slot's line taken off it again at its "Subsystem:".
+
+    The terminal reader can give two lines as one, with no break between them (issue 54; run 51582748739 read
+    `lspci -vnn`'s "... Device [10ee:7021]" and "\tSubsystem: ... Device [1e24:021f]" as one line, issue 95).
+    lspci writes "Subsystem:" only at the start of a line of its own, so where it stands inside one, a line began.
+    """
+    return [part.strip() for line in _lines(output) for part in re.split(r"(?=Subsystem:)", line) if part.strip()]
+
+
 def _slot_id(output: str) -> str | None:
-    """The vendor:device lspci printed for SLOT: the last [xxxx:xxxx] on its line (the first is the class)."""
-    for line in _lines(output):
+    """The vendor:device lspci printed for SLOT, the one [xxxx:xxxx] on its line, or None.
+
+    The class ("[0580]") has no colon, so it is not one. None when the line holds two: lines glued some other way,
+    whose IDs cannot be told apart.
+    """
+    for line in _lspci_lines(output):
         if line.startswith(f"{SLOT} "):
             ids = _ID.findall(line)
-            return ids[-1] if ids else None
+            return ids[0] if len(ids) == 1 else None
     return None
 
 
@@ -110,7 +124,7 @@ def identify(output: str) -> tuple[bool, str]:
         return False, f"no card on the bus at {SLOT}: lspci printed nothing"
     device = _slot_id(output)
     subsystem = next(
-        (ids[-1] for line in _lines(output) if line.startswith("Subsystem:") and (ids := _ID.findall(line))), None
+        (ids[-1] for line in _lspci_lines(output) if line.startswith("Subsystem:") and (ids := _ID.findall(line))), None
     )
     shown = " | ".join(_lines(output))
     if device is None:
@@ -173,8 +187,10 @@ def rp1_chip(output: str) -> int | None:
     None too when the output names two different numbers for it (a repainted screen holding an older listing).
     """
     found = set()
-    for line in _lines(output):
-        match = _GPIODETECT_LINE.match(line)
+    # Each of gpiodetect's lines starts "gpiochipN [": where that stands inside a line, the terminal reader glued two
+    # (issue 54, as lspci's in issue 95), and a line began.
+    for line in (part for whole in _lines(output) for part in re.split(r"(?=gpiochip\d+ \[)", whole)):
+        match = _GPIODETECT_LINE.match(line.strip())
         if match and match.group(2) == "pinctrl-rp1":
             found.add(int(match.group(1)))
     return found.pop() if len(found) == 1 else None

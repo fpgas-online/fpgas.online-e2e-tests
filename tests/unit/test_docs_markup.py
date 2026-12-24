@@ -93,3 +93,32 @@ def test_running_text_in_angle_brackets_is_found(text):
 )
 def test_text_shown_as_written_is_not_found(text):
     assert not swallowed(text)
+
+
+# The pages fpgas.online-docs copies into its own build, which allows at most 15 visible links on a page. The copy
+# turns relative links into GitHub links, so they count too. A source named a second time is words, not a second link.
+COPIED_BY_THE_DOCS = ["docs/browser-test.md"]
+LINK_LIMIT = 15
+_LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\([^)\s]+\)|<[A-Za-z][\w+.-]*:[^\s<>]+>|(?<![<(])\bhttps?://[^\s)>]+")
+
+
+def links(text: str) -> list[str]:
+    """The links a reader sees in `text`: inline links, autolinks and bare web addresses, outside code and comments."""
+    for pattern in (_FENCE, _COMMENT, _CODE_SPAN):
+        text = pattern.sub(_blank, text)
+    return _LINK.findall(text)
+
+
+@pytest.mark.parametrize("page", COPIED_BY_THE_DOCS)
+def test_a_page_the_docs_copy_has_at_most_15_links(page):
+    found = links((ROOT / page).read_text(encoding="utf-8"))
+    assert len(found) <= LINK_LIMIT, f"{page}: {len(found)} links, over the docs' {LINK_LIMIT}: {found}"
+
+
+def test_links_are_counted_as_a_reader_sees_them():
+    text = (
+        "[a](https://x.example/1) and [b](README.md) and <https://x.example/2> and https://x.example/3\n"
+        "`[not](https://x.example/4)` ![picture](p.png) <!-- [hidden](https://x.example/5) -->\n"
+        "```\n[fenced](https://x.example/6)\n```\n"
+    )
+    assert len(links(text)) == 4

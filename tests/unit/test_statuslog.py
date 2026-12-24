@@ -1,8 +1,10 @@
 import inspect
+from pathlib import Path
 
 import pytest
 
 from e2e import journeys
+from e2e.sites import SITES
 from e2e.statuslog import StatusLog
 
 
@@ -153,3 +155,60 @@ def test_the_reset_journey_waits_through_the_status_logs_reset_report():
                                                      journeys._power_cycle_is_told))
     assert "wait_for_reset_report" in source
     assert "set power" not in source  # the gateway's lines are read by e2e.pagestate, which says where each is from
+
+
+# Issue 93: what the box added after the click in run 51582748739 (24 Dec 2026, acorn-olive 0x0054e48664b04854), as
+# the test quoted it; the site was 4b19559. Addresses were already masked in the run's log.
+OLIVE_BOX = (Path(__file__).parents[2] / "fixtures" / "pagestate" / "reset-olive-box-2026-12-24.txt").read_text()
+
+
+def test_the_pis_ssh_coming_back_is_read_from_the_runs_own_box():
+    ok, detail = StatusLog(_GrowingPage([OLIVE_BOX]), 44).wait_for_ssh_up("", timeout=0)
+    assert ok, detail
+    assert "12:20:29 UTC: piview: ssh-up" in detail
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "12:20:29 UTC: piview: ssh ssh server started.",  # the wording before site f5cd66c (12 Dec 2026)
+        "12:20:29 UTC: visitor: piview: ssh-up",  # a visitor's line is not the Pi's
+        "12:21:00 UTC: visitor: 12:20:29 UTC: piview: ssh-up",  # nor one that quotes the Pi's whole line
+        "12:20:29 UTC: piview: ssh-upgrade",
+        "12:20:29 UTC: piview: offline (connection-lost); last heard from at 12:18:31 UTC",
+    ],
+)
+def test_other_lines_are_not_the_pis_ssh_coming_back(line):
+    assert not StatusLog(_GrowingPage([line + "\n"]), 44).wait_for_ssh_up("", timeout=0)[0]
+
+
+def test_an_ssh_up_from_before_the_click_does_not_count():
+    before = "12:00:00 UTC: piview: ssh-up\n"
+    page = _GrowingPage([before + "12:19:29 UTC: piview: offline\n"])
+    ok, detail = StatusLog(page, 44).wait_for_ssh_up(before, timeout=0)
+    assert not ok
+    assert "fleet/src/fleet/consumer.py:52-53" in detail  # the failure names where the line comes from
+
+
+def test_the_reset_journey_waits_for_the_pis_ssh_up():
+    source = inspect.getsource(journeys._reset_and_boot)
+    assert "wait_for_ssh_up" in source
+    assert "ssh server started" not in source
+
+
+def test_a_site_with_older_pages_still_reads_the_old_line():
+    old = "13:33:47: piview: ssh ssh server started.\n"  # docs/audits/2026-09-14-ps1-pi9.md, before site f5cd66c
+    ok, detail = StatusLog(_GrowingPage([old]), 9).wait_for_ssh_up("", timeout=0, older_site=True)
+    assert ok and "ssh server started." in detail
+    assert not StatusLog(_GrowingPage([old]), 9).wait_for_ssh_up("", timeout=0)[0]
+
+
+def test_ssh_up_at_a_site_called_older_fails_so_that_it_is_added():
+    ok, detail = StatusLog(_GrowingPage([OLIVE_BOX]), 44).wait_for_ssh_up("", timeout=0, older_site=True)
+    assert not ok and "add it there" in detail
+
+
+def test_the_reset_journey_chooses_the_wording_by_site():
+    assert "older_site=pages_are_older(page.url)" in inspect.getsource(journeys._reset_and_boot)
+    assert not journeys.pages_are_older(SITES["welland"] + "/fpgas/pi-sw2-p44/")
+    assert journeys.pages_are_older(SITES["ps1"] + "/fpgas/pi9/")

@@ -178,6 +178,12 @@ def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, tim
     evidence.ground_truth("the Pi answers a second command", shown, detail=detail)
 
 
+def pages_are_older(url: str) -> bool:
+    """Is `url` at a site whose board pages are older than e2e.sites.PAGE_STATE_SITES's? Its box may still write the
+    Pi's ssh line in the words before site f5cd66c (e2e.statuslog.OLD_SSH_UP, issue 93)."""
+    return site_of(url) not in PAGE_STATE_SITES
+
+
 def site_of(url: str) -> str:
     """The name e2e.sites gives the site `url` is on, or its host when it is none of them."""
     host = urlsplit(url).netloc
@@ -493,7 +499,7 @@ def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float)
     # only just rebooted, so clicking "reset ssh" first gets an authentication
     # failure and no terminal is ever built -- which is what a person would
     # see too, and why the page announces this.
-    seen, detail = status.wait_for_new("ssh server started.", baseline, timeout=180)
+    seen, detail = status.wait_for_ssh_up(baseline, timeout=180, older_site=pages_are_older(page.url))
     evidence.claim("the status box reports the Pi's ssh server coming back", seen, detail=detail)
 
     # Not just "did it come back" but "did it stay up": right after a reboot
