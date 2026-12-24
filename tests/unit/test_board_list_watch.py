@@ -62,7 +62,7 @@ def test_a_list_that_follows_the_registry_passes_and_prints_its_changes():
     assert ok, detail
     assert detail.startswith("the gateway cut the power at 00:07:27 UTC; "
                              "the board list left it out from 00:07:30.1 UTC")
-    again = "after the registry offered it again at 00:09:05.2 UTC (+98 s): operational, offered True, check pass"
+    again = "with the registry offering it again at 00:09:05.2 UTC (+98 s): operational, offered True, check pass"
     assert again in detail
     assert f"the list changed ({registrywatch.LISTED_FROM}): " in detail
     assert "00:09:05.5 UTC (+99 s): listed" in detail
@@ -86,12 +86,12 @@ def test_a_list_that_offers_the_board_before_the_registry_does_fails():
     before = [s for s in samples if s.offered is not True or s.at < cut]  # the registry's watch ended before its offer
     listings[-1] = dataclasses.replace(listings[-1], listed=True)
     ok, detail = registrywatch.listed_verdict(listings, before, cut)
-    assert not ok and "before any registry read offered it again" in detail
+    assert not ok and "the registry did not offer it again while the watch ran" in detail
 
 
 def test_the_registrys_own_lag_after_the_cut_does_not_let_the_list_offer_the_board():
     """The registry still offers the board for a read or two after the cut (PR 109's review); an offer from the list
-    then is not "after the registry offered it again"."""
+    then is not the registry's re-offer."""
     samples, cut = filled(RESET_309), the_cut(RESET_309)
     lag = next(s for s in samples if s.at >= cut + datetime.timedelta(seconds=1) and s.offered is True)
     listings = [
@@ -101,6 +101,51 @@ def test_the_registrys_own_lag_after_the_cut_does_not_let_the_list_offer_the_boa
     ]
     ok, detail = registrywatch.listed_verdict(listings, samples, cut)
     assert not ok and "offered while the board was off or not yet checked" in detail
+
+
+def round_before_the_reoffer(samples, listings):
+    reoffer = next(i for i, s in enumerate(samples) if s.offered is True and s.condition == "operational" and s.t > 10)
+    return reoffer, reoffer - 1
+
+
+def test_a_check_that_passes_between_the_registry_read_and_the_list_read_of_one_round_is_no_fault():
+    """Review of PR 116: the round's registry read says offered False, its list read, a moment later, lists the board;
+    the next registry read offers it. A correct site does that whenever the check passes inside one round."""
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    listings = following(samples)
+    _, before = round_before_the_reoffer(samples, listings)
+    assert samples[before].offered is False
+    listings[before] = dataclasses.replace(listings[before], listed=True)
+    ok, detail = registrywatch.listed_verdict(listings, samples, cut)
+    assert ok, detail
+    assert f"then {listings[before].said()}, with the registry offering it again at 00:09:05.2 UTC" in detail
+
+
+def test_a_listing_two_rounds_ahead_of_the_registry_fails():
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    listings = following(samples)
+    _, before = round_before_the_reoffer(samples, listings)
+    listings[before - 1] = dataclasses.replace(listings[before - 1], listed=True)
+    ok, detail = registrywatch.listed_verdict(listings, samples, cut)
+    assert not ok and f"while the registry, read after this read ended, said {samples[before].said()}" in detail
+
+
+def test_a_registry_that_drops_the_board_after_its_reoffer_is_not_judged_here():
+    """offered_verdict judges only the first re-offer, and so does the list's claim."""
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    reoffer, _ = round_before_the_reoffer(samples, following(samples))
+    last = samples[-1]
+    dropped = [*samples, dataclasses.replace(last, t=last.t + 1, at=last.at + datetime.timedelta(seconds=1),
+                                             offered=False, condition="checking")]
+    ok, detail = registrywatch.listed_verdict(following(samples), dropped, cut)
+    assert ok, detail
+
+
+def test_the_longest_gap_between_registry_reads_is_printed():
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:])]
+    detail = registrywatch.listed_verdict(following(samples), samples, cut)[1]
+    assert detail.endswith(f"; the longest gap between two registry reads: {max(gaps):.1f} s")
 
 
 def test_a_list_that_does_not_leave_the_board_out_within_its_bound_fails():

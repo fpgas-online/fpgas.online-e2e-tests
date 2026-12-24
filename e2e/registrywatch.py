@@ -200,11 +200,15 @@ def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool
 def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime.datetime) -> tuple[bool, str]:
     """From the board list's first read after the cut that leaves the board out until the registry offers it again, no
     read of the list offers it (e2e-tests issue 108; site issue 331). That first read must begin within FLIP of the off
-    line's second, as the registry's must. A read that lists the board again passes only when a registry read that
-    offered it, after the registry's own first "offered False" after the cut, began before the list's read ended, and
-    no registry read begun after the list's read ended says offered False: both are timed by this runner's clock, so
-    the order holds whatever the gateway's clock says. An unreadable read in the window fails. Every change of the
-    list is printed. An offer shorter than one read apart is not seen."""
+    line's second, as the registry's must. A read that lists the board again passes when the registry's re-offer (its
+    first read that offers it after its own first "offered False" after the cut) began before the list's read ended,
+    or is the next registry read after it: no registry read begun between the two says offered False. The board's
+    new check may pass between the registry's read and the list's of one round (review of PR 116), so a listing one
+    round ahead of the registry is no fault; a listing at the new boot's first beat (site issue 331) is followed by
+    registry reads that still say offered False, so it fails. Both times are this runner's own, so the gateway's
+    clock does not matter. Registry reads after its re-offer are not judged here, as offered_verdict does not judge
+    them. An unreadable read in the window fails. Every change of the list is printed, with the longest gap between
+    two registry reads, which a list read widens. An offer shorter than one read apart is not seen."""
     head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
     if not listings or any(x.at is None or x.done is None for x in listings):
         return False, f"{head}: a read of the board list has no time, so the window cannot be placed"
@@ -230,20 +234,22 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
     timed = [s for s in samples if s.at is not None and not s.error]
     # The registry's own flip, as offered_verdict places it: its reads just after the cut may still offer the board.
     stopped = next((s for s in timed if s.at >= cut and s.offered is False), None)
+    reoffer = None if stopped is None else next((s for s in timed if s.at > stopped.at and s.offered is True), None)
+    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
+    changes += f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
     window = listings[listings.index(flip):]
     for x in window:
         if x.error:
             return False, f"{head}: {x.said()}, so whether the board was listed then is not known{changes}"
         if not x.listed:
             continue
-        offered = None if stopped is None else next(
-            (s for s in timed if s.at > stopped.at and s.offered is True and s.at <= x.done), None)
-        later = next((s for s in timed if s.at > x.done and s.offered is False), None)
-        if offered is not None and later is None:
-            return True, (f"{head}: {window.index(x)} reads left it out, then {x.said()}, after the registry offered "
-                          f"it again at {offered.said()}{changes}")
-        why = (f"while the registry, read after this read ended, said {later.said()}" if later is not None
-               else "before any registry read offered it again")
+        between = None if reoffer is None else next(
+            (s for s in timed if x.done < s.at < reoffer.at and s.offered is False), None)
+        if reoffer is not None and between is None:
+            return True, (f"{head}: {window.index(x)} reads left it out, then {x.said()}, "
+                          f"with the registry offering it again at {reoffer.said()}{changes}")
+        why = (f"while the registry, read after this read ended, said {between.said()}" if between is not None
+               else "and the registry did not offer it again while the watch ran")
         return False, f"{head}: {x.said()}, {why}: offered while the board was off or not yet checked{changes}"
     return True, (f"{head}: all {len(window)} reads left it out; it was not listed again before the watch ended"
                   f"{changes}")

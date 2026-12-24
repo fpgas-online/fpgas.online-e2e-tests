@@ -468,7 +468,7 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         ok, detail = registry_offered(cycles, samples)
         evidence.claim("the registry did not offer the board from the power cut until its new boot's check passed",
                        ok, detail=detail)
-        ok, detail = board_list_offered(cycles, samples, watch.listings)
+        ok, detail = board_list_offered(cycles, samples, list(watch.listings))
         evidence.claim("the board list did not offer the board from the power cut until the registry offered it again",
                        ok, detail=detail)
 
