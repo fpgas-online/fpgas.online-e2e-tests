@@ -773,3 +773,61 @@ def test_one_players_frozen_frame_read_once_ahead_then_right_is_not_a_replay():
     for at, clock in [("19:02:03.0", "19:01:58"), ("19:02:06.0", "19:01:40"), ("19:02:09.0", "19:01:40")]:
         order.add(Reading(_at(at), clock, "WHEP", 0.0))
     assert order.verdict()[0], order.verdict()[1]
+
+
+# Run 51671988792 (24 Dec 2026, welland, site 35b01db live): the 39 readings of check_stopped, from job 159727228949's
+# log. The box stayed up from the cut at 21:50:02 to 21:51:43; under it the low-latency view's frame count stood at
+# 112 (113 from reading 6) while its currentTime ran on, and HLS sat at 20 until the camera came back.
+RUN_51671988792_WORDS = ("Camera reconnecting: no picture since 21:50:01 UTC; the board's power was cut at "
+                         "21:50:02 UTC")
+RUN_51671988792_BOXES = [
+    ("21:50:12.908", ((112, 28.2), (20, 627.84))), ("21:50:15.941", ((112, 31.24), (20, 627.84))),
+    ("21:50:18.954", ((112, 34.26), (20, 627.84))), ("21:50:21.972", ((112, 37.28), (20, 627.84))),
+    ("21:50:25.033", ((112, 40.34), (20, 627.84))), ("21:50:28.048", ((113, 43.35), (20, 627.84))),
+    ("21:50:31.106", ((113, 46.41), (20, 627.84))), ("21:50:34.121", ((113, 49.42), (20, 627.84))),
+    ("21:50:37.139", ((113, 52.44), (20, 627.84))), ("21:50:40.154", ((113, 55.46), (20, 627.84))),
+    ("21:50:43.211", ((113, 58.52), (20, 627.84))), ("21:50:46.227", ((113, 61.53), (20, 627.84))),
+    ("21:50:49.271", ((113, 64.57), (20, 627.84))), ("21:50:52.314", ((113, 67.62), (20, 627.84))),
+    ("21:50:55.331", ((113, 70.63), (20, 627.84))), ("21:50:58.347", ((113, 73.65), (20, 627.84))),
+    ("21:51:01.365", ((113, 76.67), (20, 627.84))), ("21:51:04.387", ((113, 79.69), (20, 627.84))),
+    ("21:51:07.410", ((113, 82.71), (20, 627.84))), ("21:51:10.430", ((113, 85.73), (20, 627.84))),
+    ("21:51:13.448", ((113, 88.75), (20, 627.84))), ("21:51:16.475", ((113, 91.78), (20, 627.84))),
+    ("21:51:19.491", ((113, 94.79), (24, 628.48))), ("21:51:22.512", ((113, 97.81), (24, 628.48))),
+    ("21:51:25.527", ((113, 100.83), (24, 628.48))), ("21:51:28.544", ((113, 103.85), (0, 0))),
+    ("21:51:31.561", ((113, 106.86), (21, 627.06))), ("21:51:34.609", ((113, 109.91), (21, 627.54))),
+    ("21:51:37.667", ((113, 112.97), (21, 627.54))), ("21:51:40.684", ((113, 115.99), (21, 627.54))),
+    ("21:51:43.718", ((113, 119.02), (32, 628.87))),
+]
+RUN_51671988792_CLOCKS = [
+    ("21:51:47.148", "21:51:44", "HLS", None), ("21:51:50.575", "21:51:47", "HLS", 0.01016),
+    ("21:51:53.905", "21:51:53", "WHEP", None), ("21:51:57.318", "21:51:56", "WHEP", 0.00984),
+    ("21:52:00.976", "21:52:00", "WHEP", 0.02507), ("21:52:04.408", "21:52:03", "WHEP", 0.00841),
+    ("21:52:07.790", "21:52:07", "WHEP", 0.00857), ("21:52:11.212", "21:52:10", "WHEP", 0.02396),
+]
+
+
+def _run_51671988792() -> list[Reading]:
+    return [_box(at, RUN_51671988792_WORDS, frames) for at, frames in RUN_51671988792_BOXES] + _readings(
+        RUN_51671988792_CLOCKS)
+
+
+def test_run_51671988792_stops_at_reading_5_on_the_frame_counts_not_the_running_current_time():
+    """It failed: the judge compared currentTime too, which a live stream runs on without frames."""
+    judge = StopJudge(5, "21:50:02")
+    verdicts = [judge.feed(item) for item in _run_51671988792()]
+    assert verdicts[:4] == [""] * 4
+    assert verdicts[4].startswith("the page's camera-lost box stayed up across 5 readings and no <video> under it")
+    assert _run_51671988792()[4].at == _at("21:50:25.033")
+
+
+def test_run_51671988792_clocks_go_forward_after_the_box():
+    order = ClockOrder()
+    for item in _run_51671988792():
+        order.add(item)
+    assert order.verdict()[0], order.verdict()[1]
+
+
+def test_a_frame_count_that_moves_under_the_box_is_still_no_stop():
+    frames = [((112 + i, 28.2 + 3 * i), (20, 627.84)) for i in range(6)]
+    judge = StopJudge(5, "21:50:02")
+    assert not any(judge.feed(_box(f"21:50:1{i}.0", RUN_51671988792_WORDS, f)) for i, f in enumerate(frames))
