@@ -15,4 +15,6 @@ IPV6_SITES = {"welland"}
 # line and the status socket's heartbeat are checked there (e2e-tests issue 91). At any other site the board page is
 # older (ps1 publishes no deploy hold and its registry lists no cameras, as each run's log there shows) and they are
 # not checked; a page there that has the state line fails, so that the site is added here rather than left unchecked.
+# A site added here must run site cdc639d or later, the commit that brought the heartbeat; that is after f5cd66c, so
+# its box also writes the Pi's "piview: ssh-up" (e2e.statuslog.SSH_UP), which the Reset test then waits for.
 PAGE_STATE_SITES = {"welland"}

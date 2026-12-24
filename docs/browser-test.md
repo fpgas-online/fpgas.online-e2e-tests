@@ -17,7 +17,7 @@ The suite is `tests/shared`. It runs once per site, against `welland` and `ps1`,
 each site it opens the index page, picks one board at random, and drives its page in Google Chrome as a visitor would. A
 board with a camera is picked before one without.
 
-On the picked board the scheduled run does six things:
+On the picked board the scheduled run does six things at welland, and the first four at ps1:
 
 - It opens the board's page and waits for the camera: a live picture, shown by the burned-in clock advancing. If the
   player is stuck, it presses the page's "Restart the video" button first.
@@ -34,7 +34,7 @@ On the picked board the scheduled run does six things:
   [fpgas.online-e2e-tests issue 91](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/91)).
 - It keeps the page open until the status log's socket has sent its first heartbeat and the site has answered it with
   the same number. The page sends one 25 s after the socket opens. The socket must not have closed, and the log must not
-  say it lost the site. This wait overlaps the steps above, and adds about 20 s to a run.
+  say it lost the site. This wait overlaps the steps above, which take most of those 25 s.
   These two are checked only at the sites in `PAGE_STATE_SITES` (`e2e/sites.py`). ps1's board pages are older and have
   no such line. A page at another site that does have the line fails, so that its site is added rather than left
   unchecked.
@@ -46,7 +46,10 @@ types nothing and fails
 terminal that is on the page but whose connection was never seen
 ([fpgas.online-e2e-tests issue 70](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/70)). What tmux paints
 on its own row, its bar or that hint, is never read as part of a command's echo or answer
-([fpgas.online-e2e-tests issue 59](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/59)).
+([fpgas.online-e2e-tests issue 59](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/59)). When the test
+ends, it closes its own window. A page that logged in more than once, as after a Reset, passes only if tmux's bar then
+lists the help window alone: every login's window is in one session group, so the bar shows any that is left
+([fpgas.online-e2e-tests issue 94](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/94)).
 
 A site passes when every one of these holds. A test never passes on what the page says about itself alone: it must also
 record something observed outside the web application, such as the camera picture or the Pi's own answer. A visitor
@@ -161,13 +164,16 @@ Run the suite only by hand against a site you may test: it uses the live boards 
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
   skipped unless `--disruptive` is given with named boards. The scheduled workflow never passes it.
 - **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way. Run by hand, it
-  checks four things:
+  checks, besides the camera stopping and coming back and the Pi's uptime starting again:
   - the gateway's two lines in the pressing page's own log, the off and then the on, "by the Reset" or by the switch
     poller. The poller's on ends the Reset, but it comes 15 s after the on was due, so its off time fails the next
     check on purpose;
   - that the state line gives the same cut and on times, to the second;
   - that the power stayed off 9 to 20 s by the gateway's times;
-  - that the site's registry called the board only operational or checking throughout, never attention or missing.
+  - that the site's registry called the board only operational or checking throughout, never attention or missing;
+  - that the status log reports the Pi's ssh server back with the Pi's own line, `piview: ssh-up`. A site whose pages
+    are older than those in `PAGE_STATE_SITES`, ps1 today, may still write "ssh server started.", and there that counts
+    ([fpgas.online-e2e-tests issue 93](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/93)).
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power
   cycle makes, and `tests/test_release.py` for the release command.
