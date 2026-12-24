@@ -299,6 +299,11 @@ class ClockOrder:
                       f"confirmed clock shown before{misread}")
 
 
+def _decoded(frames: tuple) -> tuple:
+    """Each <video>'s frames-decoded count, from (count, current time) pairs: the only part that is evidence."""
+    return tuple(f[0] if f is not None else None for f in frames)
+
+
 class StopJudge:
     """Has the picture stopped? Fed every reading of check_stopped in order (issue 104).
 
@@ -309,7 +314,9 @@ class StopJudge:
       picture. A clock more than CUT_SLACK seconds after the cut came from a camera still sending, and ends a run.
     - The page's camera-lost box (site issue 333) over the picture for `consecutive` readings running, with no
       <video> under it decoding a frame meanwhile (the browser's own frame counts), and the last clock read before it,
-      if any, no later than the cut. The box's words are the page's claim; the frame counts are the evidence.
+      if any, no later than the cut. The box's words are the page's claim; the frame counts are the evidence. A
+      <video>'s currentTime is not: on a live stream (the low-latency view's MediaStream) it runs on with the wall
+      clock while no frame comes (run 51671988792: 28 s to 119 s under the box, 112 frames throughout).
     """
 
     def __init__(self, consecutive: int, cut: str | None = None):
@@ -359,7 +366,7 @@ class StopJudge:
             return ""
         boxes = self.boxes[-self.consecutive :]
         counted = [f for f in boxes[0].frames if f is not None and f[0] is not None]
-        if not counted or any(b.frames != boxes[0].frames for b in boxes):
+        if not counted or any(_decoded(b.frames) != _decoded(boxes[0].frames) for b in boxes):
             return ""
         last = self.before_box
         if last is not None and self.cut is not None and seconds_after(last.clock, self.cut) > CUT_SLACK:
@@ -548,7 +555,8 @@ class Camera:
 
     def frames(self) -> tuple:
         """For each of the camera's <video> elements, shown or not: (frames decoded, current time), or None if it is not
-        in the page. The browser keeps counting under the box, so a count that stands still is no picture arriving."""
+        in the page. The browser keeps counting under the box, so a count that stands still is no picture arriving.
+        The current time is printed only: a live stream's runs on without frames (run 51671988792)."""
         counts = self.page.evaluate(
             """(selectors) => selectors.map((s) => {
               const v = document.querySelector(s);
