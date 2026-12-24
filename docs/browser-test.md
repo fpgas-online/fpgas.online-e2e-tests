@@ -230,8 +230,10 @@ deploy holds welland, and by nothing else.
     box covers it and no player decodes a frame for five readings, the last clock before it no more than 2 s after
     the cut. A frozen frame misread past that, every reading alike, is not seen as a stop, so the check fails;
   - at welland, when the low-latency view had a picture before the press, that the page puts its camera-lost box over
-    the picture within 7 s after the cut's second (it takes 5.2 to 5.4 s in real Chrome), saying the last picture came
-    within 2 s of the cut, and the gateway's cut time when it gives one (fpgas.online-site issue 333);
+    the picture within 7 s after the end of the cut's second, saying the last picture came within 2 s of the cut, and
+    the gateway's cut time when it gives one (fpgas.online-site issue 333). At a Reset the gateway's power-off line
+    draws it at once (within about 0.4 s of the cut in runs 51671988792 and 51675285474); 7 s covers a page that only
+    sees the frames stop, which took 5.1 to 5.4 s in simulated losses in real Chrome on 24 Dec 2026, UTC;
   - that the picture comes back: a clock after the cut that advances on one player, not merely the box going away;
   - that the picture never shows, in two readings running, a clock more than 15 s older than one it had already shown
     and confirmed by the next reading, from the gateway's on line until it is back: old video replayed as live (38 s
