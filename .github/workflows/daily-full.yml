@@ -3,8 +3,9 @@ name: daily full run
 # e2e/daily_boards.toml (issue 96; e2e/daily_full.py). A workflow of its own, so that its failure never turns the
 # e2e.yml run red, and never reaches the site's status page or e2e.yml's alarms, which read e2e.yml alone. It shares
 # e2e.yml's lock on welland's boards, so one waits for the other there; GitHub keeps one waiting run per lock, so a
-# third run queued meanwhile cancels the waiting one, in either workflow (issue 96). Its own alarms are kept by alarm.yml (e2e.run_alarm): "daily full run: failed" and "daily full run: not
-# tested for 48 hours". Welland only: nothing here names or reaches the other site.
+# third run queued meanwhile cancels the waiting one, in either workflow (issue 96). Its own alarms are kept by
+# alarm.yml (e2e.run_alarm): "daily full run: failed" and "daily full run: not tested for 48 hours". Welland only:
+# nothing here names or reaches the other site.
 
 on:
   schedule:

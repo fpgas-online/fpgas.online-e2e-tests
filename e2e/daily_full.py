@@ -121,7 +121,13 @@ def decide(labels: list[str], run=run_board, results_of=disruptive_results) -> t
         said = "; ".join(f"{t}: {o}" + (f" ({m})" if m else "") for t, (o, m) in sorted(results.items()))
         lines.append(f"{label}: exit {rc}; {said or 'no disruptive test in the report'}")
         done = {"tested": "true", "board": label}
+        skipped = {t: m for t, (o, m) in results.items() if o == "skipped"}
+        for_a_reason = bool(skipped) and all(BUSY in m or HELD in m for m in skipped.values())
         if rc == observed.EXIT_CODE:
+            if set(skipped) == set(DISRUPTIVE) and for_a_reason:
+                # Every live test skipped, the Reset and the load for a visitor or a deploy: not tested, not failed.
+                lines.append(f"{label}: not tested: every live test skipped (a visitor or a deploy)")
+                return 0, {"tested": "false", "board": label}, lines
             return 0, {**done, "observed": "false"}, lines
         if rc != 0:
             return rc, done, lines
@@ -129,10 +135,9 @@ def decide(labels: list[str], run=run_board, results_of=disruptive_results) -> t
         if missing:
             lines.append(f"{label}: the report lacks {', '.join(sorted(missing))}: the day's purpose was not met")
             return 1, done, lines
-        skipped = {t: m for t, (o, m) in results.items() if o == "skipped"}
         if not skipped:
             return 0, done, lines
-        if all(BUSY in m or HELD in m for m in skipped.values()):
+        if for_a_reason:
             lines.append(f"{label}: not tested: {', '.join(sorted(skipped))} skipped for a visitor or a deploy")
             return 0, {"tested": "false", "board": label}, lines
         lines.append(f"{label}: {', '.join(sorted(skipped))} skipped for another reason: the day's purpose was not met")

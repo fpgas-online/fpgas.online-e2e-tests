@@ -174,6 +174,16 @@ def test_a_board_whose_suite_failed_decides_with_its_exit_code(tmp_path):
     assert decide([OLIVE], run=run)[:2] == (1, {"tested": "true", "board": OLIVE})
 
 
+def test_a_deploy_that_skipped_every_live_test_is_not_tested_not_failed(tmp_path):
+    """The delta review of PR 103: rc 6 from hold skips raised the failed alarm as "nothing observed"."""
+    held = "a deploy started during the run: welland: not tested, a deploy is in progress"
+    cases = [("test_bitstream_upload", "skipped", held), ("test_power_cycle", "skipped", held),
+             ("test_direct_ssh", "skipped", held)]
+    run, tried = runner(tmp_path, {OLIVE: (6, cases), WILLOW: (0, ALL_PASS)})
+    assert decide([OLIVE, WILLOW], run=run)[:2] == (0, {"tested": "false", "board": OLIVE})
+    assert tried == [OLIVE]
+
+
 def test_nothing_observed_is_said_by_its_own_step(tmp_path):
     run, _ = runner(tmp_path, {OLIVE: (6, ALL_PASS)})
     assert decide([OLIVE], run=run)[:2] == (0, {"tested": "true", "board": OLIVE, "observed": "false"})
