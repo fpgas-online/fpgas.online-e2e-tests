@@ -24,7 +24,7 @@ from e2e.camera import CameraNotShown, ClockOrder, box_verdict, player_name
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.quote import quoted
-from e2e.registrywatch import RegistryWatch, cut_time, offered_verdict
+from e2e.registrywatch import RegistryWatch, cut_time, listed_verdict, offered_verdict
 from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
 from e2e.sites import NO_PICTURE_SITES, PAGE_STATE_SITES, SITES
@@ -468,6 +468,9 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         ok, detail = registry_offered(cycles, samples)
         evidence.claim("the registry did not offer the board from the power cut until its new boot's check passed",
                        ok, detail=detail)
+        ok, detail = board_list_offered(cycles, samples, list(watch.listings))
+        evidence.claim("the board list did not offer the board from the power cut until the registry offered it again",
+                       ok, detail=detail)
 
 
 def registry_offered(cycles: list[pagestate.PowerCycle], samples: list) -> tuple[bool, str]:
@@ -478,6 +481,16 @@ def registry_offered(cycles: list[pagestate.PowerCycle], samples: list) -> tuple
     if not samples or samples[0].at is None:
         return False, "the registry was never read with a time"
     return offered_verdict(samples, cut_time(cycles[0].off_at, samples[0].at))
+
+
+def board_list_offered(cycles: list[pagestate.PowerCycle], samples: list, listings: list) -> tuple[bool, str]:
+    """The board list's offered claim (e2e-tests issue 108), placed at the gateway's off line as registry_offered's is;
+    it fails when that line was not read or the list was never read with a time."""
+    if not cycles:
+        return False, "the gateway's off line was not read, so the cut cannot be placed"
+    if not listings or listings[0].at is None:
+        return False, "the board list was never read with a time"
+    return listed_verdict(listings, samples, cut_time(cycles[0].off_at, listings[0].at))
 
 
 def _reset_and_boot(

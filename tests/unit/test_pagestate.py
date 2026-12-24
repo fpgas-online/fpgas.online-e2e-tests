@@ -360,6 +360,8 @@ def test_the_watch_reads_until_stopped(monkeypatch):
     texts = iter([registry_document(rows[0])] + [registry_document(r) for r in rows])
 
     def fetch(url):
+        if url == "https://welland.fpgas.online/fpgas/":
+            return "<main></main>"  # the board list's reads: tests/unit/test_board_list_watch.py
         assert url == "https://welland.fpgas.online/fleet/registry.json"
         try:
             return next(texts)
