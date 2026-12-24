@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from e2e import journeys
+from e2e.sites import SITES
 from e2e.statuslog import StatusLog
 
 
@@ -205,5 +206,6 @@ def test_ssh_up_at_a_site_called_older_fails_so_that_it_is_added():
 
 
 def test_the_reset_journey_chooses_the_wording_by_site():
-    source = inspect.getsource(journeys._reset_and_boot)
-    assert "older_site=" in source and "PAGE_STATE_SITES" in source
+    assert "older_site=pages_are_older(page.url)" in inspect.getsource(journeys._reset_and_boot)
+    assert not journeys.pages_are_older(SITES["welland"] + "/fpgas/pi-sw2-p44/")
+    assert journeys.pages_are_older(SITES["ps1"] + "/fpgas/pi9/")

@@ -1463,6 +1463,7 @@ def test_leave_after_a_reset_is_clean_when_the_bar_lists_only_the_help_window():
         "[default-20:h* 2:bash-" + " " * 79 + "pi-sw2-p44 12:24pm",
         "[default-20:<h* 9:ba>" + " " * 80 + "pi-sw2-p44 12:24pm",  # a cropped list: windows out of view
         "[default-20:h* 3:sleep#desktop 12:24pm" + " " * 81,  # the last window run into status-right
+        "[default-20:bash*" + " " * 84 + "pi-sw2-p44 12:24pm",  # one window, not the help window
     ],
 )
 def test_leave_after_several_logins_still_fails_when_another_window_may_be_there(after_bar):
