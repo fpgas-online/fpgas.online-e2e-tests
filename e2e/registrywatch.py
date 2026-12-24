@@ -6,6 +6,12 @@ without a cut the gateway knows of, and "missing" one silent for six hours (fpga
 fleet/src/fleet/services.py:541-562, condition(); the registry's words for them, management/src/management/views/
 fpgas.py:555 and 570). So a row that reads either during a Reset is the site taking the restart for an outage.
 
+Each round also reads the public board list, /fpgas/, which is what a visitor is offered: the site builds it with a
+reader of its own (fpgas.online-site 20eb2b0 pibfpgas/src/pibfpgas/views.py:18, pis.py:243-253: offered_checks), not
+the registry's, and leaves out every board it does not offer. A one-second sampler cannot show that an offer shorter
+than a read never happened: the site's own unit tests guard that race (site issue 331); these reads check that the
+list and the registry agree on a real Reset (e2e-tests issue 108).
+
 The reads go through urllib in a thread of their own, as the visitor-side proofs of 24 Dec 2026 read the row
 (scratch data/visitor/2026-12-24/reset-309): Playwright's pages belong to the test's thread and are busy waiting on
 the camera and the terminal.
@@ -20,7 +26,11 @@ import time
 import urllib.request
 from dataclasses import dataclass
 
+from e2e.site import parse_boards
+
 REGISTRY = "/fleet/registry.json"
+BOARD_LIST = "/fpgas/"
+LISTED_FROM = "fpgas.online-site 20eb2b0 pibfpgas/src/pibfpgas/views.py:18 and pis.py:243-253"
 RESTARTING = ("operational", "checking")
 CONDITIONS_FROM = "fpgas.online-site 4b19559 management/src/management/views/fpgas.py:555 and 570"
 PERIOD = 1.0
@@ -44,14 +54,47 @@ class Sample:
     check_at: datetime.datetime | None = None  # when the registry's check result was set, as it gives it
 
     def when(self) -> str:
-        if self.at is None:
-            return f"{self.t:.0f} s"
-        return f"{self.at:%H:%M:%S}.{self.at.microsecond // 100000} UTC (+{self.t:.0f} s)"
+        return _when(self.t, self.at)
 
     def said(self) -> str:
         if self.error:
             return f"{self.when()}: unreadable ({self.error})"
         return f"{self.when()}: {self.condition}, offered {self.offered}, check {self.check}"
+
+
+def _when(t: float, at: datetime.datetime | None) -> str:
+    if at is None:
+        return f"{t:.0f} s"
+    return f"{at:%H:%M:%S}.{at.microsecond // 100000} UTC (+{t:.0f} s)"
+
+
+@dataclass(frozen=True)
+class Listing:
+    """One read of the public board list: whether it listed the board, so offered it to visitors."""
+
+    t: float  # seconds after the watch started
+    listed: bool | None = None
+    error: str = ""
+    at: datetime.datetime | None = None  # UTC, when the read began
+    done: datetime.datetime | None = None  # UTC, when it ended
+
+    def said(self) -> str:
+        if self.error:
+            return f"{_when(self.t, self.at)}: unreadable ({self.error})"
+        return f"{_when(self.t, self.at)}: {'listed' if self.listed else 'not listed'}"
+
+
+def read_listing(html: str, hostname: str, t: float, at: datetime.datetime | None = None,
+                 done: datetime.datetime | None = None) -> Listing:
+    """Whether the /fpgas/ page `html` has a card for `hostname`, as one read; a page whose cards cannot be read, or
+    that has two cards for it, is unreadable."""
+    try:
+        cards = [b for b in parse_boards(html) if b.hostname == hostname]
+    except ValueError as exc:
+        return Listing(t, error=f"the board list's cards cannot be read ({exc})"[:200], at=at, done=done)
+    if len(cards) > 1:
+        return Listing(t, error=f"{len(cards)} cards for {hostname}", at=at, done=done)
+    return Listing(t, bool(cards), at=at, done=done)
 
 
 def find_serial(text: str, hostname: str) -> tuple[str, str]:
@@ -154,11 +197,65 @@ def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool
                   f"({window[-1].said()})")
 
 
+def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime.datetime) -> tuple[bool, str]:
+    """From the board list's first read after the cut that leaves the board out until the registry offers it again, no
+    read of the list offers it (e2e-tests issue 108; site issue 331). That first read must begin within FLIP of the off
+    line's second, as the registry's must. A read that lists the board again passes only when a registry read that
+    offered it, after the registry's own first "offered False" after the cut, began before the list's read ended, and
+    no registry read begun after the list's read ended says offered False: both are timed by this runner's clock, so
+    the order holds whatever the gateway's clock says. An unreadable read in the window fails. Every change of the
+    list is printed. An offer shorter than one read apart is not seen."""
+    head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
+    if not listings or any(x.at is None or x.done is None for x in listings):
+        return False, f"{head}: a read of the board list has no time, so the window cannot be placed"
+    shown, last = [], None
+    for x in listings:
+        key = (x.listed, x.error)
+        if key != last:
+            shown.append(x.said())
+            last = key
+    changes = f"; the list changed ({LISTED_FROM}): " + "; ".join(shown)
+    after = [x for x in listings if x.at >= cut]
+    flip = next((x for x in after if x.listed is False and not x.error), None)
+    by = cut + datetime.timedelta(seconds=1) + FLIP
+    if flip is None and listings[-1].at < by:
+        return False, (f"{head}: the watch ended at {listings[-1].said()}, before the list had to leave the board out "
+                       f"({by:%H:%M:%S} UTC), so whether it did is not known{changes}")
+    if flip is None or flip.at > by:
+        seen = f"the first was {flip.said()}" if flip else f"none of {len(after)} reads after the cut"
+        return False, (f"{head}: the board list did not leave the board out by {by:%H:%M:%S} UTC "
+                       f"({FLIP.seconds} s after the off line's second); {seen}{changes}")
+    head = (f"{head}; the board list left it out from {flip.said()}, "
+            f"{(flip.at - cut).total_seconds():.1f} s after the off line's second began")
+    timed = [s for s in samples if s.at is not None and not s.error]
+    # The registry's own flip, as offered_verdict places it: its reads just after the cut may still offer the board.
+    stopped = next((s for s in timed if s.at >= cut and s.offered is False), None)
+    window = listings[listings.index(flip):]
+    for x in window:
+        if x.error:
+            return False, f"{head}: {x.said()}, so whether the board was listed then is not known{changes}"
+        if not x.listed:
+            continue
+        offered = None if stopped is None else next(
+            (s for s in timed if s.at > stopped.at and s.offered is True and s.at <= x.done), None)
+        later = next((s for s in timed if s.at > x.done and s.offered is False), None)
+        if offered is not None and later is None:
+            return True, (f"{head}: {window.index(x)} reads left it out, then {x.said()}, after the registry offered "
+                          f"it again at {offered.said()}{changes}")
+        why = (f"while the registry, read after this read ended, said {later.said()}" if later is not None
+               else "before any registry read offered it again")
+        return False, f"{head}: {x.said()}, {why}: offered while the board was off or not yet checked{changes}"
+    return True, (f"{head}: all {len(window)} reads left it out; it was not listed again before the watch ended"
+                  f"{changes}")
+
+
 class RegistryWatch:
-    """Reads the row of the machine at `hostname` every PERIOD seconds from start() to stop()."""
+    """Reads the row of the machine at `hostname`, then the board list, every PERIOD seconds from start() to stop()."""
 
     def __init__(self, base_url: str, hostname: str, fetch=None):
         self.url = base_url.rstrip("/") + REGISTRY
+        self.list_url = base_url.rstrip("/") + BOARD_LIST
+        self.listings: list[Listing] = []
         self.hostname = hostname
         self.fetch = fetch or _fetch
         self.serial = ""
@@ -178,7 +275,7 @@ class RegistryWatch:
     def stop(self) -> list[Sample]:
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=TIMEOUT + PERIOD + 5)
+            self._thread.join(timeout=2 * TIMEOUT + PERIOD + 5)  # a round is two reads
         return list(self.samples)
 
     def _run(self) -> None:
@@ -191,6 +288,15 @@ class RegistryWatch:
             except Exception as exc:  # noqa: BLE001 - an unreadable registry is a sample, and it fails the verdict
                 sample = Sample(t, error=f"{type(exc).__name__}: {exc}"[:200], at=at)
             self.samples.append(sample)
+            at = datetime.datetime.now(datetime.UTC)
+            t = time.monotonic() - began
+            try:
+                html = self.fetch(self.list_url)
+                listing = read_listing(html, self.hostname, t, at, datetime.datetime.now(datetime.UTC))
+            except Exception as exc:  # noqa: BLE001 - an unreadable list is a read, and it fails in the window
+                listing = Listing(t, error=f"{type(exc).__name__}: {exc}"[:200], at=at,
+                                  done=datetime.datetime.now(datetime.UTC))
+            self.listings.append(listing)
             self._stop.wait(PERIOD)
 
 
