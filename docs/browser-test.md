@@ -108,14 +108,22 @@ test, and nothing noticed until a run by hand on 24 Dec.
   0x0054e48664b04854, then acorn-willow 0x0054b48664b04854. Only Acorn hosts at welland are on it: never a protected
   board, a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host. A unit test holds the list to that.
 - **A visitor first.** The suite's in-use check decides each time. A board with a visitor on its terminal is passed
-  over, never Reset; if every board on the list has one, nothing is disrupted, and the job's step `No board on the
-  list was idle: not tested` says so. That is the rule visitors already live with when someone runs the suite.
+  over, never Reset, and the next on the list is tried. A board that is absent from welland's registry stops the run:
+  absent is not idle. That is the rule visitors already live with when someone runs the suite.
+- **What counts as tested.** The first board not passed over decides, and no board after it is run. The day passes
+  only when both the Reset and the load ran and passed there. If either skipped because a visitor came or a deploy
+  began, or every board had a visitor, the job's step `The Reset and the load did not both run: not tested` says so.
+  A skip for any other reason fails the day.
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
-- **Apart from the two-hourly run.** It is its own workflow, so its failure never turns an `e2e` run red or holds it,
-  and the site's `/management/` page and the alarms above do not read it. It shares their lock on welland's boards,
-  so it never runs beside a run by hand, an audit or the scheduled run there. A deploy hold at welland is read as in
-  `e2e`: held, nothing is tested; unreadable, the job fails. Nothing in it names or reaches the other site.
+- **Apart from the two-hourly run.** It is its own workflow, so its failure never turns an `e2e` run red, and the
+  site's `/management/` page and the alarms above do not read it. It shares their lock on welland's boards, so it never
+  runs beside a run by hand, an audit or the scheduled run there: one waits for the other. GitHub keeps one waiting run
+  per lock, so a third queued meanwhile cancels the waiting one, in either workflow.
+- **A deploy.** Welland's deploy hold is read as in `e2e` when the run starts: held, nothing is tested; unreadable, the
+  job fails. The suite reads it again just before each Reset and each load, as it does for every run that obeys the
+  hold, and refuses while a deploy is in progress or the hold cannot be read. Nothing in it names or reaches the other
+  site.
 
 ## What opens and closes an alarm
 
@@ -177,8 +185,8 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
   tests nothing there; the job's step says "SIMULATED", and the alarm does not count it as a real hold.
   `simulate_unreadable_hold_at` likewise treats one site's hold as unreadable without reading it: that site's job
   fails, marked "SIMULATED", the other site is tested, and the alarm counts the simulated site as no result.
-- After a site deploy at welland the coordinator dispatches one full run by hand; nothing starts it automatically,
-  because this repository does not know of deploys.
+- After a site deploy at welland the coordinator dispatches one run of the `daily full run` workflow by hand;
+  nothing starts it automatically, because this repository does not know of deploys.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:
@@ -187,6 +195,8 @@ site's `/management/` page also shows "Browser test: stopped" when the newest re
 Run the suite only by hand against a site you may test: it uses the live boards that visitors share.
 
 ## What nothing tests
+
+The upload and the Reset below are tested once a day by the daily full run, above, and by nothing else.
 
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
   skipped unless `--disruptive` is given with named boards. The two-hourly workflow never passes it; the daily full
