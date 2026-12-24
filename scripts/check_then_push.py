@@ -38,7 +38,7 @@ def check_then_push(
     out: Callable[..., str] = _out,
 ) -> int:
     """0 when pushed; 1, with the reason printed, when it stopped."""
-    if out("git", "status", "--porcelain"):
+    if out("git", "status", "--porcelain", "--untracked-files=all"):
         print("STOP: there are uncommitted or untracked files, so the checks would not test what is pushed")
         return 1
     head = out("git", "rev-parse", "HEAD")
@@ -46,7 +46,7 @@ def check_then_push(
         if run([*wrap, *check]) != 0:
             print(f"STOP: {' '.join(check)} failed at {head[:7]}; nothing pushed")
             return 1
-    if out("git", "rev-parse", "HEAD") != head or out("git", "status", "--porcelain"):
+    if out("git", "rev-parse", "HEAD") != head or out("git", "status", "--porcelain", "--untracked-files=all"):
         print("STOP: HEAD or the tree changed while the checks ran; nothing pushed")
         return 1
     if run(["git", "push", "origin", f"{head}:refs/heads/{branch}"]) != 0:

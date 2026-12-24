@@ -79,8 +79,9 @@ def test_it_asks_git_for_untracked_files_too():
         return "a" * 40 if args[1] == "rev-parse" else ""
 
     check_then_push.check_then_push("br", run=lambda cmd: 0, out=out)
-    assert ("git", "status", "--porcelain") in asked
-    assert not any("--untracked-files=no" in args for args in asked)
+    # --untracked-files=all overrides a status.showUntrackedFiles=no setting (delta review of PR 112).
+    assert ("git", "status", "--porcelain", "--untracked-files=all") in asked
+    assert all("--untracked-files=all" in args for args in asked if args[1] == "status")
 
 
 def test_a_head_or_tree_that_moved_during_the_checks_pushes_nothing():
