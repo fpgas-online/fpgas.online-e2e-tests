@@ -398,3 +398,63 @@ def test_the_clock_region_finds_the_clock_in_a_letterboxed_picture():
     assert ocr.read_clock(camera.crop_fraction(shot, *camera.CLOCK_REGION)) is None
     picture = shot.crop(camera.picture_box(shot.size, shot.size, (640, 540), "contain"))
     assert ocr.read_clock(camera.crop_fraction(picture, *camera.CLOCK_REGION)) == "22:19:24"
+
+
+# -- every reading of check_stopped is evidence (#104); none of it decides anything -------------------------------
+
+
+def test_player_names_the_whep_view_and_the_hls_player():
+    assert camera.player_name(WHEP) == "WHEP"
+    assert camera.player_name(HLS) == "HLS"
+
+
+def test_a_reading_line_says_when_what_clock_which_player_and_its_tick():
+    times = iter(["17:36:28.123456", "17:36:32.500000", "17:36:36.000001"])
+    when = lambda: __import__("datetime").datetime.strptime(next(times), "%H:%M:%S.%f")  # noqa: E731
+    readings = camera.Readings(now=when)
+    assert readings.add("17:36:19", WHEP, None) == (
+        "1: 17:36:28.123 UTC, clock '17:36:19', WHEP, tick - (first shot of this player)"
+    )
+    assert readings.add(None, HLS, None) == (
+        "2: 17:36:32.500 UTC, clock unreadable, HLS, tick - (first shot of this player)"
+    )
+    assert readings.add("17:35:58", HLS, 0.0123) == "3: 17:36:36.000 UTC, clock '17:35:58', HLS, tick 1.230%"
+    assert str(readings).startswith("all 3 readings: 1: 17:36:28.123 UTC")
+
+
+def test_check_stopped_lists_every_reading_when_it_passes(monkeypatch, capsys):
+    monkeypatch.setattr(camera.ocr, "read_clock", lambda _img: "15:59:07")
+    cam = _FakeCamera([1, 4, 7, 7, 7, 7, 7, 7], then="stuck")
+    stopped, detail = cam.check_stopped(timeout=1.0, gap=0.0)
+    assert stopped
+    assert detail.startswith(
+        "clock stuck at '15:59:07' across 5 readable readings 0.0s apart; its pixels did not move; "
+    )
+    listed = detail.split("; all ", 1)[1]
+    assert listed.startswith("7 readings: 1: ")
+    assert listed.count("HLS") == 7 and "tick - (first shot of this player)" in listed and "tick 0.000%" in listed
+    printed = [ln for ln in capsys.readouterr().out.splitlines() if "waiting for the picture to stop" in ln]
+    assert len(printed) == 7
+
+
+def test_check_stopped_lists_every_reading_when_it_fails_with_each_player_named(monkeypatch, capsys):
+    monkeypatch.setattr(camera.ocr, "read_clock", lambda _img: "15:59:07")
+    still = _frame(1)
+    cam = _SwitchingCamera([(still, WHEP), (still, HLS)] * 5000)
+    stopped, detail = cam.check_stopped(timeout=0.3, gap=0.0, consecutive=3)
+    assert not stopped
+    assert detail.startswith("the picture never stuck at one readable clock value within 0.3s; last readings ")
+    count = int(detail.split("; all ", 1)[1].split(" readings", 1)[0])
+    assert detail.count(", WHEP, ") + detail.count(", HLS, ") == count
+    # A change of player is the first shot of that player: no tick across two players.
+    assert "tick 0" not in detail
+    printed = [ln for ln in capsys.readouterr().out.splitlines() if "waiting for the picture to stop" in ln]
+    assert len(printed) == count
+
+
+def test_check_stopped_lists_the_readings_when_none_could_be_read(monkeypatch):
+    monkeypatch.setattr(camera.ocr, "read_clock", lambda _img: None)
+    cam = _FakeCamera([1, 1, 1], then="stuck")
+    stopped, detail = cam.check_stopped(timeout=0.2, gap=0.0)
+    assert not stopped
+    assert "so whether the picture stopped cannot be told; all " in detail and "clock unreadable" in detail

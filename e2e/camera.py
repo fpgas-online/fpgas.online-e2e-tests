@@ -11,6 +11,7 @@ going away is itself evidence that the Pi lost power.
 
 from __future__ import annotations
 
+import datetime
 import io
 import time
 
@@ -103,6 +104,37 @@ def changed_fraction(a: Image.Image, b: Image.Image, region: tuple | None = None
     right = np.asarray(b.convert("RGB"), dtype=np.int16)
     moved = np.abs(left - right).max(axis=2) > tolerance
     return float(moved.mean())
+
+
+def player_name(selector: str) -> str:
+    """Which of the page's two players a selector from Camera.video_selector is: WHEP (low latency) or HLS."""
+    return "WHEP" if "whep-live" in selector else "HLS"
+
+
+class Readings:
+    """Every reading a check takes, in order: when, the clock it read, which player, and its clock-region tick.
+
+    Evidence only (#104): one line per reading, so a check that fails can be
+    read reading by reading afterwards. Nothing here decides a result. The
+    tick is the share of the clock region that changed since the reading
+    before, and is shown only when both came from the same player: shots of
+    two players are not one picture.
+    """
+
+    def __init__(self, now=None):
+        self._now = now or (lambda: datetime.datetime.now(datetime.UTC))
+        self.lines: list[str] = []
+
+    def add(self, reading: str | None, selector: str, tick: float | None) -> str:
+        at = self._now().strftime("%H:%M:%S.%f")[:-3]
+        clock = repr(reading) if reading is not None else "unreadable"
+        moved = f"tick {tick:.3%}" if tick is not None else "tick - (first shot of this player)"
+        line = f"{len(self.lines) + 1}: {at} UTC, clock {clock}, {player_name(selector)}, {moved}"
+        self.lines.append(line)
+        return line
+
+    def __str__(self) -> str:
+        return f"all {len(self.lines)} readings: " + "; ".join(self.lines)
 
 
 def clock_advanced(first: str | None, second: str | None, gap: float) -> bool:
@@ -421,8 +453,11 @@ class Camera:
         run: list[str] = []  # consecutive identical readable readings
         shots: list = []  # the shots behind `run`
         last_selector = None
+        last_shot = None
+        readings = Readings()  # every reading, printed as taken and listed in the detail (#104); decides nothing
         while time.monotonic() < deadline:
             shot, selector = self.shot_with_selector()
+            same_player = selector == last_selector
             if selector != last_selector:
                 run, shots = [], []  # shots of two different players are not one stuck picture
                 last_selector = selector
@@ -431,6 +466,9 @@ class Camera:
             except Exception:  # noqa: BLE001 - an unreadable picture is a reading too
                 reading = None
             seen.append(reading)
+            tick = changed_fraction(last_shot, shot, region=CLOCK_REGION) if same_player else None
+            last_shot = shot
+            print(f"[e2e] camera, waiting for the picture to stop: {readings.add(reading, selector, tick)}", flush=True)
             if reading is None:
                 run, shots = [], []
             elif run and run[-1] != reading:
@@ -444,19 +482,19 @@ class Camera:
                 if all(tick <= TICK for tick in ticks):
                     return True, (
                         f"clock stuck at {run[0]!r} across {consecutive} readable readings {gap}s apart; "
-                        f"its pixels did not move"
+                        f"its pixels did not move; {readings}"
                     )
             time.sleep(gap)
         readable = [r for r in seen if r is not None]
         if not readable:
             return False, (
                 f"the clock was unreadable on all {len(seen)} readings within {timeout}s, "
-                "so whether the picture stopped cannot be told"
+                f"so whether the picture stopped cannot be told; {readings}"
             )
         unreadable = len(seen) - len(readable)
         return False, (
             f"the picture never stuck at one readable clock value within {timeout}s; "
-            f"last readings {seen[-6:]} ({unreadable} of {len(seen)} unreadable)"
+            f"last readings {seen[-6:]} ({unreadable} of {len(seen)} unreadable); {readings}"
         )
 
     def check_live(self, timeout: float, gap: float = 3.0) -> tuple[bool, str]:
