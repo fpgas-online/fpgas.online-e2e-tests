@@ -161,7 +161,7 @@ def test_links_are_counted_as_a_reader_sees_them():
         ('a quoted "https://x.example/1" and (https://x.example/2) are linked by GitHub', 2),
         ("[t](https://x.example/1 'x') [u](https://x.example/2 (y)) [v](<a b>)", 3),
         ("<me@example.org>", 1),
-        ("> [r]: https://x.example/1\n\nsee [r]", 1),
+        ("> [r]: README.md\n\nsee [r] and [r]", 2),
         ("a footnote[^1]\n\n[^1]: the note", 0),
         ("foo.www.example.org is no address", 0),
     ],
