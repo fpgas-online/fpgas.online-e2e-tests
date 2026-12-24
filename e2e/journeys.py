@@ -23,7 +23,7 @@ from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.quote import quoted
-from e2e.registrywatch import RegistryWatch
+from e2e.registrywatch import RegistryWatch, cut_time, offered_verdict
 from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
 from e2e.sites import PAGE_STATE_SITES, SITES
@@ -456,17 +456,35 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         evidence.claim("the site's registry lists the board, so its row can be watched through the Reset", False,
                        detail=str(exc))
         return
+    cycles: list[pagestate.PowerCycle] = []
     try:
-        _reset_and_boot(session, evidence, before)
+        _reset_and_boot(session, evidence, before, cycles)
     finally:
         samples = watch.stop()
         ok, detail = registry_verdict(samples)
         evidence.claim("the registry never called the board offline (attention or missing) during the Reset", ok,
                        detail=detail)
+        ok, detail = registry_offered(cycles, samples)
+        evidence.claim("the registry did not offer the board from the power cut until its new boot's check passed",
+                       ok, detail=detail)
 
 
-def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float) -> None:
-    """Press Reset, and follow the board through the power cut and its boot: reset_power_cycles_the_board's middle."""
+def registry_offered(cycles: list[pagestate.PowerCycle], samples: list) -> tuple[bool, str]:
+    """The registry's offered claim (e2e-tests issue 108), placed at the gateway's off line; it fails when that line
+    was not read or no read has a time, as then the window cannot be placed."""
+    if not cycles:
+        return False, "the gateway's off line was not read, so the cut cannot be placed"
+    if not samples or samples[0].at is None:
+        return False, "the registry was never read with a time"
+    return offered_verdict(samples, cut_time(cycles[0].off_at, samples[0].at))
+
+
+def _reset_and_boot(
+    session: BoardSession, evidence: EvidenceLog, before: float, cycles: list[pagestate.PowerCycle]
+) -> None:
+    """Press Reset, and follow the board through the power cut and its boot: reset_power_cycles_the_board's middle.
+    The gateway's power cycle, once read, is put in `cycles`, so the registry's claim can place the cut even when a
+    later step raises."""
     board, page, camera, status, terminal = (
         session.board,
         session.page,
@@ -487,7 +505,9 @@ def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float)
     seen, detail = status.wait_for_reset_report(baseline, timeout=30)
     evidence.claim("the status box reports the PoE port being switched", seen, detail=detail)
 
-    _power_cycle_is_told(session, evidence, baseline)
+    cycle = _power_cycle_is_told(session, evidence, baseline)
+    if cycle is not None:
+        cycles.append(cycle)
 
     stopped, detail = camera.check_stopped(timeout=120)
     evidence.ground_truth(f"{name} stopped sending video, so it really lost power", stopped, detail=detail)
@@ -531,10 +551,13 @@ def booted_since_the_press(uptime: float, elapsed: float) -> bool:
     return uptime < elapsed
 
 
-def _power_cycle_is_told(session: BoardSession, evidence: EvidenceLog, baseline: str, timeout: float = 60.0) -> None:
+def _power_cycle_is_told(
+    session: BoardSession, evidence: EvidenceLog, baseline: str, timeout: float = 60.0
+) -> pagestate.PowerCycle | None:
     """After the click: the pressing page's own log has the gateway's off line and the on line that ends the Reset,
     the power stayed off pagestate.OFF_SECONDS by the gateway's times, and the state line read meanwhile gives the
-    same times to the second (e2e.pagestate, issue 91). `timeout` is six times the 10 s off."""
+    same times to the second (e2e.pagestate, issue 91). `timeout` is six times the 10 s off. Returns the cycle, or
+    None when the lines did not come."""
     status, page = session.status, session.page
     readings: list[pagestate.StateLine] = []
 
@@ -574,7 +597,7 @@ def _power_cycle_is_told(session: BoardSession, evidence: EvidenceLog, baseline:
         detail=f"not: {quoted(unknown)} ({pagestate.EVERY_WORDING})" if unknown else f"{len(readings)} lines read",
     )
     if cycle is None:
-        return
+        return None
     low, high = pagestate.OFF_SECONDS
     ok, detail = pagestate.off_time_verdict(cycle)
     evidence.claim(f"the power stayed off {low} to {high} s, by the gateway's own times", ok, detail=detail)
@@ -585,6 +608,7 @@ def _power_cycle_is_told(session: BoardSession, evidence: EvidenceLog, baseline:
         detail=("; ".join(wrong) if wrong else f"{compared} state lines carried the gateway's times, and all agree")
         + f" ({pagestate.POWER_CUT_FROM})",
     )
+    return cycle
 
 
 # -- bitstream upload ---------------------------------------------------------

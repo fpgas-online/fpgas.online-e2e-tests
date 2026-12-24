@@ -6,13 +6,15 @@ row, read from what a visitor's browser recorded on 23 and 24 Dec 2026.
 
 from __future__ import annotations
 
+import dataclasses
+import datetime
 import json
 import time
 from pathlib import Path
 
 import pytest
 
-from e2e import pagestate, registrywatch
+from e2e import journeys, pagestate, registrywatch
 from e2e.statuslog import RESET_REPORT
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "pagestate"
@@ -458,3 +460,125 @@ def test_the_page_state_is_checked_only_at_the_sites_it_was_read_from():
     journeys.state_line_says_ready(Session(FakePage("https://ps1.fpgas.online/fpgas/pi3.html", lines=1)), newer)
     assert [e.passed for e in newer.entries] == [False]
     assert "add ps1 to PAGE_STATE_SITES" in newer.entries[0].detail
+
+
+# -- offered from the cut until the new boot's check passed (issue 108) ----------------------------------------------
+
+DAYS = {RESET_309: "2026-12-24", RUN_2: "2026-12-23"}
+
+
+def timed_samples(path: Path) -> list[registrywatch.Sample]:
+    """The record's registry rows as the watch reads them now: each with when its read began, in UTC."""
+    rows = recorded_rows(path)
+    start = datetime.datetime.fromisoformat(f"{DAYS[path]}T{rows[0]['at']}+00:00")
+    samples = []
+    for r in rows:
+        at = datetime.datetime.fromisoformat(f"{DAYS[path]}T{r['at']}+00:00")
+        samples.append(registrywatch.read_row(registry_document(r), SERIAL, (at - start).total_seconds(), at))
+    return samples
+
+
+def the_cut(path: Path) -> datetime.datetime:
+    """The gateway's off line's time (the 23 Dec record's on line predates the words power_cycle needs)."""
+    offs = [m["at"] for _, t in pagestate.log_lines(log_text(path, "B")) if (m := pagestate.POWER_OFF.fullmatch(t))]
+    return registrywatch.cut_time(offs[0], timed_samples(path)[0].at)
+
+
+@pytest.mark.parametrize("path", [RESET_309, RUN_2])
+def test_both_records_offer_the_board_only_after_the_new_boots_check(path):
+    ok, detail = registrywatch.offered_verdict(timed_samples(path), the_cut(path))
+    assert ok, detail
+    assert "offered False until" in detail and "after the cut" in detail
+
+
+def test_the_times_are_printed_in_utc():
+    ok, detail = registrywatch.offered_verdict(timed_samples(RESET_309), the_cut(RESET_309))
+    assert detail.startswith("the gateway cut the power at 00:07:27 UTC; reads begun from 00:07:28 UTC: ")
+    assert "until 00:08:30.6 UTC (+64 s): checking, offered False, check verifying" in detail
+    assert "then 00:09:05.2 UTC (+98 s): operational, offered True, check pass, its check set at 00:09:04 UTC" in detail
+    assert "00:07:29.8 UTC (+3 s): checking" in registrywatch.verdict(timed_samples(RESET_309))[1]
+
+
+def test_a_read_in_the_cuts_own_second_may_still_offer_the_board():
+    """The 23 Dec record: the read begun 0.5 s into the off line's second still offered it, as the registry had not
+    yet heard of the cut."""
+    samples = timed_samples(RUN_2)
+    assert samples[1].offered is True and samples[1].at.second == the_cut(RUN_2).second
+    assert registrywatch.offered_verdict(samples, the_cut(RUN_2))[0]
+
+
+def _replace(samples, i, **changes):
+    samples = list(samples)
+    samples[i] = dataclasses.replace(samples[i], **changes)
+    return samples
+
+
+def test_still_offered_after_the_cut_fails():
+    """Site issue 331's second case: the row stays operational and offered after the power is cut."""
+    samples = _replace(timed_samples(RESET_309), 2, condition="operational", offered=True)
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok
+    assert "00:07:29.8 UTC (+3 s): operational, offered True, check pass, before any read said verifying" in detail
+
+
+def test_offered_on_the_old_pass_after_verifying_fails():
+    samples = timed_samples(RESET_309)
+    old = samples[2].check_at  # the check of the boot before the cut
+    samples = _replace(samples, -1, check_at=old)
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok and "with a check time before the cut" in detail
+
+
+def test_offered_with_no_verifying_read_fails_even_with_a_new_check_time():
+    samples = [s for s in timed_samples(RESET_309) if s.check != "verifying"]
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok and "before any read said verifying" in detail
+
+
+@pytest.mark.parametrize("offered", [None, "yes"])
+def test_an_offered_field_that_is_not_false_counts_as_offered(offered):
+    samples = _replace(timed_samples(RESET_309), 3, offered=offered)
+    assert not registrywatch.offered_verdict(samples, the_cut(RESET_309))[0]
+
+
+def test_an_unreadable_read_in_the_window_fails():
+    samples = _replace(timed_samples(RESET_309), 3, error="URLError: timed out", condition=None, offered=None)
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert not ok and "unreadable (URLError: timed out), so whether the board was offered then is not known" in detail
+
+
+def test_a_watch_that_ends_before_the_board_is_offered_again_passes_and_says_so():
+    samples = timed_samples(RESET_309)[:-1]
+    ok, detail = registrywatch.offered_verdict(samples, the_cut(RESET_309))
+    assert ok and "the board was not offered again before the watch ended" in detail
+
+
+def test_no_read_after_the_cut_or_no_time_fails():
+    samples = timed_samples(RESET_309)
+    assert not registrywatch.offered_verdict(samples[:2], the_cut(RESET_309))[0]
+    untimed = [dataclasses.replace(s, at=None) for s in samples]
+    assert "has no time" in registrywatch.offered_verdict(untimed, the_cut(RESET_309))[1]
+
+
+@pytest.mark.parametrize(
+    ("off_at", "near", "cut"),
+    [
+        ("00:07:27", "2026-12-24T00:07:26", "2026-12-24T00:07:27"),
+        ("23:59:59", "2026-12-25T00:00:01", "2026-12-24T23:59:59"),  # the click just before midnight
+        ("00:00:01", "2026-12-24T23:59:58", "2026-12-25T00:00:01"),
+    ],
+)
+def test_the_cut_is_put_on_the_day_nearest_the_watch(off_at, near, cut):
+    near = datetime.datetime.fromisoformat(near + "+00:00")
+    assert registrywatch.cut_time(off_at, near) == datetime.datetime.fromisoformat(cut + "+00:00")
+
+
+def test_the_journey_places_the_window_at_the_gateways_off_line_or_fails():
+    cycle, why = pagestate.power_cycle(log_text(RESET_309, "B"))
+    assert cycle is not None, why
+    samples = timed_samples(RESET_309)
+    ok, detail = journeys.registry_offered([cycle], samples)
+    assert ok and detail.startswith("the gateway cut the power at 00:07:27 UTC")
+    assert journeys.registry_offered([], samples) == (
+        False, "the gateway's off line was not read, so the cut cannot be placed")
+    assert journeys.registry_offered([cycle], []) == (False, "the registry was never read with a time")
