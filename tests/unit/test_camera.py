@@ -626,7 +626,9 @@ def test_one_misread_back_in_time_is_not_a_finding_two_running_are():
 def test_the_box_claim_on_time_in_its_words_with_the_gateways_cut():
     assert box_verdict((_at("19:01:42.300"), WORDS), CUT)[0]
     ok, detail = box_verdict((_at("19:01:49.200"), WORDS), CUT)
-    assert not ok and detail.startswith("on 8.2 s after the cut, against 5 s")
+    assert not ok and detail.startswith("on 8.2 s after the cut, against 7 s")
+    # Real Chrome, site PR 334's check: 5.4 s after the picture stopped, which a cut late in its second makes 6.4.
+    assert box_verdict((_at("19:01:47.400"), WORDS), CUT)[0]
     ok, detail = box_verdict((_at("19:01:42.300"), WORDS.replace("since 19:01:40", "since 19:01:30")), CUT)
     assert not ok and "its 'since' is -11 s from the cut" in detail
     ok, detail = box_verdict((_at("19:01:42.300"), WORDS.replace("cut at 19:01:41", "cut at 19:01:39")), CUT)

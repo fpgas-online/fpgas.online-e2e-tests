@@ -153,8 +153,8 @@ NONE = "none"  # a reading in which no picture could be taken, in check_back onl
 # head of site PR 334 before it is merged: RE-PIN NO_PICTURE_FROM, NO_PICTURE and NO_PICTURE_WORDS to the merged
 # commit's lines before this is merged.
 NO_PICTURE_FROM = (
-    "fpgas.online-site cfa49f3 (PR 334, not merged) pibfpgas/src/pibfpgas/static/js/whep-live.js:193-194 (the words) "
-    "and 223-226 (the element)"
+    "fpgas.online-site 35b01db (PR 334's merge) pibfpgas/src/pibfpgas/static/js/whep-live.js:199-200 (the words) "
+    "and 229-232 (the element)"
 )
 NO_PICTURE = '.no-picture.whep-gone[role="status"]'
 NO_PICTURE_WORDS = re.compile(
@@ -171,9 +171,11 @@ CUT_SLACK = 2
 SINCE_SLACK = 2
 # A clock this much older than one already shown and confirmed, in two readings running, is old video shown as live.
 # Between them lie what a correct page can show and what site issue 333 showed:
-# - a correct page may fall back from the low-latency view (0.23-0.38 s behind the camera) to HLS (4.1-6.7 s behind:
-#   the fpgas.online-cam CI and the live pages, Aug-Sep 2026), each clock read to the whole second, so up to about 8 s
-#   back; no run so far has logged a normal HLS reading beside a low-latency one to measure it again;
+# - a correct page may fall back from the low-latency view (within 1 s of the camera) to HLS at its live edge: 8.3 s
+#   behind in real Chrome on 25 Dec 2026 (site PR 334's check, pi-sw2-p41: shown at 20:05:43.3 with 20:05:35), and
+#   4.1-6.7 s in the Aug-Sep 2026 measurements; with whole-second clocks the step back is up to about 10 s. HLS then
+#   drifts further behind (10.9 s 30 s later), but each of its readings still moves on, so that is no step back. A live
+#   edge more than about 14 s behind would fail a correct page;
 # - run 51647102565 replayed video 38 s old (19:01:02 after 19:01:40), then stayed on it.
 # OCR: 103 pairs of live readings in the shared jobs of the last 120 e2e runs had 4 misreads (2 %), each a single
 # reading (a digit dropped or changed: 06:51:48 read as 06:51:44); never two running, which a finding needs.
@@ -370,7 +372,12 @@ class StopJudge:
         return ""
 
 
-def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: float = 5.0) -> tuple[bool, str]:
+# The box comes 5.2-5.4 s after the picture stops (site PR 334's check in real Chrome, 25 Dec 2026: 3 s without a new
+# frame, then up to two 1 s checks), and is looked for every quarter second or so while the gateway's lines are awaited.
+BOX_WITHIN = 7.0
+
+
+def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: float = BOX_WITHIN) -> tuple[bool, str]:
     """The page's camera-lost box at a Reset (site issue 333; NO_PICTURE_FROM): on within `within` seconds of the
     gateway's off second, in its words, with its "since" (the last new frame, by the browser's clock) within
     SINCE_SLACK seconds of the cut, and its "power was cut at", when given, the gateway's own time. `seen` is when it
