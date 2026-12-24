@@ -1,5 +1,6 @@
 # The boards the daily full run may disrupt (issue 96), in the order it tries them: the first one idle is tested,
-# with one Reset (a power cut of about two minutes) and one volatile Acorn load (load.md, never the flash).
+# with one Reset (the power cut for 9 to 20 s, the board gone about two minutes) and one volatile Acorn load
+# (load.md, never the flash).
 #
 # Chosen by the coordinator on 25 Dec 2026. By label only, as on the hardware: never a port or a hostname; the run
 # finds where each one is now through welland's registry (e2e.board_names). Only Acorn hosts at welland: never a
