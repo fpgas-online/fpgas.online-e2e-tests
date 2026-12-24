@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import datetime
 import io
+import re
 import time
+from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
@@ -124,17 +126,232 @@ class Readings:
     def __init__(self, now=None):
         self._now = now or (lambda: datetime.datetime.now(datetime.UTC))
         self.lines: list[str] = []
+        self.items: list[Reading] = []
 
     def add(self, reading: str | None, selector: str, tick: float | None) -> str:
-        at = self._now().strftime("%H:%M:%S.%f")[:-3]
-        clock = repr(reading) if reading is not None else "unreadable"
-        moved = f"tick {tick:.3%}" if tick is not None else "tick - (first shot of this player)"
-        line = f"{len(self.lines) + 1}: {at} UTC, clock {clock}, {player_name(selector)}, {moved}"
+        return self._keep(Reading(self._now(), reading, player_name(selector), tick))
+
+    def add_box(self, words: str, frames: tuple) -> str:
+        """A reading in which the page's camera-lost box covered the picture (site issue 333): its words, and each
+        <video>'s frame count and time, which the browser keeps counting under the box."""
+        return self._keep(Reading(self._now(), None, BOX, None, words, frames))
+
+    def _keep(self, item: Reading) -> str:
+        self.items.append(item)
+        line = f"{len(self.lines) + 1}: {item.said()}"
         self.lines.append(line)
         return line
 
     def __str__(self) -> str:
         return f"all {len(self.lines)} readings: " + "; ".join(self.lines)
+
+
+BOX = "box"  # a reading of the page's camera-lost box, in place of a player's name
+NONE = "none"  # a reading in which no picture could be taken, in check_back only
+
+# The box the board page puts over the low-latency view while no picture comes (site issue 333). Pinned to the
+# head of site PR 334 before it is merged: RE-PIN NO_PICTURE_FROM, NO_PICTURE and NO_PICTURE_WORDS to the merged
+# commit's lines before this is merged.
+NO_PICTURE_FROM = (
+    "fpgas.online-site 9265222 (PR 334, not merged) pibfpgas/src/pibfpgas/static/js/whep-live.js:157-158 (the words) "
+    "and 173-176 (the element)"
+)
+NO_PICTURE = '.no-picture.whep-gone[role="status"]'
+NO_PICTURE_WORDS = re.compile(
+    r"Camera reconnecting: no picture since (?P<since>\d\d:\d\d:\d\d) UTC"
+    r"(?:; the board's power was cut at (?P<cut>\d\d:\d\d:\d\d) UTC)?"
+)
+# What the page tells the browser apart from the camera: the gateway's clock and the camera's agree to the second
+# (run 51647102565: the picture froze on 19:01:40, the gateway cut at 19:01:41). A clock read more than this past the
+# cut came from a camera that was still sending.
+CUT_SLACK = 1
+# A clock this much older than one already shown is the picture going back in time, not OCR or a second boundary.
+BACKWARDS = 2
+# No camera frame carries a clock later than the moment it is read, give or take the two clocks' difference: a
+# reading further ahead than this is a misread, and is listed but never taken as the newest clock shown.
+AHEAD = 5
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One reading: when (UTC), the clock read (None if unreadable or a box), which player or BOX, its tick, and for a
+    box its words and the frame counts under it."""
+
+    at: datetime.datetime
+    clock: str | None
+    player: str
+    tick: float | None
+    box: str = ""
+    frames: tuple = ()
+
+    def said(self) -> str:
+        at = self.at.strftime("%H:%M:%S.%f")[:-3]
+        if self.player == BOX:
+            return f"{at} UTC, box {self.box!r}, frames {list(self.frames)}"
+        if self.player == NONE:
+            return f"{at} UTC, no picture: {self.box}"
+        clock = repr(self.clock) if self.clock is not None else "unreadable"
+        moved = f"tick {self.tick:.3%}" if self.tick is not None else "tick - (first shot of this player)"
+        return f"{at} UTC, clock {clock}, {self.player}, {moved}"
+
+
+def seconds_after(clock: str, cut: str) -> int:
+    """How many seconds `clock` is after `cut` (negative if before), both HH:MM:SS, across midnight."""
+    step = (_seconds(clock) - _seconds(cut)) % 86400
+    return step - 86400 if step >= 43200 else step
+
+
+def _ahead_of_its_reading(item: Reading) -> bool:
+    shown = _seconds(item.clock)
+    read = item.at.hour * 3600 + item.at.minute * 60 + item.at.second
+    return 0 < (shown - read) % 86400 - AHEAD < 43200 - AHEAD
+
+
+class ClockOrder:
+    """Every readable clock the page showed from the click until the picture was back, across players (issue 104).
+
+    A clock more than BACKWARDS seconds older than the newest already shown, in two readings running (one may be a
+    misread), is the picture going back in time: old video shown as live (site issue 333). A clock later than the
+    moment it was read is a misread, listed and never taken as the newest."""
+
+    def __init__(self):
+        self.newest: Reading | None = None
+        self.behind: list[Reading] = []
+        self.finding = ""
+        self.misreads: list[Reading] = []
+        self.count = 0
+
+    def add(self, item: Reading) -> None:
+        if item.clock is None:
+            return
+        try:
+            _seconds(item.clock)
+        except ValueError:
+            return
+        self.count += 1
+        if _ahead_of_its_reading(item):
+            self.misreads.append(item)
+            return
+        if self.newest is None or seconds_after(item.clock, self.newest.clock) >= 0:
+            self.newest, self.behind = item, []
+            return
+        if seconds_after(self.newest.clock, item.clock) <= BACKWARDS:
+            self.behind = []
+            return
+        self.behind.append(item)
+        if len(self.behind) >= 2 and not self.finding:
+            self.finding = (f"{self.behind[0].said()} came after {self.newest.said()}: "
+                            f"{seconds_after(self.newest.clock, self.behind[0].clock)} s back in time, "
+                            f"and {self.behind[1].said()} after it")
+
+    def verdict(self) -> tuple[bool, str]:
+        misread = f"; {len(self.misreads)} readings ahead of their own time, taken as misreads" if self.misreads else ""
+        if self.finding:
+            return False, f"{self.finding}{misread}"
+        if not self.count:
+            return False, "no clock was readable from the click until the picture was back, so the order is not known"
+        return True, f"{self.count} readable clocks, none more than {BACKWARDS} s older than one shown before{misread}"
+
+
+class StopJudge:
+    """Has the picture stopped? Fed every reading of check_stopped in order (issue 104).
+
+    Two ways, one per page:
+    - A clock that stays at one readable value for `consecutive` readings running, across a change of player too:
+      the page switching players is not the picture moving. Its pixels must not move between any two readings of
+      one player in the run, and there must be at least one such pair, since shots of two players are not one
+      picture. A clock more than CUT_SLACK seconds after the cut came from a camera still sending, and ends a run.
+    - The page's camera-lost box (site issue 333) over the picture for `consecutive` readings running, with no
+      <video> under it decoding a frame meanwhile (the browser's own frame counts), and the last clock read before it,
+      if any, no later than the cut. The box's words are the page's claim; the frame counts are the evidence.
+    """
+
+    def __init__(self, consecutive: int, cut: str | None = None):
+        self.consecutive = consecutive
+        self.cut = cut
+        self.run: list[Reading] = []
+        self.boxes: list[Reading] = []
+        self.before_box: Reading | None = None  # the last readable clock
+        self.after_cut: list[Reading] = []
+
+    def feed(self, item: Reading) -> str:
+        """The verdict's words once the picture has stopped, else ""."""
+        if item.player == BOX:
+            self.run = []
+            if not NO_PICTURE_WORDS.match(item.box):
+                self.boxes = []
+                return ""
+            self.boxes.append(item)
+            return self._box_stopped()
+        self.boxes = []
+        if item.clock is None:
+            self.run = []
+            return ""
+        self.before_box = item
+        if self.cut is not None and seconds_after(item.clock, self.cut) > CUT_SLACK:
+            self.after_cut.append(item)
+            self.run = []
+            return ""
+        if self.run and self.run[-1].clock != item.clock:
+            self.run = []
+        self.run.append(item)
+        return self._clock_stopped()
+
+    def _clock_stopped(self) -> str:
+        if len(self.run) < self.consecutive:
+            return ""
+        run = self.run[-self.consecutive :]
+        pairs = [(a, b) for a, b in zip(run, run[1:]) if a.player == b.player]
+        if not pairs or any(b.tick is None or b.tick > TICK for _, b in pairs):
+            return ""
+        players = sorted({r.player for r in run})
+        across = f" (across a change of player: {', '.join(players)})" if len(players) > 1 else ""
+        return f"clock stuck at {run[0].clock!r} across {self.consecutive} readable readings{across}"
+
+    def _box_stopped(self) -> str:
+        if len(self.boxes) < self.consecutive:
+            return ""
+        boxes = self.boxes[-self.consecutive :]
+        counted = [f for f in boxes[0].frames if f is not None and f[0] is not None]
+        if not counted or any(b.frames != boxes[0].frames for b in boxes):
+            return ""
+        last = self.before_box
+        if last is not None and self.cut is not None and seconds_after(last.clock, self.cut) > CUT_SLACK:
+            return ""
+        before = f"the last clock before it {last.clock!r}" if last else "no clock read before it"
+        return (f"the page's camera-lost box stayed up across {self.consecutive} readings and no <video> under it "
+                f"decoded a frame (frames {list(boxes[0].frames)}); {before}")
+
+    def why_not(self) -> str:
+        if self.after_cut:
+            return (f"; {len(self.after_cut)} readings showed a clock more than {CUT_SLACK} s after the cut at "
+                    f"{self.cut} UTC, first {self.after_cut[0].said()}")
+        return ""
+
+
+def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: float = 5.0) -> tuple[bool, str]:
+    """The page's camera-lost box at a Reset (site issue 333; NO_PICTURE_FROM): on within `within` seconds of the
+    gateway's off second, in its words, with its "since" (the last new frame, by the browser's clock) within
+    BACKWARDS seconds of the cut, and its "power was cut at", when given, the gateway's own time. `seen` is when it
+    was first seen and its words."""
+    if seen is None:
+        return False, f"the page never showed its camera-lost box ({NO_PICTURE}) after the cut at {cut} UTC"
+    at, words = seen
+    shown = f"{at:%H:%M:%S.%f}"[:-3] + f" UTC: {words!r}"
+    match = NO_PICTURE_WORDS.fullmatch(words)
+    if not match:
+        return False, f"first seen {shown}, not in the words {NO_PICTURE_WORDS.pattern!r} ({NO_PICTURE_FROM})"
+    late = seconds_after(f"{at:%H:%M:%S}", cut) + at.microsecond / 1e6
+    since = seconds_after(match["since"], cut)
+    wrong = []
+    if late > within + CUT_SLACK:
+        wrong.append(f"on {late:.1f} s after the cut, against {within:.0f} s")
+    if abs(since) > BACKWARDS:
+        wrong.append(f"its 'since' is {since:+d} s from the cut")
+    if match["cut"] and match["cut"] != cut:
+        wrong.append(f"it says the power was cut at {match['cut']}, the gateway at {cut}")
+    detail = f"first seen {shown}; the gateway cut the power at {cut} UTC ({NO_PICTURE_FROM})"
+    return not wrong, (f"{'; '.join(wrong)}: {detail}" if wrong else detail)
 
 
 def clock_advanced(first: str | None, second: str | None, gap: float) -> bool:
