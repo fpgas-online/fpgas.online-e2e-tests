@@ -493,7 +493,7 @@ def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float)
     # only just rebooted, so clicking "reset ssh" first gets an authentication
     # failure and no terminal is ever built -- which is what a person would
     # see too, and why the page announces this.
-    seen, detail = status.wait_for_new("ssh server started.", baseline, timeout=180)
+    seen, detail = status.wait_for_ssh_up(baseline, timeout=180)
     evidence.claim("the status box reports the Pi's ssh server coming back", seen, detail=detail)
 
     # Not just "did it come back" but "did it stay up": right after a reboot
