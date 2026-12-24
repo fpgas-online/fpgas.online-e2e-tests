@@ -117,7 +117,7 @@ test, and nothing noticed until a run by hand on 24 Dec.
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
 - **Apart from the two-hourly run.** It is its own workflow, so its failure never turns an `e2e` run red, and the
-  site's `/management/` page and the alarms above do not read it. It shares their lock on welland's boards, so it never
+  site's `/management/` page and the `e2e` alarms below do not read it. It shares their lock on welland's boards, so it never
   runs beside a run by hand, an audit or the scheduled run there: one waits for the other. GitHub keeps one waiting run
   per lock, so a third queued meanwhile cancels the waiting one, in either workflow.
 - **A deploy.** Welland's deploy hold is read as in `e2e` when the run starts: held, nothing is tested; unreadable, the
@@ -231,6 +231,9 @@ The upload and the Reset below are tested once a day by the daily full run, abov
   - that the terminal works again, and the Pi's uptime is less than the time since the press, so it really restarted
     after it;
   - that the site's registry called the board only operational or checking throughout, never attention or missing.
+  - that the registry did not offer the board from the end of the gateway's off second until its new boot's check
+    passed: the first read that offers it again comes after a read saying "verifying", and its check is dated
+    after the cut. Each read is printed with its UTC time (fpgas.online-e2e-tests issue 108).
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power
   cycle makes, and `tests/test_release.py` for the release command.
