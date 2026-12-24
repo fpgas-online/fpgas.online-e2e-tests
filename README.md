@@ -48,12 +48,14 @@ activity in the repository. Each site's `/management/` page then reads
 "Browser test: stopped", because it calls a result too old a failure. Turn the schedule on again with:
 
     gh workflow enable e2e.yml --repo fpgas-online/fpgas.online-e2e-tests
+    gh workflow enable daily-full.yml --repo fpgas-online/fpgas.online-e2e-tests
 
 The workflow asks to run every two hours and tests when the last test is five
 or more hours old; GitHub starts it less often (see [The browser test and its alarm](docs/browser-test.md), which has the
 measurement), so tests can be many hours
 apart. Each runs on one randomly chosen board per site, and
-it never power-cycles or reprograms a board unattended. Tests marked
+it never power-cycles or reprograms a board. The daily full run (`daily-full.yml`, #96) does, once a day at welland,
+on the first idle board of `e2e/daily_boards.toml` and never on a busy one; the docs page above says how. Tests marked
 `@pytest.mark.disruptive` are skipped unless `--disruptive` is given (one hook
 in `tests/conftest.py`), with the reason "needs --disruptive", listed in the
 pytest summary as skipped, never as passed. Two tests carry the marker: the
@@ -202,6 +204,8 @@ these issues in this repository true (`e2e/run_alarm.py`, #33, #66):
 | `welland: not tested for 24 hours` | no run in 24 hours tested welland, and a deploy hold kept it from being tested in at least one | a run tests welland |
 | `ps1: not tested for 24 hours` | the same for ps1 | a run tests ps1 |
 | `no scheduled browser test has started for 24 hours` | the newest scheduled run of `e2e.yml` is older than that | a scheduled run starts |
+| `daily full run: failed` | the newest run of `daily-full.yml` that tested a board failed, or a fault stopped it before the suite ran | a daily run passes |
+| `daily full run: not tested for 48 hours` | no run of `daily-full.yml` in 48 hours tested a board, whatever the cause | a daily run tests a board |
 
 Only runs of `main` count. Each site's result is its own job in the newest
 run that tested the site, so one site failing does not hide a failure at the
