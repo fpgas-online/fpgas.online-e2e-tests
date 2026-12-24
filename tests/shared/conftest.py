@@ -11,7 +11,7 @@ from e2e import board_names
 from e2e.evidence import will_fail
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.quote import quoted
-from e2e.session import BoardSession, open_board
+from e2e.session import BoardSession, Recording, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
 from tests.busy import skip_for_busy_terminal
@@ -20,6 +20,7 @@ from tests.busy import skip_for_busy_terminal
 @pytest.fixture
 def board_page(
     request,
+    pytestconfig,
     browser,
     browser_context_args,
     browser_identity,
@@ -39,7 +40,9 @@ def board_page(
     index shows (Board.fpga_type).
     Every board page opened is closed when the test ends, whatever happened,
     and screenshotted first if the test failed (#83): pytest-playwright only
-    records its own context, and every failure happens on ours.
+    records its own context, and every failure happens on ours. For the same
+    reason each board page's context records a video and a trace whenever
+    --video and --tracing record the run's page, kept by the same rule (#104).
     """
     opened: list[BoardSession] = []
     tried: set[str] = set()
@@ -86,7 +89,14 @@ def board_page(
                 refusal = disruption_guard.refusal(board)
                 if refusal:
                     pytest.fail(f"refused: {refusal}", pytrace=False)
-            session = open_board(browser, browser_context_args, site, board)
+            # pytest-playwright declares --video and --tracing; without it (the unit tests' -p no:playwright)
+            # no page of the run is recorded, so the board page is not either.
+            recording = Recording(
+                video=pytestconfig.getoption("--video", default="off"),
+                tracing=pytestconfig.getoption("--tracing", default="off"),
+                folder=output_dir / request.node.name / board.hostname,
+            )
+            session = open_board(browser, browser_context_args, site, board, recording)
             if disruptive_test:
                 session.refusal_check = lambda board=board: disruption_guard.refusal(board)
             opened.append(session)
@@ -218,7 +228,8 @@ def board_page(
             left_behind.append(f"{named(session.board)}: {leaving.said}")
             if not failed:
                 picture(session)  # the error raised below fails the test: the picture shows the window left
-        session.close()
+        for kept in session.close(failed=failed or bool(left_behind)):
+            print(f"[e2e] {named(session.board)}: the board page's recording is kept: {kept}")
     if left_behind:
         raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))
 

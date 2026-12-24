@@ -219,11 +219,11 @@ class Session:
     def snapshot(self, path):
         print(f"[snapshot] {{path.name}}")
 
-    def close(self):
-        pass
+    def close(self, failed=False):
+        return []
 
 
-shared.open_board = lambda browser, args, site, board: Session(board)
+shared.open_board = lambda browser, args, site, board, recording=None: Session(board)
 
 
 @pytest.fixture
