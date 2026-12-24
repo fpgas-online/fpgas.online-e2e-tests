@@ -254,6 +254,18 @@ class ClockOrder:
             if 0 <= step <= (item.at - candidate.at).total_seconds() + 5:
                 self.newest, self.behind = item, []
                 return
+            if self.newest is None and seconds_after(candidate.clock, item.clock) > BACKWARDS:
+                # Old video straight after the first clock (review of PR 110): two readings running far behind the
+                # unconfirmed first clock, which confirm each other, are a finding; one is not.
+                self.candidate = candidate
+                before = self.behind[-1] if self.behind else None
+                self.behind = [item]
+                if before is not None and 0 <= seconds_after(item.clock, before.clock) <= (
+                        item.at - before.at).total_seconds() + 5 and not self.finding:
+                    self.finding = (f"{before.said()} came after {candidate.said()}: "
+                                    f"{seconds_after(candidate.clock, before.clock)} s back in time, "
+                                    f"and {item.said()} after it")
+                return
         if self.newest is None or seconds_after(item.clock, self.newest.clock) >= 0:
             if self.newest is not None and item.clock == self.newest.clock:
                 self.newest = item
@@ -371,7 +383,7 @@ def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: fl
     late = seconds_after(f"{at:%H:%M:%S}", cut) + at.microsecond / 1e6
     since = seconds_after(match["since"], cut)
     wrong = []
-    if late > within + CUT_SLACK:
+    if late > within + 1:  # the gateway's second is truncated
         wrong.append(f"on {late:.1f} s after the cut, against {within:.0f} s")
     if abs(since) > SINCE_SLACK:
         wrong.append(f"its 'since' is {since:+d} s from the cut")

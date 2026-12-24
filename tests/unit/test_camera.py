@@ -745,3 +745,21 @@ def test_a_fall_back_to_the_slower_view_is_not_old_video_but_the_replay_of_issue
         order.add(Reading(_at(at), clock, player, 0.01))
     ok, detail = order.verdict()
     assert not ok and "38 s back in time" in detail
+
+
+def test_a_replay_straight_after_the_first_clock_is_old_video():
+    """Review of PR 110, case A: one low-latency clock, unconfirmed, then a 38 s replay on HLS."""
+    order = ClockOrder()
+    for at, clock, player in [("19:01:52.0", "19:01:40", "WHEP"), ("19:02:07.0", "19:01:02", "HLS"),
+                              ("19:02:11.0", "19:01:06", "HLS")]:
+        order.add(Reading(_at(at), clock, player, 0.01))
+    ok, detail = order.verdict()
+    assert not ok and "38 s back in time" in detail
+
+
+def test_one_reading_far_behind_the_first_clock_is_not_a_finding():
+    order = ClockOrder()
+    for at, clock in [("19:01:52.0", "19:01:40"), ("19:01:55.0", "19:01:10"), ("19:01:58.0", "19:01:46"),
+                      ("19:02:01.0", "19:01:49")]:
+        order.add(Reading(_at(at), clock, "WHEP", 0.01))
+    assert order.verdict()[0], order.verdict()[1]

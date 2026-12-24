@@ -234,7 +234,7 @@ deploy holds welland, and by nothing else.
     gateway's cut time when it gives one (fpgas.online-site issue 333);
   - that the picture comes back: a clock after the cut that advances on one player, not merely the box going away;
   - that the picture never shows, in two readings running, a clock more than 15 s older than one it had already shown
-    and confirmed by the next reading, from the press until it is back: old video replayed as live (38 s old in
+    and confirmed by the next reading, from the gateway's on line until it is back: old video replayed as live (38 s old in
     fpgas.online-site issue 333) fails this, on any site whose page still does it, while a fall-back to the slower
     view (up to about 8 s behind) does not (fpgas.online-e2e-tests issue 104);
   - that the status log reports the Pi's ssh server back with the Pi's own line, `piview: ssh-up`. A site whose pages
