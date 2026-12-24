@@ -285,7 +285,9 @@ jobs:
         with:
           name: e2e-${{ matrix.site }}-${{ github.run_id }}
           path: test-results/
-          retention-days: 7
+          # 3 days: a failure is read within a day, and the job's summary and log stay after the artefact is
+          # gone. Artefact storage may count against the organisation's allowance (issue 104).
+          retention-days: 3
 
   audit:
     # Every board at the site, one row per board, in the job summary. Only by

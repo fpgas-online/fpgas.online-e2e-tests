@@ -124,3 +124,14 @@ def test_an_unknown_mode_is_refused():
 def test_a_recording_with_nowhere_to_go_is_refused():
     with pytest.raises(ValueError, match="folder"):
         Recording(tracing="on")
+
+
+def test_a_board_page_keeps_its_trace_only_in_a_disruptive_test(tmp_path):
+    from e2e.session import board_recording
+
+    plain = board_recording("retain-on-failure", "retain-on-failure", disruptive=False, folder=tmp_path)
+    assert (plain.video, plain.tracing) == ("retain-on-failure", "off")
+    reset = board_recording("retain-on-failure", "retain-on-failure", disruptive=True, folder=tmp_path)
+    assert (reset.video, reset.tracing) == ("retain-on-failure", "retain-on-failure")
+    off = board_recording("off", "off", disruptive=True, folder=tmp_path)
+    assert (off.video, off.tracing) == ("off", "off")

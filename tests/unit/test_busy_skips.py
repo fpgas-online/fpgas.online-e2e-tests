@@ -197,7 +197,7 @@ class Terminal:
     def leave(self):
         from e2e.terminal import Leaving
 
-        return Leaving(*{left!r})
+        return Leaving(*{left_by_host!r}.get(self.board.hostname, {left!r}))
 
 
 class Camera:
@@ -220,6 +220,7 @@ class Session:
         print(f"[snapshot] {{path.name}}")
 
     def close(self, failed=False):
+        print(f"[close] {{self.board.hostname}} failed={{failed}}")
         return []
 
 
@@ -281,6 +282,7 @@ def _nested(
     test="def test_it(board_page):\n    board_page()\n",
     joined=None,
     resolved=None,
+    left_by_host=None,
 ):
     pytester.makeconftest(
         CONFTEST.format(
@@ -294,6 +296,7 @@ def _nested(
             on_dead=on_dead,
             wanted=set(wanted),
             left=left,
+            left_by_host=left_by_host or {},
             busy_hosts=set(busy_hosts),
             joined=joined,
             resolved=resolved or {},
@@ -673,3 +676,21 @@ def test_a_named_board_the_index_does_not_list_is_named_by_label(pytester):
     result = _nested(pytester, "None", wanted={"pi-sw2-p99"}, resolved={"pi-sw2-p99": "Pi 5 2 GB abc123"})
     result.assert_outcomes(failed=1)
     result.stdout.fnmatch_lines(["*the machines --boards named were Pi 5 2 GB abc123 at pi-sw2-p99 when the run*"])
+
+
+def test_a_window_left_on_a_later_board_keeps_the_recordings_of_the_boards_before_it(pytester):
+    """Review of PR 105: every board page is closed only after every terminal is left, so the failure a later
+    board's window causes reaches the close of an earlier board too (its video and trace are kept)."""
+    said = "did not close window 4; tmux's bar now reads '[default-40:h- 4:bash*'"
+    result = _nested(
+        pytester,
+        "None",
+        busy_hosts={"pi-sw2-p47"},
+        left_by_host={"pi-sw2-p46": (False, said)},
+    )
+    result.assert_outcomes(passed=1, errors=1)
+    out = result.stdout.str()
+    assert "is in use by a visitor; trying the next idle board of its kind" in out
+    assert "[close] pi-sw2-p47 failed=True" in out
+    assert "[close] pi-sw2-p46 failed=True" in out
+    assert out.index("the web terminal " + said) < out.index("[close] pi-sw2-p47")

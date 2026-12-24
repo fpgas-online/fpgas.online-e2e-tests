@@ -11,7 +11,7 @@ from e2e import board_names
 from e2e.evidence import will_fail
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.quote import quoted
-from e2e.session import BoardSession, Recording, open_board
+from e2e.session import BoardSession, board_recording, open_board
 from e2e.site import detect_cameras, page_fetcher, parse_boards
 from e2e.terminal import Leaving, TerminalBusy, WindowLeftBehind
 from tests.busy import skip_for_busy_terminal
@@ -41,8 +41,9 @@ def board_page(
     Every board page opened is closed when the test ends, whatever happened,
     and screenshotted first if the test failed (#83): pytest-playwright only
     records its own context, and every failure happens on ours. For the same
-    reason each board page's context records a video and a trace whenever
-    --video and --tracing record the run's page, kept by the same rule (#104).
+    reason each board page's context records a video whenever --video records
+    the run's page, and a trace as --tracing does but only in a disruptive
+    test, kept by the same rule (#104).
     """
     opened: list[BoardSession] = []
     tried: set[str] = set()
@@ -90,10 +91,11 @@ def board_page(
                 if refusal:
                     pytest.fail(f"refused: {refusal}", pytrace=False)
             # pytest-playwright declares --video and --tracing; without it (the unit tests' -p no:playwright)
-            # no page of the run is recorded, so the board page is not either.
-            recording = Recording(
+            # no page of the run is recorded, so the board page is not either. Its trace only in a disruptive test.
+            recording = board_recording(
                 video=pytestconfig.getoption("--video", default="off"),
                 tracing=pytestconfig.getoption("--tracing", default="off"),
+                disruptive=disruptive_test,
                 folder=output_dir / request.node.name / board.hostname,
             )
             session = open_board(browser, browser_context_args, site, board, recording)
