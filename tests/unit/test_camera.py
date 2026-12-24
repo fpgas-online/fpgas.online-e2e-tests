@@ -458,3 +458,13 @@ def test_check_stopped_lists_the_readings_when_none_could_be_read(monkeypatch):
     stopped, detail = cam.check_stopped(timeout=0.2, gap=0.0)
     assert not stopped
     assert "so whether the picture stopped cannot be told; all " in detail and "clock unreadable" in detail
+
+
+def test_a_tick_that_cannot_be_measured_never_ends_the_check(monkeypatch):
+    """A shot too small to crop a clock from is an unreadable reading, as on main; its tick is shown as unknown,
+    and the next shot's comparison with it must not raise (review of PR 105)."""
+    monkeypatch.setattr(camera.ocr, "read_clock", lambda img: "15:59:07" if img.size[1] > 0 else None)
+    cam = _SwitchingCamera([(Image.new("RGB", (320, 4)), HLS)] + [(_frame(1), HLS)] * 10)
+    stopped, detail = cam.check_stopped(timeout=5.0, gap=0.0)
+    assert stopped, detail  # the same verdict main gives: five still, readable readings after the unreadable one
+    assert "2: " in detail and "tick - (first shot of this player)" in detail

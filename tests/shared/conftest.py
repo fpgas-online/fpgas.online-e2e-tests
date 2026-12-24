@@ -228,6 +228,9 @@ def board_page(
             left_behind.append(f"{named(session.board)}: {leaving.said}")
             if not failed:
                 picture(session)  # the error raised below fails the test: the picture shows the window left
+    # Closed only once every window is known: a window left on a later board fails the test, and the recordings of
+    # the boards closed before it must be kept for that failure too.
+    for session in opened:
         for kept in session.close(failed=failed or bool(left_behind)):
             print(f"[e2e] {named(session.board)}: the board page's recording is kept: {kept}")
     if left_behind:

@@ -466,7 +466,12 @@ class Camera:
             except Exception:  # noqa: BLE001 - an unreadable picture is a reading too
                 reading = None
             seen.append(reading)
-            tick = changed_fraction(last_shot, shot, region=CLOCK_REGION) if same_player else None
+            tick = None
+            if same_player:
+                try:
+                    tick = changed_fraction(last_shot, shot, region=CLOCK_REGION)
+                except Exception:  # noqa: BLE001 - a reading's evidence must never end the check it records
+                    tick = None
             last_shot = shot
             print(f"[e2e] camera, waiting for the picture to stop: {readings.add(reading, selector, tick)}", flush=True)
             if reading is None:
