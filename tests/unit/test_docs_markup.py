@@ -99,14 +99,33 @@ def test_text_shown_as_written_is_not_found(text):
 # turns relative links into GitHub links, so they count too. A source named a second time is words, not a second link.
 COPIED_BY_THE_DOCS = ["docs/browser-test.md"]
 LINK_LIMIT = 15
-_LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\([^)\s]+\)|<[A-Za-z][\w+.-]*:[^\s<>]+>|(?<![<(])\bhttps?://[^\s)>]+")
+# Each form a reader sees as a link, counted once per use. A reference definition ("[r]: url") shows nothing by itself;
+# each use of a defined label ("[r]", "[text][r]", "[r][]") is a link. A picture inside a link's text is part of it.
+_DEFINITION = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*\S.*$", re.MULTILINE)
+_INLINE = re.compile(
+    r"(?<!!)\[(?:[^\[\]\n]|!?\[[^\[\]\n]*\](?:\([^)\s]*\))?)*\]\([^)\s]*(?:[ \t]+\"[^\"\n]*\")?\)"
+)
+_REFERENCE = re.compile(r"(?<![!\]\\])\[([^\[\]\n]+)\](?:\[([^\[\]\n]*)\])?(?![(:\[])")
+_AUTOLINK = re.compile(r"<[A-Za-z][\w+.-]{1,31}:[^\s<>]*>")
+_HTML_LINK = re.compile(r"<a\s[^>]*\bhref=", re.IGNORECASE)
+_BARE = re.compile(r"(?<![<(\"'/\w])(?:https?://|www\.)[^\s)<>]+")
 
 
 def links(text: str) -> list[str]:
-    """The links a reader sees in `text`: inline links, autolinks and bare web addresses, outside code and comments."""
+    """The links a reader sees in `text`, outside code and comments: inline links, uses of defined references,
+    autolinks, HTML links, and bare web addresses (GitHub links "www." too)."""
     for pattern in (_FENCE, _COMMENT, _CODE_SPAN):
         text = pattern.sub(_blank, text)
-    return _LINK.findall(text)
+    labels = {m.group(1).strip().lower() for m in _DEFINITION.finditer(text)}
+    text = _DEFINITION.sub(_blank, text)
+    found = []
+    for pattern in (_INLINE, _AUTOLINK, _HTML_LINK):
+        found += [m.group(0) for m in pattern.finditer(text)]
+        text = pattern.sub(_blank, text)
+    for m in _REFERENCE.finditer(text):
+        if (m.group(2) or m.group(1)).strip().lower() in labels:
+            found.append(m.group(0))
+    return found + _BARE.findall(text)
 
 
 @pytest.mark.parametrize("page", COPIED_BY_THE_DOCS)
@@ -122,3 +141,22 @@ def test_links_are_counted_as_a_reader_sees_them():
         "```\n[fenced](https://x.example/6)\n```\n"
     )
     assert len(links(text)) == 4
+
+
+# The rarer forms the review of PR 97 found uncounted or miscounted, each as a reader sees it.
+@pytest.mark.parametrize(
+    ("text", "count"),
+    [
+        ('[t](https://x.example/1 "a title")', 1),
+        ("[a [b] c](https://x.example/1)", 1),
+        ("[![alt](p.png)](https://x.example/1)", 1),  # a picture that is a link: one link
+        ("see [r] and [the r][r] and [r][]\n\n[r]: README.md\n", 3),  # each use of a reference is a link
+        ("[r]: https://x.example/1\n", 0),  # a definition alone shows nothing
+        ("[not a reference] here", 0),
+        ('<a href="https://x.example/1">x</a>', 1),
+        ("www.example.org/page", 1),
+        ("a <b:c> is no link, nor is <x>", 0),
+    ],
+)
+def test_the_rarer_link_forms_are_counted_as_a_reader_sees_them(text, count):
+    assert len(links(text)) == count, links(text)
