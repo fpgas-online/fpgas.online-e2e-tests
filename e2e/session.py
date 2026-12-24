@@ -12,6 +12,7 @@ from pathlib import Path
 
 from e2e.board import Board
 from e2e.camera import Camera
+from e2e.pagestate import SocketFrames
 from e2e.site import Site
 from e2e.statuslog import StatusLog
 from e2e.terminal import WebTerminal
@@ -29,6 +30,8 @@ class BoardSession:
     # must not be disrupted, or "" (see e2e.protection.DisruptionGuard). None
     # means no identity check was attached, which refuses the action.
     refusal_check: Callable[[], str] | None = None
+    # The status socket's opens, closes and heartbeats since the page first loaded (e2e.pagestate, issue 91).
+    frames: SocketFrames = dataclasses.field(default_factory=SocketFrames)
 
     def snapshot(self, path: Path) -> None:
         """A full-page screenshot of the board page as it is now, for the record."""
@@ -56,6 +59,8 @@ def open_board(browser, context_args: dict, site: Site, board: Board) -> BoardSe
         page = context.new_page()
         terminal = WebTerminal(page)
         terminal.attach()
+        frames = SocketFrames()
+        frames.attach(page)
         page.goto(site.url(board.page_path), wait_until="domcontentloaded")
     except BaseException:
         # A page that will not open must not leave its context running.
@@ -68,4 +73,5 @@ def open_board(browser, context_args: dict, site: Site, board: Board) -> BoardSe
         camera=Camera(page, f"#video-player{board.port}"),
         status=StatusLog(page, board.port),
         context=context,
+        frames=frames,
     )
