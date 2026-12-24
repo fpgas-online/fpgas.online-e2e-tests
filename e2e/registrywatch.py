@@ -125,6 +125,9 @@ def offered_verdict(samples: list[Sample], cut: datetime.datetime) -> tuple[bool
     after = [s for s in samples if s.at >= cut]
     flip = next((s for s in after if s.offered is False and not s.error), None)
     by = cut + datetime.timedelta(seconds=1) + FLIP
+    if flip is None and samples[-1].at < by:
+        return False, (f"{head}: the watch ended at {samples[-1].when()}, before the registry had to stop offering the "
+                       f"board ({by:%H:%M:%S} UTC), so whether it did is not known")
     if flip is None or flip.at > by:
         seen = f"the first was {flip.said()}" if flip else f"none of {len(after)} reads after the cut"
         return False, (f"{head}: the registry did not stop offering the board by {by:%H:%M:%S} UTC "

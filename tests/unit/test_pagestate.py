@@ -632,3 +632,11 @@ def test_the_journey_places_the_window_at_the_gateways_off_line_or_fails():
     assert journeys.registry_offered([], samples) == (
         False, "the gateway's off line was not read, so the cut cannot be placed")
     assert journeys.registry_offered([cycle], []) == (False, "the registry was never read with a time")
+
+
+def test_a_watch_that_ends_before_the_flip_bound_says_so_and_does_not_blame_the_registry():
+    """Delta review of PR 109: a test that stopped within seconds of the cut ends the watch before the bound."""
+    cut = the_cut(RESET_309)
+    early = [s for s in filled(RESET_309) if s.at < cut + datetime.timedelta(seconds=2)]
+    ok, detail = registrywatch.offered_verdict(early, cut)
+    assert not ok and "the watch ended at 00:07:28" in detail and "so whether it did is not known" in detail
