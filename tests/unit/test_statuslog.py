@@ -190,3 +190,20 @@ def test_the_reset_journey_waits_for_the_pis_ssh_up():
     source = inspect.getsource(journeys._reset_and_boot)
     assert "wait_for_ssh_up" in source
     assert "ssh server started" not in source
+
+
+def test_a_site_with_older_pages_still_reads_the_old_line():
+    old = "13:33:47: piview: ssh ssh server started.\n"  # docs/audits/2026-09-14-ps1-pi9.md, before site f5cd66c
+    ok, detail = StatusLog(_GrowingPage([old]), 9).wait_for_ssh_up("", timeout=0, older_site=True)
+    assert ok and "ssh server started." in detail
+    assert not StatusLog(_GrowingPage([old]), 9).wait_for_ssh_up("", timeout=0)[0]
+
+
+def test_ssh_up_at_a_site_called_older_fails_so_that_it_is_added():
+    ok, detail = StatusLog(_GrowingPage([OLIVE_BOX]), 44).wait_for_ssh_up("", timeout=0, older_site=True)
+    assert not ok and "add it there" in detail
+
+
+def test_the_reset_journey_chooses_the_wording_by_site():
+    source = inspect.getsource(journeys._reset_and_boot)
+    assert "older_site=" in source and "PAGE_STATE_SITES" in source
