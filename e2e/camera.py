@@ -171,7 +171,7 @@ SINCE_SLACK = 2
 # A clock this much older than one already shown and confirmed, in two readings running, is old video shown as live.
 # Between them lie what a correct page can show and what site issue 333 showed:
 # - a correct page may fall back from the low-latency view (within 1 s of the camera) to HLS at its live edge: 7.4 to
-#   9.9 s behind when shown, in five restore runs in real Chrome on 25 Dec 2026 (site PR 334's check, the Acorn
+#   9.9 s behind when shown, in five restore runs in real Chrome on 24 Dec 2026 UTC (site PR 334's check, the Acorn
 #   0x0044a48664b0485c: shown at 20:05:43.3 with 20:05:35 in the first), and 4.1-6.7 s in the Aug-Sep 2026
 #   measurements; with whole-second clocks the step back is up to about 11 s. HLS then drifts further behind (10.2 to
 #   12.0 s 25 to 31 s later), but each of its readings still moves on, so that is no step back. (Opened by the page's
@@ -373,8 +373,9 @@ class StopJudge:
         return ""
 
 
-# The box comes 5.2-5.4 s after the picture stops (site PR 334's check in real Chrome, 25 Dec 2026: 3 s without a new
-# frame, then up to two 1 s checks), and is looked for every quarter second or so while the gateway's lines are awaited.
+# The box comes 5.2-5.4 s after the picture stops (site PR 334's check in real Chrome, 24 Dec 2026 UTC: 3 s without a
+# new frame, then up to two 1 s checks), and is looked for every quarter second or so while the gateway's lines are
+# awaited.
 BOX_WITHIN = 7.0
 
 
