@@ -16,12 +16,15 @@ import re
 import shlex
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from e2e import acorn, ipv6, loader, releasefixtures
+from e2e import acorn, ipv6, loader, pagestate, releasefixtures
 from e2e.camera import CameraNotShown
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.quote import quoted
+from e2e.registrywatch import RegistryWatch
+from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
 from e2e.sshbanner import parse_instructions
 from e2e.sshclient import SshFailed, SshNoBannerPassword, SshUnreachable, log_in_with_the_printed_command
@@ -172,6 +175,61 @@ def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, tim
     uptime = terminal.run("uptime -p")
     shown, detail = uptime.shows("up")
     evidence.ground_truth("the Pi answers a second command", shown, detail=detail)
+
+
+def state_line_says_ready(session: BoardSession, evidence: EvidenceLog) -> None:
+    """The line under the title says the board passed its boot check and is running: the line the site writes for an
+    offered board whose check passed, and the only one (e2e.pagestate, issue 91). Any other line the page can give
+    (restarting, offline, not offered) is wrong for a board that was just picked as working; a line in no wording the
+    site was read for fails with the place each wording was taken from."""
+    line = session.page.locator(pagestate.STATE_LINE)
+    count = line.count()
+    if count != 1:
+        evidence.claim(
+            "the board page has its state line",
+            False,
+            detail=f"{count} elements {pagestate.STATE_LINE}, where {pagestate.PASSED_FROM} writes one",
+        )
+        return
+    reading = pagestate.read_state_line(line.inner_text(timeout=10_000))
+    evidence.claim(
+        "the board page's state line says the board passed its boot check",
+        reading.ready,
+        detail=f"it reads {quoted(reading.text)}: {reading.kind}, by the wording of {reading.source}",
+    )
+
+
+def status_log_stays_connected(session: BoardSession, evidence: EvidenceLog) -> None:
+    """The status log's socket stays open across a heartbeat, and the site answers it (site issue 308).
+
+    The page sends its first heartbeat 25 s after the socket opened and takes a socket silent for 10 s more as dead
+    (e2e.pagestate.HEARTBEAT_MS, ANSWER_MS): so this waits until the first answer, or until the page would have
+    given up on it, counted from when the socket opened. Run last, the wait is what the test's other steps did not
+    already spend: about 25 s less their time, and at most 37 s.
+    """
+    frames = session.frames
+    opened = frames.opened_at()
+    if opened is None:
+        evidence.claim("the board page opened its status socket", False, detail=f"no socket to {pagestate.SOCKET_PATH}")
+        return
+    began = time.monotonic()
+    deadline = opened + (pagestate.HEARTBEAT_MS + pagestate.ANSWER_MS) / 1000 + 2
+    while not any(f.what == "answered" for f in frames.frames) and time.monotonic() < deadline:
+        session.page.wait_for_timeout(500)
+    waited = time.monotonic() - began
+    ok, detail = pagestate.heartbeat_verdict(frames.frames, time.monotonic())
+    print(f"[e2e] {named(session.board)}: waited {waited:.1f} s for the status socket's heartbeat; {detail}")
+    evidence.claim(
+        "the board page's status socket answered its heartbeat and stayed open",
+        ok,
+        detail=f"{detail}; this test waited {waited:.1f} s for it",
+    )
+    lost = pagestate.lost_lines(session.status.text())
+    evidence.claim(
+        "the status log never says its socket was lost",
+        not lost,
+        detail=f"lines: {quoted(lost)} ({pagestate.NO_ANSWER_FROM}; {pagestate.CLOSED_FROM})" if lost else "none",
+    )
 
 
 def poe_status_is_reported(session: BoardSession, evidence: EvidenceLog, timeout: float = 30.0) -> str:
@@ -348,14 +406,10 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
     The claim is the status box. The ground truth is that the camera stops
     seeing a live picture -- the camera runs on the Pi, so the feed dying IS
     the Pi dying -- and that the Pi's own uptime went backwards afterwards.
+    Around the Reset: the gateway's power lines, the state line and the registry's row (e2e.pagestate,
+    e2e.registrywatch; issue 91).
     """
-    board, page, camera, status, terminal = (
-        session.board,
-        session.page,
-        session.camera,
-        session.status,
-        session.terminal,
-    )
+    board, page, camera, terminal = session.board, session.page, session.camera, session.terminal
     name = named(board)
 
     live, detail = camera.check_live(timeout=60)
@@ -367,6 +421,35 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         evidence.ground_truth("the web terminal works before the reset, so uptime can be read", False, detail=str(exc))
     before = _uptime_seconds(terminal, evidence, "before the reset")
 
+    # The board's row in the site's registry, once a second from before the click to the end (e2e.registrywatch): a
+    # restart is never an outage there. A board whose row cannot be found is not reset.
+    site = urlsplit(page.url)
+    watch = RegistryWatch(f"{site.scheme}://{site.netloc}", board.hostname)
+    try:
+        watch.start()
+    except Exception as exc:  # noqa: BLE001 - whatever stops the watch stops the Reset, and is the reason
+        evidence.claim("the site's registry lists the board, so its row can be watched through the Reset", False,
+                       detail=str(exc))
+        return
+    try:
+        _reset_and_boot(session, evidence, before)
+    finally:
+        samples = watch.stop()
+        ok, detail = registry_verdict(samples)
+        evidence.claim("the registry never called the board offline (attention or missing) during the Reset", ok,
+                       detail=detail)
+
+
+def _reset_and_boot(session: BoardSession, evidence: EvidenceLog, before: float) -> None:
+    """Press Reset, and follow the board through the power cut and its boot: reset_power_cycles_the_board's middle."""
+    board, page, camera, status, terminal = (
+        session.board,
+        session.page,
+        session.camera,
+        session.status,
+        session.terminal,
+    )
+    name = named(board)
     # Everything the box says from here on is a consequence of the click. The
     # box accumulates and the click itself makes the page re-ask for the PoE
     # state, so without this baseline the status assertion matches text the
@@ -378,6 +461,8 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
 
     seen, detail = status.wait_for_reset_report(baseline, timeout=30)
     evidence.claim("the status box reports the PoE port being switched", seen, detail=detail)
+
+    _power_cycle_is_told(session, evidence, baseline)
 
     stopped, detail = camera.check_stopped(timeout=120)
     evidence.ground_truth(f"{name} stopped sending video, so it really lost power", stopped, detail=detail)
@@ -407,6 +492,62 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
         "the Pi booted after the button was pressed",
         after <= elapsed + 30,
         detail=f"uptime {after:.1f}s (was {before:.1f}s), {elapsed:.1f}s since the click",
+    )
+
+
+def _power_cycle_is_told(session: BoardSession, evidence: EvidenceLog, baseline: str, timeout: float = 60.0) -> None:
+    """After the click: the pressing page's own log has the gateway's off line and the on line that ends the Reset,
+    the power stayed off pagestate.OFF_SECONDS by the gateway's times, and the state line read meanwhile gives the
+    same times to the second (e2e.pagestate, issue 91). `timeout` is six times the 10 s off."""
+    status, page = session.status, session.page
+    readings: list[pagestate.StateLine] = []
+
+    def read_line() -> None:
+        line = page.locator(pagestate.STATE_LINE)
+        if line.count() == 1:
+            reading = pagestate.read_state_line(line.inner_text(timeout=5_000))
+            if not readings or readings[-1].text != reading.text:
+                readings.append(reading)
+
+    deadline = time.monotonic() + timeout
+    while True:
+        read_line()
+        current = status.text()
+        added = current[len(baseline) :] if current.startswith(baseline) else current
+        cycle, why = pagestate.power_cycle(added)
+        if cycle is not None or pagestate.POWER_ON_FAILED.search(added) or time.monotonic() >= deadline:
+            break
+        page.wait_for_timeout(250)
+    read_line()  # the on's line and the state line's on come in one message: the line as it is after the log's line
+
+    poller = cycle is not None and cycle.by != "the Reset"
+    evidence.claim(
+        "the pressing page's status log has the gateway's off line and the on line that ends the Reset",
+        cycle is not None,
+        detail=(
+            f"{quoted(cycle.off_line)}, then {quoted(cycle.on_line)}"
+            + (" (the switch poller's on, which also ends a Reset: the Reset's own did not come)" if poller else "")
+            if cycle is not None
+            else f"{why}; within {timeout:.0f} s"
+        ),
+    )
+    unknown = [r.text for r in readings if r.kind == "unknown"]
+    evidence.claim(
+        "every state line read during the Reset is in a wording the site was read for",
+        not unknown,
+        detail=f"not: {quoted(unknown)} ({pagestate.EVERY_WORDING})" if unknown else f"{len(readings)} lines read",
+    )
+    if cycle is None:
+        return
+    low, high = pagestate.OFF_SECONDS
+    ok, detail = pagestate.off_time_verdict(cycle)
+    evidence.claim(f"the power stayed off {low} to {high} s, by the gateway's own times", ok, detail=detail)
+    wrong, compared = pagestate.disagreements(cycle, readings)
+    evidence.claim(
+        "the state line's cut and on times agree with the gateway's lines to the second",
+        not wrong,
+        detail=("; ".join(wrong) if wrong else f"{compared} state lines carried the gateway's times, and all agree")
+        + f" ({pagestate.POWER_CUT_FROM})",
     )
 
 

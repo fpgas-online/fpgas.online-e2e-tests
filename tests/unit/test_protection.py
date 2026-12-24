@@ -283,7 +283,8 @@ def test_the_check_is_asked_again_each_time():
     ("name", "action"),
     [
         ("upload_programs_the_board", "page.set_input_files"),
-        ("reset_power_cycles_the_board", "click_and_confirm(page, f\"#reset"),
+        # the Reset's click is in its middle part, which reset_power_cycles_the_board calls (issue 91)
+        ("_reset_and_boot", "click_and_confirm(page, f\"#reset"),
     ],
 )
 def test_each_disruptive_journey_asks_immediately_before_its_action(name, action):
