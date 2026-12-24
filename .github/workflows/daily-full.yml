@@ -1,0 +1,118 @@
+name: daily full run
+# The whole suite once a day at welland, the Reset and an Acorn load included, on the first idle board of
+# e2e/daily_boards.toml (issue 96; e2e/daily_full.py). A workflow of its own, so that its failure never turns the
+# e2e.yml run red or holds it, and never reaches the site's status page or e2e.yml's alarms, which read e2e.yml
+# alone. Its own alarms are kept by alarm.yml (e2e.run_alarm): "daily full run: failed" and "daily full run: not
+# tested for 48 hours". Welland only: nothing here names or reaches the other site.
+
+on:
+  schedule:
+    # 18:17 UTC (04:47 in Adelaide in summer): a quiet hour at welland, so that a visitor is least likely to meet
+    # the board gone. Not on the hour, where GitHub drops most schedule slots (alarm.yml), and away from e2e.yml's
+    # two-hourly slot at 18:00.
+    - cron: "17 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  plan:
+    # Whether a deploy is in progress at welland, read as e2e.yml reads it (e2e.deploy_hold): a held site is not
+    # tested, and a hold that cannot be read is never read as "not held".
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sites: ${{ steps.hold.outputs.sites }}
+      held_why: ${{ steps.hold.outputs.held_why }}
+      unreadable_why: ${{ steps.hold.outputs.unreadable_why }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: hold
+        name: Is a deploy in progress at welland
+        env:
+          DUE: "true"
+          REASON: "the daily full run"
+          SITES: '["welland"]'
+        run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
+
+  held:
+    needs: plan
+    if: ${{ contains(needs.plan.outputs.held_why, 'welland') }}
+    name: "When a deploy holds welland: not tested"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: "${{ fromJSON(needs.plan.outputs.held_why).welland }}"
+        env:
+          WHY: ${{ fromJSON(needs.plan.outputs.held_why).welland }}
+        run: |
+          echo "Held: $WHY"
+          printf '## Deploy hold\n\n%s\n\nNot tested today: no result, neither a pass nor a failure.\n' \
+            "$WHY" >> "$GITHUB_STEP_SUMMARY"
+
+  unreadable:
+    needs: plan
+    if: ${{ contains(needs.plan.outputs.unreadable_why, 'welland') }}
+    name: "When welland's deploy hold cannot be read: not tested"
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: "${{ fromJSON(needs.plan.outputs.unreadable_why).welland }}"
+        env:
+          WHY: ${{ fromJSON(needs.plan.outputs.unreadable_why).welland }}
+        run: |
+          msg="${WHY//%/%25}"; msg="${msg//$'\r'/%0D}"; msg="${msg//$'\n'/%0A}"
+          echo "::error title=Deploy hold unreadable::$msg"
+          printf '## Deploy hold\n\n%s\n\nNot tested, and failed: a hold that cannot be read is never read as not held.\n' \
+            "$WHY" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+  daily:
+    needs: plan
+    if: ${{ needs.plan.outputs.sites == '["welland"]' }}
+    name: "daily full run (welland)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # The same group as e2e.yml's welland jobs: never beside a dispatched full run, an audit or the scheduled run
+    # on welland's boards.
+    concurrency:
+      group: e2e-welland
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install the OCR engine, and tmux for the leave tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core tmux
+      - name: Unit tests
+        run: uv run pytest tests/unit -q
+      - name: Install the browser and ffmpeg
+        run: |
+          uv run playwright install --with-deps chrome ffmpeg
+          sudo apt-get install -y xvfb
+      - name: Run the suite on the first idle board of the list
+        id: suite
+        run: xvfb-run -a uv run python -m e2e.daily_full
+      - name: Nothing observed
+        if: ${{ steps.suite.outputs.observed == 'false' }}
+        env:
+          BOARD: ${{ steps.suite.outputs.board }}
+        run: |
+          echo "::error title=Nothing observed::nothing observed at welland on $BOARD: every live test skipped"
+          exit 1
+      # Read by name by e2e.run_alarm (e2e.daily_full.NOT_TESTED_STEP): the day counts as not tested.
+      - name: "No board on the list was idle: not tested"
+        if: ${{ steps.suite.outputs.tested == 'false' }}
+        run: echo "Every board on e2e/daily_boards.toml had a visitor on its terminal; nothing was disrupted."
+      - name: Upload artefacts
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-welland-${{ github.run_id }}
+          path: test-results/
+          retention-days: 7

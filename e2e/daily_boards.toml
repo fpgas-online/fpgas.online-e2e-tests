@@ -1,0 +1,17 @@
+# The boards the daily full run may disrupt (issue 96), in the order it tries them: the first one idle is tested,
+# with one Reset (a power cut of about two minutes) and one volatile Acorn load (load.md, never the flash).
+#
+# Chosen by the coordinator on 25 Dec 2026. By label only, as on the hardware: never a port or a hostname; the run
+# finds where each one is now through welland's registry (e2e.board_names). Only Acorn hosts at welland: never a
+# protected board (e2e/protected_boards.toml), a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host;
+# tests/unit/test_daily_full.py holds the list to that.
+#
+# The run is scheduled at 18:17 UTC (04:47 in Adelaide in summer), a quiet hour at welland, so that a visitor is
+# least likely to meet the board gone. A visitor on a board's terminal makes it a skip, never a Reset: the suite's
+# in-use check decides, each time.
+
+[[board]]
+label = "acorn-olive 0x0054e48664b04854"
+
+[[board]]
+label = "acorn-willow 0x0054b48664b04854"
