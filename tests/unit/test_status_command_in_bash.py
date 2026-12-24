@@ -3,7 +3,8 @@
 On the root the web terminal's window runs `bash -l` (setup-pi's .tmux.conf default-command); zsh only starts
 tmux. The root's one change to bash's startup is infra's `PS1="\\D{%T} $PS1"` in ~/.bashrc, so that is the rc file
 here. It runs as an interactive non-login bash, so the login path (/etc/profile, .bash_profile) is not
-exercised: by the source reading on issue 98 nothing there runs between commands. bash must be present: CI's runner and every Pi have it, and a missing bash fails, never skips.
+exercised: by the source reading on issue 98 nothing there runs between commands. bash must be present:
+CI's runner and every Pi have it, and a missing bash fails, never skips.
 """
 
 import shutil
