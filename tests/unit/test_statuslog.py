@@ -185,7 +185,9 @@ def test_other_lines_are_not_the_pis_ssh_coming_back(line):
 def test_an_ssh_up_from_before_the_click_does_not_count():
     before = "12:00:00 UTC: piview: ssh-up\n"
     page = _GrowingPage([before + "12:19:29 UTC: piview: offline\n"])
-    assert not StatusLog(page, 44).wait_for_ssh_up(before, timeout=0)[0]
+    ok, detail = StatusLog(page, 44).wait_for_ssh_up(before, timeout=0)
+    assert not ok
+    assert "fleet/src/fleet/consumer.py:52-53" in detail  # the failure names where the line comes from
 
 
 def test_the_reset_journey_waits_for_the_pis_ssh_up():

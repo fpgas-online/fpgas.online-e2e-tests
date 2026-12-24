@@ -1465,6 +1465,8 @@ def test_leave_after_a_reset_is_clean_when_the_bar_lists_only_the_help_window():
         "[default-20:h* >" + " " * 85 + "pi-sw2-p44 12:24pm",  # cropped after the help window: more out of view
         "[default-20:h* 3:sleep#desktop 12:24pm" + " " * 81,  # the last window run into status-right
         "[default-20:bash*" + " " * 84 + "pi-sw2-p44 12:24pm",  # one window, not the help window
+        "[default-20:h* 2:" + " " * 84 + "pi-sw2-p44 12:24pm",  # a window with no name (the review of PR 97)
+        "[default-22:h*" + " " * 87 + "pi-sw2-p44 12:24pm",  # a window named h as window 2: not setup-pi's
     ],
 )
 def test_leave_after_several_logins_still_fails_when_another_window_may_be_there(after_bar):

@@ -299,6 +299,12 @@ def only_the_help_window(status_row: str) -> bool:
     windows = _status_windows(status_row)
     if windows is None or "<" in status_row or ">" in status_row:
         return False
+    # A window with no name shows as "2:", which ends the list _status_windows reads: so no other "N:" may stand in
+    # the row after status-left, clock aside.
+    close = status_row.find("] ")
+    rest = status_row[close + 2 :] if 0 < close < _STATUS_LEFT_COLUMNS else status_row[_STATUS_LEFT_COLUMNS:]
+    if len(re.findall(r"(?<!\S)\d+:", _CLOCK.sub("", rest))) != 1:
+        return False
     return len(windows) == 1 and windows[0][0] == "0" and _HELP_WINDOW.fullmatch(windows[0][1]) is not None
 
 

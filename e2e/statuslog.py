@@ -113,9 +113,13 @@ class StatusLog:
                 said = quoted(match.group(0).strip())
                 return True, f"the box said {said}; after the click it said: {quoted(added.strip())}"
             if time.monotonic() >= deadline:
-                wanted = OLD_SSH_UP.pattern if older_site else SSH_UP.pattern
+                wanted = (
+                    f"{OLD_SSH_UP.pattern!r} (the words before fpgas.online-site f5cd66c)"
+                    if older_site
+                    else f"{SSH_UP.pattern!r} (fpgas.online-site 4b19559 fleet/src/fleet/consumer.py:52-53)"
+                )
                 said = quoted(added.strip())
-                return False, f"no line matching {wanted!r} appeared after the click; the box added: {said}"
+                return False, f"no line matching {wanted} appeared after the click; the box added: {said}"
             self.page.wait_for_timeout(500)
 
     def wait_for_poe_state(self, baseline: str, timeout: float = 30.0) -> tuple[str, str]:
