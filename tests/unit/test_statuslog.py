@@ -173,6 +173,7 @@ def test_the_pis_ssh_coming_back_is_read_from_the_runs_own_box():
     [
         "12:20:29 UTC: piview: ssh ssh server started.",  # the wording before site f5cd66c (12 Dec 2026)
         "12:20:29 UTC: visitor: piview: ssh-up",  # a visitor's line is not the Pi's
+        "12:21:00 UTC: visitor: 12:20:29 UTC: piview: ssh-up",  # nor one that quotes the Pi's whole line
         "12:20:29 UTC: piview: ssh-upgrade",
         "12:20:29 UTC: piview: offline (connection-lost); last heard from at 12:18:31 UTC",
     ],
