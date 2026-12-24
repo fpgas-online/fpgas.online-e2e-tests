@@ -14,6 +14,11 @@ started none of the two-hourly `schedule` slots (#33). This module runs from its
 * "<site>: not tested for 24 hours", one per site (#66): open while no run in the
   last 24 hours tested the site and a deploy hold kept it from being tested at
   one of them; closed when a run tests it again.
+* "daily full run: failed" (issue 96): open while the newest run of `daily-full.yml` that tested failed;
+  closed when one passes. A day with no idle board, or a deploy hold, is no result.
+* "daily full run: not tested for 48 hours": open while no run of `daily-full.yml` created in the last 48 hours
+  tested a board, however that came about: GitHub dropping its schedule (#87), a hold, busy boards. Quiet in the
+  workflow's first 48 hours.
 * "no scheduled browser test has started for 24 hours": open while the newest
   `schedule` run of `e2e.yml` was created more than STALE_AFTER ago (a run that
   `schedule_due` lets skip its tests still counts as a start); closed when a
@@ -41,6 +46,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from e2e import observed
+from e2e.daily_full import NOT_TESTED_STEP
 from e2e.deploy_hold import SIMULATED, SIMULATED_UNREADABLE
 from e2e.site import SITES
 
@@ -318,6 +324,86 @@ def untested_alarm(site: str, runs: list[dict], jobs_of, now: datetime) -> Alarm
     return Alarm(title, True, f"{now:%Y-%m-%d}", body, "")
 
 
+DAILY_WORKFLOW = "daily-full.yml"
+DAILY_JOB = "daily full run (welland)"
+DAILY_UNREADABLE_JOB = "When welland's deploy hold cannot be read: not tested"
+DAILY_UNTESTED_AFTER = timedelta(hours=48)
+DAILY_FAILED_TITLE = "daily full run: failed"
+DAILY_UNTESTED_TITLE = f"daily full run: not tested for {int(DAILY_UNTESTED_AFTER.total_seconds() // 3600)} hours"
+
+
+def daily_outcome(run: dict, jobs: list[dict]) -> tuple[str, str] | None:
+    """("passed" | "failed" | "untested", why) for a finished daily-full.yml run; None while it is not finished.
+
+    Tested means the daily job ran the suite on a board: it passed or failed, and its NOT_TESTED_STEP did not run.
+    A run that failed before that job (its plan, a hold that cannot be read, a startup failure) is a failure: the
+    day's run could not test.
+    """
+    if run.get("status") != "completed":
+        return None
+    daily = next((j for j in jobs if j.get("name") == DAILY_JOB), None)
+    if daily is not None and daily.get("conclusion") in PASSED | FAILED:
+        steps = daily.get("steps") or []
+        if any(st.get("name") == NOT_TESTED_STEP and st.get("conclusion") in PASSED for st in steps):
+            return "untested", "no board on the list was idle"
+        why = f"job '{DAILY_JOB}' {daily['conclusion']}"
+        if any(st.get("name") == observed.STEP and st.get("conclusion") in FAILED for st in steps):
+            why += f": {observed.MESSAGE}, every live test skipped"
+        return ("passed" if daily["conclusion"] in PASSED else "failed"), why
+    unread = next((j for j in jobs if j.get("name") == DAILY_UNREADABLE_JOB and j.get("conclusion") in FAILED), None)
+    if unread is not None:
+        return "failed", "welland's deploy hold could not be read, so nothing was tested"
+    if run.get("conclusion") in FAILED:
+        return "failed", f"the run {run['conclusion']} before the suite ran"
+    return "untested", "a deploy held welland, or the daily job did not run"
+
+
+def daily_failed_alarm(runs: list[dict], jobs_of) -> Alarm:
+    """Firing while the newest daily run that tested (or could not, through a fault) failed; quiet when it passed."""
+    for run in runs:
+        got = daily_outcome(run, jobs_of(run["id"]))
+        if got is None or got[0] == "untested":
+            continue
+        state, why = got
+        body = (
+            f"**The daily full run failed at welland** in run {run['id']} (created {run['created_at']}): {why}.\n\n"
+            f"{run['html_url']}\n\nThis issue closes itself when a daily run passes. It is kept by "
+            f"`.github/workflows/alarm.yml` (issue 96)."
+        )
+        clear = f"The daily full run passed in run {run['id']} (created {run['created_at']}): {run['html_url']}"
+        return Alarm(DAILY_FAILED_TITLE, state == "failed", f"{run['created_at'][:10]} {why}", body, clear)
+    return Alarm(DAILY_FAILED_TITLE, None, "", "", "")
+
+
+def daily_untested_alarm(runs: list[dict], jobs_of, now: datetime, workflow_created: datetime | None) -> Alarm:
+    """Firing while no daily run created in the last DAILY_UNTESTED_AFTER tested a board; None in the workflow's
+    first DAILY_UNTESTED_AFTER (or when its age is unknown), so a new workflow does not fire before its first run."""
+    since = now - DAILY_UNTESTED_AFTER
+    if workflow_created is None or workflow_created > since:
+        return Alarm(DAILY_UNTESTED_TITLE, None, "", "", "")
+    hours = int(DAILY_UNTESTED_AFTER.total_seconds() // 3600)
+    seen = []
+    for run in runs:
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        got = daily_outcome(run, jobs_of(run["id"]))
+        if got is None:
+            continue
+        if got[0] in ("passed", "failed") and created >= since:
+            clear = f"A daily run tested a board again: run {run['id']} (created {run['created_at']}): "
+            clear += run["html_url"]
+            return Alarm(DAILY_UNTESTED_TITLE, False, str(run["id"]), "", clear)
+        if created >= since:
+            seen.append(f"- run {run['id']} (created {run['created_at']}): {got[1]}: {run['html_url']}")
+    listed = "\n".join(seen) or "- none: GitHub started no run of the workflow in that time (#87)"
+    body = (
+        f"**No daily full run tested a board in the last {hours} hours.** The Reset and the Acorn load are tested "
+        f"by nothing else on a schedule. The runs in that time:\n\n{listed}\n\n"
+        f"This issue closes itself when a daily run tests a board. It is kept by `.github/workflows/alarm.yml` "
+        f"(issue 96)."
+    )
+    return Alarm(DAILY_UNTESTED_TITLE, True, f"{now:%Y-%m-%d}", body, "")
+
+
 def stale_alarm(newest_schedule: dict | None, now: datetime) -> Alarm:
     """Firing when the newest scheduled e2e.yml run was created more than STALE_AFTER ago, or there is none."""
     if newest_schedule is None:
@@ -403,10 +489,15 @@ class GitHub:
     def __init__(self, repo: str):
         self.repo = repo
 
-    def runs(self, event: str | None = None, per_page: int = RUNS_TO_READ) -> list[dict]:
+    def runs(self, event: str | None = None, per_page: int = RUNS_TO_READ, workflow: str = WORKFLOW) -> list[dict]:
         query = f"branch={BRANCH}&per_page={per_page}" + (f"&event={event}" if event else "")
-        data = _gh(f"repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?{query}")
+        data = _gh(f"repos/{self.repo}/actions/workflows/{workflow}/runs?{query}")
         return sorted(data["workflow_runs"], key=lambda r: r["created_at"], reverse=True)
+
+    def created(self, workflow: str) -> datetime:
+        """When the workflow was added to the repository."""
+        data = _gh(f"repos/{self.repo}/actions/workflows/{workflow}")
+        return datetime.fromisoformat(data["created_at"].replace("Z", "+00:00"))
 
     def jobs(self, run_id: int) -> list[dict]:
         return _gh(f"repos/{self.repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
@@ -467,6 +558,9 @@ def main(argv: list[str]) -> int:
     alarms = [site_alarm(site, site_result(site, runs, jobs_of)) for site in SITES]
     alarms.extend(untested_alarm(site, runs, jobs_of, now) for site in SITES)
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
+    daily_runs = gh.runs(per_page=10, workflow=DAILY_WORKFLOW)
+    alarms.append(daily_failed_alarm(daily_runs, jobs_of))
+    alarms.append(daily_untested_alarm(daily_runs, jobs_of, now, gh.created(DAILY_WORKFLOW)))
     lines = []
     for alarm in alarms:
         issue = gh.issue(alarm.title)

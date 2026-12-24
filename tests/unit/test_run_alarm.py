@@ -330,6 +330,11 @@ def _fake_api(monkeypatch, writes, queries=None):
         if "/actions/workflows/e2e.yml/runs" in path:
             queries.append(path)
             return {"workflow_runs": [newest_schedule] if "event=schedule" in path else FIXTURE["runs"]}
+        if "/actions/workflows/daily-full.yml/runs" in path:
+            queries.append(path)
+            return {"workflow_runs": []}  # the daily alarms have their own tests (test_daily_full.py)
+        if path.endswith("/actions/workflows/daily-full.yml"):
+            return {"created_at": "2026-12-16T00:00:00Z"}  # younger than 48 hours: its untested alarm is quiet
         if "/jobs" in path:
             return {"jobs": by_id[int(path.split("/runs/")[1].split("/")[0])]["jobs"]}
         if path.endswith("/comments?per_page=100"):
