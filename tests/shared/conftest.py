@@ -102,6 +102,8 @@ def board_page(
             if disruptive_test:
                 session.refusal_check = lambda board=board: disruption_guard.refusal(board)
             opened.append(session)
+            # In the junit report, so a failure's summary names its board even when its message does not (#40).
+            request.node.user_properties.append(("board", named(board)))
             print(f"[e2e] {why_picked(board, boards, seed, boards_wanted)}")
             try:
                 ok, why = _is_working(session)
