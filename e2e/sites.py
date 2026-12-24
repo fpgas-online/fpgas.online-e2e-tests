@@ -18,3 +18,6 @@ IPV6_SITES = {"welland"}
 # A site added here must run site cdc639d or later, the commit that brought the heartbeat; that is after f5cd66c, so
 # its box also writes the Pi's "piview: ssh-up" (e2e.statuslog.SSH_UP), which the Reset test then waits for.
 PAGE_STATE_SITES = {"welland"}
+# Sites whose board page puts its camera-lost box over the picture while none comes (site issue 333;
+# e2e.camera.NO_PICTURE): a Reset there must show it.
+NO_PICTURE_SITES = {"welland"}

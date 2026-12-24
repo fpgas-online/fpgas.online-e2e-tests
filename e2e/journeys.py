@@ -12,6 +12,7 @@ carries on past a failed claim so that it still gets to look at reality.
 
 from __future__ import annotations
 
+import datetime
 import re
 import shlex
 import time
@@ -19,14 +20,14 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from e2e import acorn, ipv6, loader, pagestate, releasefixtures
-from e2e.camera import CameraNotShown
+from e2e.camera import CameraNotShown, ClockOrder, box_verdict
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.quote import quoted
 from e2e.registrywatch import RegistryWatch, cut_time, offered_verdict
 from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
-from e2e.sites import PAGE_STATE_SITES, SITES
+from e2e.sites import NO_PICTURE_SITES, PAGE_STATE_SITES, SITES
 from e2e.sshbanner import parse_instructions
 from e2e.sshclient import SshFailed, SshNoBannerPassword, SshUnreachable, log_in_with_the_printed_command
 
@@ -505,15 +506,25 @@ def _reset_and_boot(
     seen, detail = status.wait_for_reset_report(baseline, timeout=30)
     evidence.claim("the status box reports the PoE port being switched", seen, detail=detail)
 
-    cycle = _power_cycle_is_told(session, evidence, baseline)
+    box_seen: list[tuple[datetime.datetime, str]] = []
+    cycle = _power_cycle_is_told(session, evidence, baseline, box_seen=box_seen)
     if cycle is not None:
         cycles.append(cycle)
+    cut = cycle.off_at if cycle is not None else None
+    if cut is not None and site_of(page.url) in NO_PICTURE_SITES:
+        ok, detail = box_verdict(box_seen[0] if box_seen else None, cut)
+        evidence.claim("the page put its camera-lost box over the picture at the cut, with the cut's times", ok,
+                       detail=detail)
 
-    stopped, detail = camera.check_stopped(timeout=120)
+    # Every clock the page shows from here until the picture is back, across both players (issue 104).
+    order = ClockOrder()
+    stopped, detail = camera.check_stopped(timeout=120, cut=cut, order=order)
     evidence.ground_truth(f"{name} stopped sending video, so it really lost power", stopped, detail=detail)
 
-    returned, detail = camera.check_live_with_recovery(timeout=BOOT_BUDGET)
-    evidence.ground_truth(f"{name}'s camera feed came back", returned, detail=detail)
+    returned, detail = camera.check_back_with_recovery(timeout=BOOT_BUDGET, cut=cut, order=order)
+    evidence.ground_truth(f"{name}'s camera feed came back, with a clock after the cut", returned, detail=detail)
+    ok, detail = order.verdict()
+    evidence.claim("the picture never showed a clock older than one it had already shown", ok, detail=detail)
 
     # Wait for the page to say ssh is back before trying to use it. The Pi has
     # only just rebooted, so clicking "reset ssh" first gets an authentication
@@ -552,12 +563,17 @@ def booted_since_the_press(uptime: float, elapsed: float) -> bool:
 
 
 def _power_cycle_is_told(
-    session: BoardSession, evidence: EvidenceLog, baseline: str, timeout: float = 60.0
+    session: BoardSession,
+    evidence: EvidenceLog,
+    baseline: str,
+    timeout: float = 60.0,
+    box_seen: list | None = None,
 ) -> pagestate.PowerCycle | None:
     """After the click: the pressing page's own log has the gateway's off line and the on line that ends the Reset,
     the power stayed off pagestate.OFF_SECONDS by the gateway's times, and the state line read meanwhile gives the
     same times to the second (e2e.pagestate, issue 91). `timeout` is six times the 10 s off. Returns the cycle, or
-    None when the lines did not come."""
+    None when the lines did not come. The camera-lost box (e2e.camera.NO_PICTURE), the first time it is seen
+    meanwhile, goes into `box_seen` with its words and when (UTC)."""
     status, page = session.status, session.page
     readings: list[pagestate.StateLine] = []
 
@@ -568,9 +584,20 @@ def _power_cycle_is_told(
             if not readings or readings[-1].text != reading.text:
                 readings.append(reading)
 
+    def look_for_box() -> None:
+        if box_seen is None or box_seen:
+            return
+        try:
+            words = session.camera.box_words()
+        except Exception:  # noqa: BLE001 - not seeing the box is what box_verdict reports, never an error here
+            return
+        if words is not None:
+            box_seen.append((datetime.datetime.now(datetime.UTC), words))
+
     deadline = time.monotonic() + timeout
     while True:
         read_line()
+        look_for_box()
         current = status.text()
         added = current[len(baseline) :] if current.startswith(baseline) else current
         cycle, why = pagestate.power_cycle(added)
