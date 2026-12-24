@@ -57,11 +57,41 @@ def test_artefacts_are_uploaded_only_from_a_failed_job_and_kept_briefly():
     """#83: a passing run uploads nothing; a failed or cancelled job's pictures are kept 3 days (#104),
     the audit's 14."""
     text = WORKFLOW.read_text()
-    uploads = re.findall(r"- name: (Upload[^\n]*)\n((?:\s{8,}[^\n]*\n)+)", text)
-    assert {name for name, _ in uploads} == {"Upload artefacts", "Upload the report and artefacts"}
-    for name, body in uploads:
-        assert re.search(r"^\s+if: failure\(\) \|\| cancelled\(\)$", body, re.MULTILINE), name
-    kept = {name: int(re.search(r"retention-days: (\d+)", body).group(1)) for name, body in uploads}
-    assert kept == {"Upload artefacts": 3, "Upload the report and artefacts": 14}
+    uploads = dict(re.findall(r"- name: (Upload[^\n]*)\n((?:\s{8,}[^\n]*\n)+)", text))
+    assert set(uploads) == {"Upload artefacts", "Upload the screenshots only", "Upload the report and artefacts"}
+    conditions = {name: re.search(r"^\s+if: (.*)$", body, re.MULTILINE).group(1) for name, body in uploads.items()}
+    assert conditions == {
+        # In full unless every failed test's full recording is already kept (#40); a cancelled run always in full.
+        "Upload artefacts": "${{ (failure() || cancelled()) && steps.same.outputs.same != 'true' }}",
+        "Upload the screenshots only": "${{ failure() && steps.same.outputs.same == 'true' }}",
+        "Upload the report and artefacts": "failure() || cancelled()",
+    }
+    kept = {name: int(re.search(r"retention-days: (\d+)", body).group(1)) for name, body in uploads.items()}
+    assert kept == {"Upload artefacts": 3, "Upload the screenshots only": 3, "Upload the report and artefacts": 14}
     flags = re.findall(r"--screenshot (\S+)", text)
     assert flags == ["only-on-failure", "only-on-failure"]
+
+
+def _step(name: str) -> str:
+    match = re.search(rf"- name: {re.escape(name)}\n((?:\s{{8,}}[^\n]*\n)+)", WORKFLOW.read_text())
+    assert match, name
+    return match.group(1)
+
+
+def test_the_fingerprint_steps_can_only_lead_to_the_full_upload_when_they_fail():
+    """#40: every step of the fingerprint may fail without failing the job, and none runs in a disruptive run."""
+    steps = [
+        "Restore the record of full uploads",
+        "Is each failure's full recording already kept?",
+        "Record this full upload",
+        "Keep the record for the next run",
+    ]
+    for name in steps:
+        assert "continue-on-error: true" in _step(name), name
+    for name in steps[:3]:
+        assert "inputs.disruptive != true" in _step(name), name
+    # Only the check's own "true" leads away from the full upload: a check that failed or never ran says nothing.
+    assert "id: same" in _step("Is each failure's full recording already kept?")
+    assert "steps.full.outcome == 'success'" in _step("Record this full upload")
+    assert "steps.record.outcome == 'success'" in _step("Keep the record for the next run")
+    assert "--junitxml test-results/junit.xml" in WORKFLOW.read_text()
