@@ -174,8 +174,9 @@ SINCE_SLACK = 2
 #   9.9 s behind when shown, in five restore runs in real Chrome on 25 Dec 2026 (site PR 334's check, the Acorn
 #   0x0044a48664b0485c: shown at 20:05:43.3 with 20:05:35 in the first), and 4.1-6.7 s in the Aug-Sep 2026
 #   measurements; with whole-second clocks the step back is up to about 11 s. HLS then drifts further behind (10.2 to
-#   12.0 s 25-30 s later; site PR 336 says "about 7 to 12 s"), but each of its readings still moves on, so that is no
-#   step back. A live edge more than about 14 s behind at the switch would fail a correct page;
+#   12.0 s 25-30 s later), but each of its readings still moves on, so that is no step back. (Opened by the page's
+#   rewind instead, HLS ran about 4 s behind; a fall-back after a loss is the path that matters here.) A live edge
+#   more than about 14 s behind at the switch would fail a correct page;
 # - run 51647102565 replayed video 38 s old (19:01:02 after 19:01:40), then stayed on it.
 # OCR: 103 pairs of live readings in the shared jobs of the last 120 e2e runs had 4 misreads (2 %), each a single
 # reading (a digit dropped or changed: 06:51:48 read as 06:51:44); never two running, which a finding needs.
