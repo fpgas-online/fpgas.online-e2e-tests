@@ -382,7 +382,7 @@ class StopJudge:
         return ""
 
 
-# At a Reset the gateway's power-off line draws the box at once (0.4 s after the cut in runs 51671988792 and
+# At a Reset the gateway's power-off line draws the box at once (within about 0.4 s of the cut in runs 51671988792 and
 # 51675285474). A page that only sees the frames stop draws it 5.1-5.4 s after the picture stops (simulated losses in
 # site PR 334's check in real Chrome, 24 Dec 2026 UTC: 3 s without a new frame, then up to two 1 s checks). The box is
 # looked for every quarter second or so while the gateway's lines are awaited. box_verdict measures from the start of
