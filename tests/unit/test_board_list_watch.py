@@ -130,6 +130,18 @@ def test_a_listing_two_rounds_ahead_of_the_registry_fails():
     assert not ok and f"while the registry, read after this read ended, said {samples[before].said()}" in detail
 
 
+def test_an_unreadable_registry_read_between_a_listing_and_the_reoffer_fails():
+    """Review of PR 116: a listing two rounds ahead, with the registry read between unreadable, is not known to be
+    one round ahead, so it fails rather than passing on the missing read."""
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    listings = following(samples)
+    _, before = round_before_the_reoffer(samples, listings)
+    listings[before - 1] = dataclasses.replace(listings[before - 1], listed=True)
+    samples[before] = dataclasses.replace(samples[before], offered=None, condition=None, error="URLError: timed out")
+    ok, detail = registrywatch.listed_verdict(listings, samples, cut)
+    assert not ok and "so whether the list was ahead of it then is not known" in detail
+
+
 def test_a_registry_that_drops_the_board_after_its_reoffer_is_not_judged_here():
     """offered_verdict judges only the first re-offer, and so does the list's claim."""
     samples, cut = filled(RESET_309), the_cut(RESET_309)

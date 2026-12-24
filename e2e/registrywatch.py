@@ -201,14 +201,15 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
     """From the board list's first read after the cut that leaves the board out until the registry offers it again, no
     read of the list offers it (e2e-tests issue 108; site issue 331). That first read must begin within FLIP of the off
     line's second, as the registry's must. A read that lists the board again passes when the registry's re-offer (its
-    first read that offers it after its own first "offered False" after the cut) began before the list's read ended,
-    or is the next registry read after it: no registry read begun between the two says offered False. The board's
-    new check may pass between the registry's read and the list's of one round (review of PR 116), so a listing one
-    round ahead of the registry is no fault; a listing at the new boot's first beat (site issue 331) is followed by
-    registry reads that still say offered False, so it fails. Both times are this runner's own, so the gateway's
-    clock does not matter. Registry reads after its re-offer are not judged here, as offered_verdict does not judge
-    them. An unreadable read in the window fails. Every change of the list is printed, with the longest gap between
-    two registry reads, which a list read widens. An offer shorter than one read apart is not seen."""
+    first read that offers it after its own first "offered False" after the cut) began before the list's read ended, or
+    is the next registry read after it: no registry read begun between the two says offered False. The board's new check
+    may pass between the registry's read and the list's of one round (review of PR 116), so a listing one round ahead of
+    the registry is no fault; a listing at the new boot's first beat (site issue 331) is followed by registry reads that
+    still say offered False, so it fails. Both times are this runner's own, so the gateway's clock does not matter.
+    Registry reads after its re-offer are not judged here, as offered_verdict does not judge them. An unreadable read in
+    the window fails, of the list or of the registry between a listing and the re-offer. Every change of the list is
+    printed, with the longest gap between two registry reads, which a list read widens. An offer shorter than one read
+    apart is not seen."""
     head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
     if not listings or any(x.at is None or x.done is None for x in listings):
         return False, f"{head}: a read of the board list has no time, so the window cannot be placed"
@@ -243,6 +244,11 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
             return False, f"{head}: {x.said()}, so whether the board was listed then is not known{changes}"
         if not x.listed:
             continue
+        unknown = None if reoffer is None else next(
+            (s for s in samples if s.error and s.at is not None and x.done < s.at < reoffer.at), None)
+        if unknown is not None:
+            return False, (f"{head}: {x.said()}, then the registry read {unknown.said()}, before its re-offer, so "
+                           f"whether the list was ahead of it then is not known{changes}")
         between = None if reoffer is None else next(
             (s for s in timed if x.done < s.at < reoffer.at and s.offered is False), None)
         if reoffer is not None and between is None:
