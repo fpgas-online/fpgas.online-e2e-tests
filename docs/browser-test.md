@@ -177,9 +177,11 @@ Run the suite only by hand against a site you may test: it uses the live boards 
   - that the state line gives the same cut and on times as the gateway, to the second;
   - that the camera stops sending, so the power really went, and then comes back;
   - that the status log reports the Pi's ssh server back with the Pi's own line, `piview: ssh-up`. A site whose pages
-    are older than those in `PAGE_STATE_SITES`, ps1 today, may still write "ssh server started.", and there that counts
+    are older than those in `PAGE_STATE_SITES`, ps1 today, may still write "ssh server started.", and there only that
+    counts: a `piview: ssh-up` line there fails at once, so that the site is added to `PAGE_STATE_SITES`
     (fpgas.online-e2e-tests issue 93);
-  - that the terminal works again, and the Pi's uptime is less than the time since the press, so it really restarted;
+  - that the terminal works again, and the Pi's uptime is less than the time since the press, so it really restarted
+    after it;
   - that the site's registry called the board only operational or checking throughout, never attention or missing.
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power

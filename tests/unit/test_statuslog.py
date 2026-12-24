@@ -212,3 +212,18 @@ def test_the_reset_journey_chooses_the_wording_by_site():
     assert "older_site=pages_are_older(page.url)" in inspect.getsource(journeys._reset_and_boot)
     assert not journeys.pages_are_older(SITES["welland"] + "/fpgas/pi-sw2-p44/")
     assert journeys.pages_are_older(SITES["ps1"] + "/fpgas/pi9/")
+
+
+@pytest.mark.parametrize(
+    ("uptime", "elapsed", "booted"),
+    [
+        (33.5, 81.5, True),  # run 51589942593 (24 Dec 2026): "uptime 33.5s (was 2670.5s), 81.5s since the click"
+        (250.8, 297.5, True),  # run 51582748739: "uptime 250.8s (was 43872.0s), 297.5s since the click"
+        (2670.5, 81.5, False),  # the uptime before the press: no restart
+        (81.5, 81.5, False),
+        (100.0, 81.5, False),  # up to 30 s over passed before 25 Dec 2026
+    ],
+)
+def test_the_pi_booted_since_the_press_only_when_its_uptime_is_less(uptime, elapsed, booted):
+    assert journeys.booted_since_the_press(uptime, elapsed) is booted
+    assert "booted_since_the_press(after, elapsed)" in inspect.getsource(journeys._reset_and_boot)
