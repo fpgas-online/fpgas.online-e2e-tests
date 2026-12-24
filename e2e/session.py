@@ -51,11 +51,13 @@ def board_recording(video: str, tracing: str, disruptive: bool, folder: Path) ->
     """The recording of one board page: its video whenever the run records video, its trace only in a disruptive
     test (issue 104).
 
-    A board page's trace holds every HLS segment its player fetched, about 270 MB for a Reset (run 51633775863),
-    against about 8.5 MB of video. The trace is what explains a Reset or a load, the two things only a disruptive
-    test does; a failure of any other test is read from its video, screenshot and evidence lines. GitHub may count
-    this public repository's artefact storage against the organisation's allowance (unconfirmed), so the trace
-    is not kept where it is not needed.
+    A trace stores every response the page fetched, video segments included: the index page's trace in run
+    51633775863 was 270 MB against 8.5 MB of video. A board page's own trace has not been measured yet; its HLS
+    player fetches segments whenever it is shown (as it is when the low-latency view fails), so it can be as large.
+    The trace is what explains a Reset or a load, the two things only a disruptive test does; a failure of any
+    other test is read from its video, screenshot and evidence lines. GitHub may count this public repository's
+    artefact storage against the organisation's allowance (unconfirmed), so the trace is not kept where it is not
+    needed.
     """
     return Recording(video=video, tracing=tracing if disruptive else "off", folder=folder)
 
