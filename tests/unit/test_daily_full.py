@@ -320,3 +320,16 @@ def test_a_new_workflow_does_not_fire_before_its_first_48_hours():
     young = datetime(2026, 12, 29, tzinfo=UTC)
     assert run_alarm.daily_untested_alarm([], jobs_of([]), NOW, young).firing is None
     assert run_alarm.daily_untested_alarm([], jobs_of([]), NOW, None).firing is None
+
+
+def test_the_daily_run_uploads_in_full_and_keeps_it_three_days():
+    """Issue 104: as e2e.yml's full upload; a full run is never cut to screenshots (issue 40)."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).parents[2] / ".github/workflows/daily-full.yml").read_text()
+    upload = re.search(r"- name: Upload artefacts\n((?:\s{8,}[^\n]*\n)+)", text).group(1)
+    assert re.search(r"^\s+if: failure\(\) \|\| cancelled\(\)$", upload, re.MULTILINE)
+    assert "path: test-results/\n" in upload
+    assert re.search(r"retention-days: (\d+)", upload).group(1) == "3"
+    assert "fingerprint" not in text.replace("fingerprinted", "")

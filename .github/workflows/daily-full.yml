@@ -112,9 +112,12 @@ jobs:
         if: ${{ steps.suite.outputs.tested == 'false' }}
         run: echo "A visitor on every board of e2e/daily_boards.toml, or a deploy that began; see the suite step."
       - name: Upload artefacts
+        # Always in full: a full run is never fingerprinted (e2e.yml's screenshots-only upload is for the scheduled
+        # short run, issue 40).
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: daily-welland-${{ github.run_id }}
           path: test-results/
-          retention-days: 7
+          # 3 days, as e2e.yml's (issue 104): a failure is read within a day, and the summary and log stay.
+          retention-days: 3
