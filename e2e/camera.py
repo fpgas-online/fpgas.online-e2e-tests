@@ -254,9 +254,11 @@ class ClockOrder:
             if 0 <= step <= (item.at - candidate.at).total_seconds() + 5:
                 self.newest, self.behind = item, []
                 return
-            if self.newest is None and seconds_after(candidate.clock, item.clock) > BACKWARDS:
-                # Old video straight after the first clock (review of PR 110): two readings running far behind the
-                # unconfirmed first clock, which confirm each other, are a finding; one is not.
+            if (self.newest is None and item.player != candidate.player
+                    and seconds_after(candidate.clock, item.clock) > BACKWARDS):
+                # Old video straight after the first clock, on another player (review of PR 110): two readings
+                # running far behind the unconfirmed first clock, which confirm each other, are a finding; one is
+                # not. One player's frozen frame read once ahead and then right is not a replay.
                 self.candidate = candidate
                 before = self.behind[-1] if self.behind else None
                 self.behind = [item]

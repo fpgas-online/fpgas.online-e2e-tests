@@ -763,3 +763,11 @@ def test_one_reading_far_behind_the_first_clock_is_not_a_finding():
                       ("19:02:01.0", "19:01:49")]:
         order.add(Reading(_at(at), clock, "WHEP", 0.01))
     assert order.verdict()[0], order.verdict()[1]
+
+
+def test_one_players_frozen_frame_read_once_ahead_then_right_is_not_a_replay():
+    """Review of PR 110, case G: the first clock misread 18 s ahead, then the same frozen frame read right twice."""
+    order = ClockOrder()
+    for at, clock in [("19:02:03.0", "19:01:58"), ("19:02:06.0", "19:01:40"), ("19:02:09.0", "19:01:40")]:
+        order.add(Reading(_at(at), clock, "WHEP", 0.0))
+    assert order.verdict()[0], order.verdict()[1]

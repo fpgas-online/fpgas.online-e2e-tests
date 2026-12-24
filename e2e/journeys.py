@@ -501,9 +501,10 @@ def _reset_and_boot(
     require_may_disrupt(session)
     # The page draws its camera-lost box only over a low-latency view that had a picture (site PR 334, `lose`).
     try:
-        whep_before = player_name(camera.video_selector()) == "WHEP"
-    except CameraNotShown:  # no picture shown before the press: no box to expect
-        whep_before = False
+        shown_before = player_name(camera.video_selector())
+    except CameraNotShown as exc:  # no picture shown before the press: no box to expect
+        shown_before = f"none ({exc})"
+    whep_before = shown_before == "WHEP"
     baseline = status.text()
     clicked_at = time.monotonic()
     click_and_confirm(page, f"#reset{board.port}")
@@ -522,7 +523,8 @@ def _reset_and_boot(
                        detail=detail)
     elif cut is not None and site_of(page.url) in NO_PICTURE_SITES:
         evidence.claim("the camera-lost box is not expected: the low-latency view showed no picture before the press, "
-                       "and the page draws the box only over one that did", True)
+                       "and the page draws the box only over one that did", True,
+                       detail=f"shown before the press: {shown_before}")
 
     # Every clock the page shows from here until the picture is back, across both players (issue 104).
     order = ClockOrder()
