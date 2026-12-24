@@ -171,10 +171,10 @@ SINCE_SLACK = 2
 # A clock this much older than one already shown and confirmed, in two readings running, is old video shown as live.
 # Between them lie what a correct page can show and what site issue 333 showed:
 # - a correct page may fall back from the low-latency view (within 1 s of the camera) to HLS at its live edge: 8.3 s
-#   behind in real Chrome on 25 Dec 2026 (site PR 334's check, the Acorn 0x0044a48664b0485c: shown at 20:05:43.3 with 20:05:35), and
-#   4.1-6.7 s in the Aug-Sep 2026 measurements; with whole-second clocks the step back is up to about 10 s. HLS then
-#   drifts further behind (10.9 s 30 s later), but each of its readings still moves on, so that is no step back. A live
-#   edge more than about 14 s behind would fail a correct page;
+#   behind in real Chrome on 25 Dec 2026 (site PR 334's check, the Acorn 0x0044a48664b0485c: shown at 20:05:43.3
+#   with 20:05:35), and 4.1-6.7 s in the Aug-Sep 2026 measurements; with whole-second clocks the step back is up to
+#   about 10 s. HLS then drifts further behind (10.9 s 30 s later), but each of its readings still moves on, so that
+#   is no step back. A live edge more than about 14 s behind would fail a correct page;
 # - run 51647102565 replayed video 38 s old (19:01:02 after 19:01:40), then stayed on it.
 # OCR: 103 pairs of live readings in the shared jobs of the last 120 e2e runs had 4 misreads (2 %), each a single
 # reading (a digit dropped or changed: 06:51:48 read as 06:51:44); never two running, which a finding needs.
