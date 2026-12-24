@@ -148,15 +148,17 @@ POWER_ON_FAILED = re.compile(
 )
 POWER_ON_FAILED_FROM = f"{POE} src/snmp_switch/views.py:441-442"
 
-# How long a Reset holds the power off, by the gateway's own times: SNMP_SWITCH_ON_AFTER_OFF, 10 s at welland
-# (fpgas.online-infra ansible/roles/site/defaults/main.yml:44; poe's own default, src/snmp_switch/policy.py:53).
-# The off is timed from the switch's answer to it and the on line's time is the switch's answer to the on, both cut
-# to the second (clock()), so a 10 s off reads 10 s or more; 9 s leaves one second for the two cuts and nothing more:
-# an on that comes early (the old immediate on read 0 s) fails. Above 10 s, the on waits for the port's lock and
-# takes up to ON_ATTEMPTS (3) tries ON_RETRY_SECONDS (1 s) apart (poe src/snmp_switch/views.py:43-44), and the switch
-# poller, which finishes an on the Reset's own thread did not, polls every 2 s (SWITCH_POLL_SECONDS, poe
-# src/snmp_switch/management/commands/switch_poller.py:12): 20 s is ten seconds for all of that. A board whose power
-# stays off longer than that is off for twice what a visitor is told ("comes back on by itself in a few seconds").
+# How long a Reset holds the power off, by the gateway's own times: SNMP_SWITCH_ON_AFTER_OFF, poe's default of 10 s
+# (src/snmp_switch/policy.py:53), which welland does not change (fpgas.online-infra ansible/roles/site/defaults/
+# main.yml:44 states the 10 s in a comment and sets nothing). The off is timed from the switch's answer to it and the
+# Reset's thread sends the on only at that time plus 10 s; both lines' times are the same clock cut to the second
+# (clock()), so a Reset's own on reads 10 s or more. The band's floor is 9 s, one below that: an on that comes early
+# (the old immediate on read 0 s) fails. Above 10 s, the on waits for the port's lock and takes up to ON_ATTEMPTS (3)
+# tries ON_RETRY_SECONDS (1 s) apart (poe src/snmp_switch/views.py:43-44): 20 s is ten seconds for that.
+# The switch poller's on is not inside the band, by design: the poller acts only FINISH_AFTER (15 s) past the due time
+# (poe src/snmp_switch/owed.py:44, checked at 276 and 282), so its on reads 25 s or more. Its line ends the Reset (the
+# log check passes, and says it was the poller's), and the off-time check fails: the Reset's own on did not come, and
+# the board was off for more than twice what a visitor is told ("comes back on by itself in a few seconds").
 OFF_SECONDS = (9, 20)
 
 

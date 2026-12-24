@@ -26,6 +26,7 @@ from e2e.quote import quoted
 from e2e.registrywatch import RegistryWatch
 from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
+from e2e.sites import PAGE_STATE_SITES, SITES
 from e2e.sshbanner import parse_instructions
 from e2e.sshclient import SshFailed, SshNoBannerPassword, SshUnreachable, log_in_with_the_printed_command
 
@@ -177,6 +178,12 @@ def terminal_reaches_the_board(session: BoardSession, evidence: EvidenceLog, tim
     evidence.ground_truth("the Pi answers a second command", shown, detail=detail)
 
 
+def site_of(url: str) -> str:
+    """The name e2e.sites gives the site `url` is on, or its host when it is none of them."""
+    host = urlsplit(url).netloc
+    return next((name for name, base in SITES.items() if urlsplit(base).netloc == host), host)
+
+
 def state_line_says_ready(session: BoardSession, evidence: EvidenceLog) -> None:
     """The line under the title says the board passed its boot check and is running: the line the site writes for an
     offered board whose check passed, and the only one (e2e.pagestate, issue 91). Any other line the page can give
@@ -184,6 +191,16 @@ def state_line_says_ready(session: BoardSession, evidence: EvidenceLog) -> None:
     site was read for fails with the place each wording was taken from."""
     line = session.page.locator(pagestate.STATE_LINE)
     count = line.count()
+    site = site_of(session.page.url)
+    if site not in PAGE_STATE_SITES:
+        # an older board page (e2e.sites.PAGE_STATE_SITES): nothing to read, unless it now has the line
+        evidence.claim(
+            f"{site}'s board page has no state line, as e2e.sites.PAGE_STATE_SITES says",
+            count == 0,
+            detail=f"{count} elements {pagestate.STATE_LINE}: add {site} to PAGE_STATE_SITES" if count else
+            "the state line and the heartbeat are not checked there",
+        )
+        return
     if count != 1:
         evidence.claim(
             "the board page has its state line",
@@ -207,6 +224,8 @@ def status_log_stays_connected(session: BoardSession, evidence: EvidenceLog) -> 
     given up on it, counted from when the socket opened. Run last, the wait is what the test's other steps did not
     already spend: about 25 s less their time, and at most 37 s.
     """
+    if site_of(session.page.url) not in PAGE_STATE_SITES:
+        return  # an older board page (e2e.sites.PAGE_STATE_SITES); state_line_says_ready said so
     frames = session.frames
     opened = frames.opened_at()
     if opened is None:

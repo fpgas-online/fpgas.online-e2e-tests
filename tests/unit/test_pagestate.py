@@ -96,6 +96,12 @@ def test_a_step_in_the_live_sites_wording_is_read():
     assert reading.times == {"cut": "00:07:27", "on": "00:07:37", "heard": "00:08:29"}
 
 
+def test_a_wording_with_more_around_it_is_unknown():
+    line = state_lines(RESET_309, "A")[0]
+    for text in ("Note: " + line, line + " Updated.", "x" + state_lines(RESET_309, "A")[2]):
+        assert pagestate.read_state_line(text).kind == "unknown"
+
+
 @pytest.mark.parametrize("text, kind", [
     # each as the code at 4b19559 builds it (dcws.js:430-431, 359-363, 372-373, 288 with 456)
     ("Offline: its Raspberry Pi was last heard from at 01:02:03 UTC. This line says when it is ready again.",
@@ -138,12 +144,15 @@ def test_an_on_line_that_does_not_say_who_switched_it_on_ends_no_cycle():
     assert "set power on at 20:09:26 UTC" in why and "views.py:438" in why
 
 
-def test_the_switch_pollers_on_also_ends_a_reset():
+def test_the_switch_pollers_on_ends_a_reset_and_fails_the_off_time_by_design():
+    # the poller acts FINISH_AFTER (15 s) past the due time (poe owed.py:44): its on comes 25 s or more after the off
     text = log_text(RESET_309, "A").replace(
         "set power on at 00:07:37 UTC, by the Reset",
-        "set power on at 00:07:39 UTC, by the switch poller: the power cycle's own on did not come")
+        "set power on at 00:07:53 UTC, by the switch poller: the power cycle's own on did not come")
     cycle, _ = pagestate.power_cycle(text)
-    assert cycle.by.startswith("the switch poller") and cycle.off_seconds == 12
+    assert cycle.by.startswith("the switch poller") and cycle.off_seconds == 26
+    ok, detail = pagestate.off_time_verdict(cycle)
+    assert not ok and "26 s off" in detail and "by the switch poller" in detail
 
 
 def test_an_on_the_switch_did_not_confirm_is_no_cycle():
@@ -338,6 +347,12 @@ def test_the_machine_is_found_by_its_hostname_and_then_followed_by_its_serial():
     assert registrywatch.read_row(both, SERIAL, 1.0).condition == "checking"
 
 
+def test_two_rows_with_one_serial_are_no_reading():
+    row = json.loads(registry_document(recorded_rows(RESET_309)[0]))["machines"][0]
+    sample = registrywatch.read_row(json.dumps({"machines": [row, row]}), SERIAL, 1.0)
+    assert sample.error == f"2 rows for serial {SERIAL}" and not registrywatch.verdict([sample])[0]
+
+
 def test_the_watch_reads_until_stopped(monkeypatch):
     rows = recorded_rows(RESET_309)
     texts = iter([registry_document(rows[0])] + [registry_document(r) for r in rows])
@@ -366,3 +381,80 @@ def test_a_watch_that_cannot_find_the_machine_does_not_start():
                                         fetch=lambda url: registry_document(recorded_rows(RESET_309)[0]))
     with pytest.raises(ValueError, match="no one machine at pi-sw2-p45"):
         watch.start()
+
+
+# -- the frame recorder and the sites it runs at --------------------------------------------------------------------
+
+
+class FakeSocket:
+    def __init__(self, url):
+        self.url = url
+        self.handlers = {}
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def emit(self, event, payload=None):
+        self.handlers[event](payload if payload is not None else self)
+
+
+class FakePage:
+    def __init__(self, url="https://welland.fpgas.online/fpgas/pi-sw2-p44.html", lines=1):
+        self.url = url
+        self.handlers = {}
+        self.lines = lines
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def locator(self, selector):
+        assert selector == pagestate.STATE_LINE
+        page = self
+
+        class Located:
+            def count(self):
+                return page.lines
+
+        return Located()
+
+
+def test_socket_frames_keep_only_the_status_sockets_opens_closes_and_heartbeats():
+    # the frames as 309's page A sent and got them, with the terminal's socket and a log line besides
+    ticks = iter(range(100))
+    page, recorder = FakePage(), pagestate.SocketFrames(clock=lambda: float(next(ticks)))
+    recorder.attach(page)
+    terminal = FakeSocket("wss://welland.fpgas.online/wssh/ws?id=1")
+    status = FakeSocket("wss://welland.fpgas.online/ws/pistat/pi-sw2-p44/")
+    page.handlers["websocket"](terminal)
+    page.handlers["websocket"](status)
+    assert terminal.handlers == {}
+    status.emit("framesent", '{"heartbeat":1}')
+    status.emit("framereceived", '{"message": "snmp: set power on at 00:07:37 UTC, by the Reset"}')
+    status.emit("framereceived", b"\x00binary")
+    status.emit("framereceived", '{"heartbeat": 1}')
+    status.emit("close")
+    assert [(f.what, f.payload) for f in recorder.frames] == [
+        ("open", ""), ("sent", '{"heartbeat":1}'), ("answered", '{"heartbeat": 1}'), ("close", "")]
+    assert recorder.opened_at() == 0.0
+
+
+def test_the_page_state_is_checked_only_at_the_sites_it_was_read_from():
+    from e2e import journeys
+    from e2e.evidence import EvidenceLog
+
+    assert journeys.site_of("https://welland.fpgas.online/fpgas/x.html") == "welland"
+    assert journeys.site_of("https://ps1.fpgas.online/fpgas/x.html") == "ps1"
+    assert "ps1" not in journeys.PAGE_STATE_SITES and "welland" in journeys.PAGE_STATE_SITES
+
+    class Session:
+        def __init__(self, page):
+            self.page = page
+
+    older = EvidenceLog()
+    journeys.state_line_says_ready(Session(FakePage("https://ps1.fpgas.online/fpgas/pi3.html", lines=0)), older)
+    journeys.status_log_stays_connected(Session(FakePage("https://ps1.fpgas.online/fpgas/pi3.html", lines=0)), older)
+    assert [e.passed for e in older.entries] == [True]
+    newer = EvidenceLog()
+    journeys.state_line_says_ready(Session(FakePage("https://ps1.fpgas.online/fpgas/pi3.html", lines=1)), newer)
+    assert [e.passed for e in newer.entries] == [False]
+    assert "add ps1 to PAGE_STATE_SITES" in newer.entries[0].detail
