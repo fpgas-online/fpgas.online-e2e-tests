@@ -100,9 +100,9 @@ a check that does not use GitHub's scheduler, are in
 ## The daily full run
 
 Once a day a third workflow, `daily-full.yml`, runs the whole suite at welland with the two tests the two-hourly run
-skips: the Reset, a power cut of about two minutes, and an Acorn load, `load.md`'s volatile load and never the flash
-(fpgas.online-e2e-tests issue 96). Nothing else on a schedule tests them: a site change of 12 Dec 2026 broke the Reset
-test, and nothing noticed until a run by hand on 24 Dec.
+skips: the Reset, which cuts the power for 9 to 20 s and leaves the board gone about two minutes, and an Acorn load,
+`load.md`'s volatile load and never the flash (fpgas.online-e2e-tests issue 96). Nothing else on a schedule tests
+them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed until a run by hand on 24 Dec.
 
 - **Which board.** The first idle one of the list in `e2e/daily_boards.toml`, by label: acorn-olive
   0x0054e48664b04854, then acorn-willow 0x0054b48664b04854. Only Acorn hosts at welland are on it: never a protected
@@ -139,7 +139,7 @@ A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issu
 | `ps1: not tested for 24 hours` | the same for ps1 | a run tests ps1 |
 | `no scheduled browser test has started for 24 hours` | the newest scheduled run is more than 24 hours old, or there is none | a scheduled run starts |
 | `daily full run: failed` | the newest daily run that tested a board failed, or a fault stopped it before the suite ran | a daily run passes |
-| `daily full run: not tested for 48 hours` | no daily run in 48 hours tested a board, whatever the cause: no run started, a hold, every board busy | a daily run tests a board |
+| `daily full run: not tested for 48 hours` | no daily run in 48 hours either tested a board or failed through a fault before it could (a failed plan, an unreadable hold, a startup failure), whatever the cause: no run started, a hold, every board busy | a daily run tests a board, or fails through such a fault before the suite, which `daily full run: failed` then reports |
 
 Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
 the other's issue. A run that broke before testing, with failed unit tests or a failed plan job, counts as a failure
@@ -209,7 +209,8 @@ Run the suite only by hand against a site you may test: it uses the live boards 
 
 ## What nothing tests
 
-The upload and the Reset below are tested once a day by the daily full run, above, and by nothing else.
+The upload and the Reset below are run by the daily full run, above, once a day when a listed board is idle and no
+deploy holds welland, and by nothing else.
 
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
   skipped unless `--disruptive` is given with named boards. The two-hourly workflow never passes it; the daily full
