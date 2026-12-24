@@ -133,15 +133,16 @@ An example of an open alarm is
   fpgas.online-e2e-tests carries an address outside the documentation ranges
   ([fpgas.online-e2e-tests issue 79](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/79)).
 - **Pictures only of failures.** Screenshots, videos and traces are kept only for a test that failed, and are uploaded
-  only when the job failed or was cancelled. They are kept 7 days, and everything an audit uploads 14
+  only when the job failed or was cancelled. They are kept 3 days, and everything an audit uploads 14
   ([fpgas.online-e2e-tests issue 83](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/83)). A run that
-  passes uploads nothing. Each board page is recorded as well as the page that picks the board, in its own video and
-  trace, beside its screenshot: the board page is opened in a browser context of its own, which the test's recording
-  options did not cover before
-  (fpgas.online-e2e-tests issue 104).
+  passes uploads nothing. Each board page is recorded as well as the page that picks the board, beside its
+  screenshot: its own video, and in a disruptive test (the Reset, the load) its trace too. A trace holds every
+  video segment the page fetched, about 270 MB for a Reset against about 8.5 MB of video, so it is kept only where
+  it explains what a failure did (fpgas.online-e2e-tests issue 104).
 - **Every camera reading of the Reset.** While the Reset test waits for the picture to stop, it prints each reading
   as it takes it: the time, the clock read, which player showed it (WHEP or HLS) and how much of the clock changed
-  since the reading before. Its result lists all of them, passed or failed
+  since the reading before from the same player (none for the first reading after the page changes player). Its
+  result lists all of them, passed or failed
   (fpgas.online-e2e-tests issue 104).
 
 ## Who is told
