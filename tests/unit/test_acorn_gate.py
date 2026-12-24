@@ -130,7 +130,7 @@ class _LoaderStarted(Exception):
 
 
 class _GateTerminal:
-    """Answers LIST and ABSENT as a card off the bus does, and `echo $?` as given; refuses to start the loader."""
+    """Answers LIST and ABSENT as a card off the bus does, and the exit status as given; refuses to start the loader."""
 
     def __init__(self, statuses):
         self.statuses = list(statuses)
@@ -159,8 +159,8 @@ def test_a_stop_on_an_unreadable_exit_status_says_what_each_reading_showed():
     assert terminal.typed == [acorn.LIST, acorn.ABSENT]  # the loader was not started
     said = str(stopped.value)
     assert "the loader was not started" in said
-    assert f"`echo $?` after `{acorn.LIST}`: {OCR_Q_FOR_0}" in said
-    assert f"`echo $?` after `{acorn.ABSENT}`: {OCR_Q_FOR_0}" in said
+    assert f"exit status after `{acorn.LIST}`: {OCR_Q_FOR_0}" in said
+    assert f"exit status after `{acorn.ABSENT}`: {OCR_Q_FOR_0}" in said
 
 
 def test_what_passes_the_gate_is_unchanged_and_its_readings_are_recorded():
@@ -174,7 +174,7 @@ def test_what_passes_the_gate_is_unchanged_and_its_readings_are_recorded():
 
     gate = evidence.entries[-1]
     assert gate.description == "the card is off the PCIe bus before the load" and gate.passed
-    assert f"`echo $?` after `{acorn.ABSENT}`: {seen}" in gate.detail
+    assert f"exit status after `{acorn.ABSENT}`: {seen}" in gate.detail
 
 
 @pytest.mark.parametrize("statuses", [[(None, OCR_Q_FOR_0), (0, "x")], [(0, "x"), (None, OCR_Q_FOR_0)],

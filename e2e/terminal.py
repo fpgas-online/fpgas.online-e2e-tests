@@ -541,6 +541,38 @@ class TerminalOutput:
         return (not missing), detail
 
 
+# How a command's exit status is asked for and read (issue 98). A bare `echo $?` answers with one character, and
+# TerminalOutput.shows allows OCR a misread only through ocr.looks_like, a likeness that a one-character answer
+# cannot have: run 51589942593 read `0` in the websocket and the clipboard and `Q` on the screen, and stopped an
+# Acorn load. So the answer is a word that says the outcome, long enough for OCR's likeness, and every reading must
+# still show it. The status is kept in a variable first, as `$?` changes with the next command; the echo is split by
+# quotes, as acorn.ABSENT's and LEAVE_COMMAND's are, so the command's own echo never carries either word.
+EXIT_OK = "exit-status-ok"
+EXIT_FAILED = "exit-status-failed-"  # and the status number
+STATUS_COMMAND = (
+    "e2e_status=$?; case $e2e_status in 0) echo exit-''status-ok;; *) echo exit-''status-failed-$e2e_status;; esac"
+)
+# A failure's number never starts with 0, so the parser alone never reads a failure word as 0.
+_STATUS_LINE = re.compile(r"^[ \t]*(exit-status-(?:ok|failed-([1-9]\d*)))[ \t]*$", re.MULTILINE)
+
+
+def read_exit_status(out: TerminalOutput) -> tuple[int | None, str]:
+    """The status STATUS_COMMAND printed: 0 for EXIT_OK, N for EXIT_FAILED + N, or None, with what was seen.
+
+    The websocket reading must hold exactly one such line, a whole line, and that same line must show in every
+    reading (TerminalOutput.shows: exact in the websocket and the clipboard, OCR allowed its likeness). A bare
+    number, two answers, or an answer missing from any reading is None.
+    """
+    found = _STATUS_LINE.findall(out.text)
+    if len(found) != 1:
+        return None, f"expected one {EXIT_OK!r} or {EXIT_FAILED}N line, found {len(found)} in {quoted(out.text)}"
+    token, number = found[0]
+    shown, detail = out.shows(token)
+    if not shown:
+        return None, detail
+    return (0 if token == EXIT_OK else int(number)), detail
+
+
 class Leaving(NamedTuple):
     """What leaving a terminal did: closed, whether this login's window is certainly gone, and what was seen.
 
@@ -1062,20 +1094,11 @@ class WebTerminal:
         return not text or any(c.startswith(text) or text.startswith(c) for c in self._typed)
 
     def exit_status(self) -> tuple[int | None, str]:
-        """Ask the shell what the last command returned, the way the site's own demos do.
+        """Ask the shell what the last command returned, and read its answer in every reading (read_exit_status).
 
-        Read like everything else: the number has to be on screen too, not
-        only in the WebSocket bytes. None when no status could be read, with
-        the detail saying what was seen instead.
+        None when no status could be read, with the detail saying what was seen instead.
         """
-        out = self.run("echo $?")
-        # A whole line that is a number: the first integer anywhere would take
-        # a "0" from a tmux status repaint and call a failed command a success.
-        match = re.search(r"^\s*(-?\d+)\s*$", out.text, re.MULTILINE)
-        if match is None:
-            return None, f"could not read an exit status from {quoted(out.text)}"
-        shown, detail = out.shows(match.group(1))
-        return (int(match.group(1)) if shown else None), detail
+        return read_exit_status(self.run(STATUS_COMMAND))
 
     # -- the two screen-side readings --
 

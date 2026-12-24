@@ -5,7 +5,15 @@ import pytest
 from e2e import acorn, docpins
 from e2e.evidence import EvidenceLog
 from e2e.journeys import DisruptionRefused
-from e2e.terminal import TerminalBusy, TerminalOutput, strip_prompt_and_echo
+from e2e.terminal import (
+    EXIT_FAILED,
+    EXIT_OK,
+    STATUS_COMMAND,
+    TerminalBusy,
+    TerminalOutput,
+    read_exit_status,
+    strip_prompt_and_echo,
+)
 from tests.unit.test_acorn_decisions import (
     CLE101,
     CLE215P,
@@ -31,7 +39,7 @@ NOT_CONFIGURED = (
     "empty\nLoad SRAM: [==================================================] 100.00%\nDone\n"
     "Shift IR 01\nir: 1 isc_done 0 isc_ena 0 init 1 done 0\nstatus register : 0x401079fc"
 )
-ECHO = "echo $?"
+ECHO = STATUS_COMMAND  # how WebTerminal.exit_status asks (issue 98)
 PROMPT = "\x1b[32mpi@acorn-sycamore\x1b[0m:~ $ "
 
 
@@ -90,9 +98,8 @@ class FakeTerminal:
 
     def exit_status(self):
         status = self.statuses.get(self.last, 0)
-        self.replies[ECHO] = str(status)
-        out = self.run(ECHO)
-        return status, f"{status} seen in all three readings ({out.text!r})"
+        self.replies[ECHO] = EXIT_OK if status == 0 else f"{EXIT_FAILED}{status}"
+        return read_exit_status(self.run(ECHO))
 
 
 class Recorder:
