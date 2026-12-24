@@ -116,3 +116,73 @@ def test_the_echo_of_the_positive_check_does_not_carry_its_token():
 
 def test_the_tokens_line_is_not_taken_for_an_echo_of_the_command():
     assert GONE.websocket == acorn.GONE_TOKEN
+
+
+# -- issue 98: the gate says why an exit status could not be read ---------------------------------------------------
+
+# Run 51589942593 (24 Dec 2026, acorn-olive 0x0054e48664b04854): the cleanup's `echo $?` in the same test, exactly as
+# WebTerminal.exit_status described it (TerminalOutput.shows). The gate's own two came back None with no reason shown.
+OCR_Q_FOR_0 = "'0' missing from: screen (ocr)\n  websocket: '0'\n  clipboard: '0'\n  screen:    'Q'"
+
+
+class _LoaderStarted(Exception):
+    pass
+
+
+class _GateTerminal:
+    """Answers LIST and ABSENT as a card off the bus does, and `echo $?` as given; refuses to start the loader."""
+
+    def __init__(self, statuses):
+        self.statuses = list(statuses)
+        self.typed = []
+
+    def run(self, command, timeout=None):
+        self.typed.append(command)
+        if command == acorn.LIST:
+            return plain(acorn.LIST, "")
+        if command == acorn.ABSENT:
+            return GONE
+        raise _LoaderStarted(command)
+
+    def exit_status(self):
+        return self.statuses.pop(0)
+
+
+def test_a_stop_on_an_unreadable_exit_status_says_what_each_reading_showed():
+    from e2e.evidence import EvidenceLog
+
+    terminal, evidence = _GateTerminal([(None, OCR_Q_FOR_0), (None, OCR_Q_FOR_0)]), EvidenceLog()
+
+    with pytest.raises(AssertionError) as stopped:
+        acorn._gated_load_and_rescan(terminal, evidence, "~/Uploads/x.bit", wait=lambda _s: None)
+
+    assert terminal.typed == [acorn.LIST, acorn.ABSENT]  # the loader was not started
+    said = str(stopped.value)
+    assert "the loader was not started" in said
+    assert f"`echo $?` after `{acorn.LIST}`: {OCR_Q_FOR_0}" in said
+    assert f"`echo $?` after `{acorn.ABSENT}`: {OCR_Q_FOR_0}" in said
+
+
+def test_what_passes_the_gate_is_unchanged_and_its_readings_are_recorded():
+    from e2e.evidence import EvidenceLog
+
+    seen = "'0' seen in all three readings"
+    terminal, evidence = _GateTerminal([(0, seen), (0, seen)]), EvidenceLog()
+
+    with pytest.raises(_LoaderStarted):
+        acorn._gated_load_and_rescan(terminal, evidence, "~/Uploads/x.bit", wait=lambda _s: None)
+
+    gate = evidence.entries[-1]
+    assert gate.description == "the card is off the PCIe bus before the load" and gate.passed
+    assert f"`echo $?` after `{acorn.ABSENT}`: {seen}" in gate.detail
+
+
+@pytest.mark.parametrize("statuses", [[(None, OCR_Q_FOR_0), (0, "x")], [(0, "x"), (None, OCR_Q_FOR_0)],
+                                      [(1, "'1' seen in all three readings"), (0, "x")]])
+def test_one_unreadable_or_failed_status_still_stops_the_loader(statuses):
+    from e2e.evidence import EvidenceLog
+
+    terminal = _GateTerminal(statuses)
+    with pytest.raises(AssertionError):
+        acorn._gated_load_and_rescan(terminal, EvidenceLog(), "~/Uploads/x.bit", wait=lambda _s: None)
+    assert terminal.typed == [acorn.LIST, acorn.ABSENT]

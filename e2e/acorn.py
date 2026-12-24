@@ -382,10 +382,13 @@ def _detach_load_rescan(terminal, evidence: EvidenceLog, path: str, may_disrupt,
 
 def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> None:
     listing = terminal.run(LIST)
-    listing_status, _ = terminal.exit_status()
+    listing_status, listing_read = terminal.exit_status()
     absent = terminal.run(ABSENT)
-    absent_status, _ = terminal.exit_status()
+    absent_status, absent_read = terminal.exit_status()
     gone, detail = detach_gate(listing, listing_status, absent, absent_status)
+    # What each `echo $?` showed in every reading, so that a stop on an unreadable status says why (issue 98). Only
+    # the words: what passes and what stops is detach_gate's alone.
+    detail += f"; `echo $?` after `{LIST}`: {listing_read}; `echo $?` after `{ABSENT}`: {absent_read}"
     evidence.ground_truth(
         "the card is off the PCIe bus before the load",
         gone,
