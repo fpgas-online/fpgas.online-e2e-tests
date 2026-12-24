@@ -729,3 +729,19 @@ def test_a_frozen_frame_misread_past_the_cut_is_no_stop_so_the_check_fails_not_p
     within = [(f"19:01:5{i}.0", "19:01:43", "WHEP", 0.0 if i else None) for i in range(5)]
     judge = StopJudge(5, CUT)
     assert [judge.feed(item) for item in _readings(within)][-1].startswith("clock stuck at '19:01:43'")
+
+
+def test_a_fall_back_to_the_slower_view_is_not_old_video_but_the_replay_of_issue_333_is():
+    """BACKWARDS lies between HLS's lag behind the low-latency view (up to about 8 s) and the 38 s replay."""
+    order = ClockOrder()
+    for at, clock, player in [("19:00:00.0", "19:00:00", "WHEP"), ("19:00:03.0", "19:00:03", "WHEP"),
+                              ("19:00:06.0", "18:59:58", "HLS"), ("19:00:09.0", "19:00:01", "HLS"),
+                              ("19:00:12.0", "19:00:04", "HLS")]:
+        order.add(Reading(_at(at), clock, player, 0.01))
+    assert order.verdict()[0], order.verdict()[1]
+    order = ClockOrder()
+    for at, clock, player in [("19:01:52.0", "19:01:40", "WHEP"), ("19:01:55.0", "19:01:40", "WHEP"),
+                              ("19:02:07.0", "19:01:02", "HLS"), ("19:02:11.0", "19:01:06", "HLS")]:
+        order.add(Reading(_at(at), clock, player, 0.01))
+    ok, detail = order.verdict()
+    assert not ok and "38 s back in time" in detail

@@ -166,8 +166,18 @@ NO_PICTURE_WORDS = re.compile(
 # a camera that was still sending. A frozen frame misread by more than this, every reading alike, is not seen as a stop
 # on a page with no camera-lost box (review of PR 110): the check then fails, never passes.
 CUT_SLACK = 2
-# A clock this much older than one already shown is the picture going back in time, not OCR or a second boundary.
-BACKWARDS = 2
+# The box's "no picture since" may differ from the cut by this much: both clocks are whole seconds and agree to about
+# one.
+SINCE_SLACK = 2
+# A clock this much older than one already shown and confirmed, in two readings running, is old video shown as live.
+# Between them lie what a correct page can show and what site issue 333 showed:
+# - a correct page may fall back from the low-latency view (0.23-0.38 s behind the camera) to HLS (4.1-6.7 s behind:
+#   the fpgas.online-cam CI and the live pages, Aug-Sep 2026), each clock read to the whole second, so up to about 8 s
+#   back; no run so far has logged a normal HLS reading beside a low-latency one to measure it again;
+# - run 51647102565 replayed video 38 s old (19:01:02 after 19:01:40), then stayed on it.
+# OCR: 103 pairs of live readings in the shared jobs of the last 120 e2e runs had 4 misreads (2 %), each a single
+# reading (a digit dropped or changed: 06:51:48 read as 06:51:44); never two running, which a finding needs.
+BACKWARDS = 15
 # No camera frame carries a clock later than the moment it is read, give or take the two clocks' difference: a
 # reading further ahead than this is a misread, and is listed but never taken as the newest clock shown.
 AHEAD = 5
@@ -349,7 +359,7 @@ class StopJudge:
 def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: float = 5.0) -> tuple[bool, str]:
     """The page's camera-lost box at a Reset (site issue 333; NO_PICTURE_FROM): on within `within` seconds of the
     gateway's off second, in its words, with its "since" (the last new frame, by the browser's clock) within
-    BACKWARDS seconds of the cut, and its "power was cut at", when given, the gateway's own time. `seen` is when it
+    SINCE_SLACK seconds of the cut, and its "power was cut at", when given, the gateway's own time. `seen` is when it
     was first seen and its words."""
     if seen is None:
         return False, f"the page never showed its camera-lost box ({NO_PICTURE}) after the cut at {cut} UTC"
@@ -363,7 +373,7 @@ def box_verdict(seen: tuple[datetime.datetime, str] | None, cut: str, within: fl
     wrong = []
     if late > within + CUT_SLACK:
         wrong.append(f"on {late:.1f} s after the cut, against {within:.0f} s")
-    if abs(since) > BACKWARDS:
+    if abs(since) > SINCE_SLACK:
         wrong.append(f"its 'since' is {since:+d} s from the cut")
     if match["cut"] and match["cut"] != cut:
         wrong.append(f"it says the power was cut at {match['cut']}, the gateway at {cut}")
