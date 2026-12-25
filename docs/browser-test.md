@@ -64,16 +64,16 @@ observed", which the site's status page can tell apart from a board fault
 ## How often it runs
 
 The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests only if no scheduled
-run that tested started in the last 4 hours 30 minutes, and one scheduled run goes at a time, so two slots that start
-together cannot both test: a slot that starts while another scheduled run is under way waits, and GitHub cancels an
-older waiting one, which shows as cancelled in the run list and tested nothing. A run that does not test still ends as
-success in the run list; its job "When not due: nothing tested" runs and its summary says why, and a scheduled run's
-name says that it tests only when due ([fpgas.online-e2e-tests issue
-55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far fewer scheduled runs than that
-asks for, and until 25 Dec 2026 the schedule was every two hours with a 5-hour rule: with the drops, a run that started
-4 hours after the last test was turned away, and the gap between tests grew to nearly twice the rule (8 h 54 min on 24
-to 25 Dec 2026, UTC). More slots make such a start likelier soon after the window ends (fpgas.online-e2e-tests issue
-87).
+run that tested started in the last 4 hours 30 minutes; a run dispatched by hand always tests, and does not count for
+that rule. One scheduled run goes at a time, so two slots that start together cannot both test. A slot that starts while
+another scheduled run is under way waits. GitHub keeps one waiting run and cancels an older one, which shows as
+cancelled in the run list and tested nothing. A run that does not test still ends as success in the run list. Its job
+"When not due: nothing tested" runs, and its summary says why. A scheduled run's name says that it tests only when due
+([fpgas.online-e2e-tests issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far
+fewer scheduled runs than that asks for. Until 25 Dec 2026 the schedule was every two hours with a 5-hour rule, and with
+the drops a scheduled run that started 4 hours after the last scheduled run that tested was turned away. The gap between
+scheduled runs that tested then grew to nearly twice the rule: 8 h 54 min on 24 to 25 Dec 2026, UTC. More slots make a
+start soon after the window ends likelier (fpgas.online-e2e-tests issue 87).
 
 A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops a
 held site, and its job `When a deploy holds a site: not tested (<site>)` says why, where `<site>` is the site's name. A
@@ -105,8 +105,8 @@ a check that does not use GitHub's scheduler, are in
 
 ## The daily full run
 
-Once a day a third workflow, `daily-full.yml`, runs the whole suite at welland with the two tests the two-hourly run
-skips: the Reset, which cuts the power for 9 to 20 s and leaves the board gone about two minutes, and an Acorn load,
+Once a day a third workflow, `daily-full.yml`, runs the whole suite at welland with the two tests the scheduled `e2e`
+run skips: the Reset, which cuts the power for 9 to 20 s and leaves the board gone about two minutes, and an Acorn load,
 `load.md`'s volatile load and never the flash (fpgas.online-e2e-tests issue 96). Nothing else on a schedule tests
 them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed until a run by hand on 24 Dec.
 
@@ -122,7 +122,7 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   A skip for any other reason fails the day.
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
-- **Apart from the two-hourly run.** It is its own workflow, so its failure never turns an `e2e` run red, and the
+- **Apart from the scheduled `e2e` run.** It is its own workflow, so its failure never turns an `e2e` run red, and the
   site's `/management/` page and the `e2e` alarms below do not read it. It shares their lock on welland's boards, so it
   never runs beside a run by hand, an audit or the scheduled run there: one waits for the other. GitHub keeps one
   waiting run per lock, so a third queued meanwhile cancels the waiting one, in either workflow.
@@ -219,7 +219,7 @@ The upload and the Reset below are run by the daily full run, above, once a day 
 deploy holds welland, and by nothing else.
 
 - **Upload and load of a design.** `test_bitstream_upload.py` exists but carries the `disruptive` marker, so it is
-  skipped unless `--disruptive` is given with named boards. The two-hourly workflow never passes it; the daily full
+  skipped unless `--disruptive` is given with named boards. The scheduled `e2e` workflow never passes it; the daily full
   run does, on one board a day (above).
 - **The Reset button.** `test_power_cycle.py` is also marked `disruptive` and is skipped the same way, except in the
   daily full run. When it runs, it checks, in order:

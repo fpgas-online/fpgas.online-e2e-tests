@@ -51,7 +51,7 @@ from e2e.deploy_hold import SIMULATED, SIMULATED_UNREADABLE
 from e2e.site import SITES
 
 WORKFLOW = "e2e.yml"
-# GitHub starts this repository's two-hourly schedule far less often: of the 99
+# GitHub started this repository's then two-hourly schedule far less often: of the 99
 # gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82 were over 6 hours,
 # 18 over 12, 7 over 18 and 2 over 24 (25.3 h and 34.8 h). An alarm that is
 # nearly always open is noise, so the alarm is for a schedule that has died,

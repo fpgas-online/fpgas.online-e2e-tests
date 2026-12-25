@@ -231,8 +231,8 @@ says that the site was not tested because its hold could not be read, not that i
 an alarm that fires again reopens its old issue. ps1 is run by its own
 operator; its issue records what the test sees there.
 
-24 hours, not less, because GitHub starts the two-hourly schedule far less
-often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
+24 hours, not less, because GitHub started the schedule, then two-hourly, far
+less often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
 were over 6 hours, 18 over 12 and 2 over 24. The alarm is for a schedule
 that has died, not for one that is late.
 
