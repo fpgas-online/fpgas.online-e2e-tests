@@ -222,7 +222,7 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
         if key != last:
             shown.append(x.said())
             last = key
-    changes = f"; the list changed ({LISTED_FROM}): " + "; ".join(shown)
+    changes = f"; the list changed ({LISTED_FROM}), in {len(listings)} reads: " + "; ".join(shown)
     gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
     changes += f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
     after = [x for x in listings if x.at >= cut]

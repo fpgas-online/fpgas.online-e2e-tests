@@ -64,7 +64,7 @@ def test_a_list_that_follows_the_registry_passes_and_prints_its_changes():
                              "the board list left it out from 00:07:30.1 UTC")
     again = "with the registry offering it again at 00:09:05.2 UTC (+98 s): operational, offered True, check pass"
     assert again in detail
-    assert f"the list changed ({registrywatch.LISTED_FROM}): " in detail
+    assert f"the list changed ({registrywatch.LISTED_FROM}), in {len(samples)} reads: " in detail
     assert "00:09:05.5 UTC (+99 s): listed" in detail
 
 
