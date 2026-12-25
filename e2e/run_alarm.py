@@ -60,8 +60,10 @@ STALE_AFTER = timedelta(hours=24)
 # Only runs of the default branch count: a dispatch on a work branch tests that
 # branch's code, not the sites.
 BRANCH = "main"
-# How far back to look for the newest run that tested each site.
-RUNS_TO_READ = 40
+# How far back to look for the newest run that tested each site: one page, the API's most. The schedule has four slots
+# an hour, most of them not due (#87), so 40 runs could be as little as 10 hours of runs and miss a site's newest test;
+# 100 is 25 hours even if GitHub started every slot.
+RUNS_TO_READ = 100
 # Job names per site in e2e.yml: the suite's matrix job and the audit's.
 SITE_JOBS = ("shared ({site})", "audit ({site})")
 UNIT_JOB = "unit"
@@ -422,7 +424,7 @@ def stale_alarm(newest_schedule: dict | None, now: datetime) -> Alarm:
     body = (
         f"**No scheduled run of `{WORKFLOW}` has started for {hours:.1f} hours.** The newest one is run "
         f"{newest_schedule['id']}, created {newest_schedule['created_at']}: {newest_schedule['html_url']}\n\n"
-        f"The workflow is scheduled every 2 hours. GitHub drops and delays `schedule` slots (#16, #33); "
+        f"The workflow is scheduled four times an hour. GitHub drops and delays `schedule` slots (#16, #33, #87); "
         f"while it starts none, nothing tests the sites unless someone starts a run by hand."
         + _stale_footer()
     )

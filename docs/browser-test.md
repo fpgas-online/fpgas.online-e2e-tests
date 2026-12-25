@@ -63,11 +63,17 @@ observed", which the site's status page can tell apart from a board fault
 
 ## How often it runs
 
-The schedule asks for a run every two hours. A scheduled run tests only if the last scheduled run that tested started
-five or more hours earlier. A run that does not test still ends as success in the run list; its job "When not due:
-nothing tested" runs and its summary says why, and a scheduled run's name says that it tests only when due
-([fpgas.online-e2e-tests issue 55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far
-fewer scheduled runs than that asks for.
+The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests only if no scheduled
+run that tested started in the last 4 hours 30 minutes, and one scheduled run goes at a time, so two slots that start
+together cannot both test: a slot that starts while another scheduled run is under way waits, and GitHub cancels an
+older waiting one, which shows as cancelled in the run list and tested nothing. A run that does not test still ends as
+success in the run list; its job "When not due: nothing tested" runs and its summary says why, and a scheduled run's
+name says that it tests only when due ([fpgas.online-e2e-tests issue
+55](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/55)). GitHub starts far fewer scheduled runs than that
+asks for, and until 25 Dec 2026 the schedule was every two hours with a 5-hour rule: with the drops, a run that started
+4 hours after the last test was turned away, and the gap between tests grew to nearly twice the rule (8 h 54 min on 24
+to 25 Dec 2026, UTC). More slots make such a start likelier soon after the window ends (fpgas.online-e2e-tests issue
+87).
 
 A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops a
 held site, and its job `When a deploy holds a site: not tested (<site>)` says why, where `<site>` is the site's name. A

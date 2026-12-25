@@ -11,11 +11,13 @@ run-name: "${{ github.event_name == 'schedule' && 'e2e (scheduled): tests only w
 
 on:
   schedule:
-    # Every 2 hours, but a scheduled run tests only when the last scheduled run
-    # that tested started 5 or more hours ago (e2e/schedule_due.py). GitHub
-    # drops and delays schedule slots: the six-hourly cron ran about every
-    # second slot, with gaps up to 19 hours (#16).
-    - cron: "0 */2 * * *"
+    # Four slots an hour, away from minute 0, but a scheduled run tests only
+    # when no scheduled run that tested started in the last 4 h 30 min
+    # (e2e/schedule_due.py). GitHub drops and delays schedule slots: about one
+    # in five of the two-hourly slots started (#87), so more slots narrow the
+    # gaps between runs that test; the due rule keeps the testing to about one
+    # run in 4 h 30 min. A slot that is not due costs two jobs of a few seconds.
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
       site:
@@ -61,6 +63,14 @@ on:
         type: choice
         options: [none, welland, ps1]
 
+# At most one scheduled run at a time (#87): a slot that starts while another
+# scheduled run is under way waits, and its plan then sees that run as tested.
+# GitHub keeps one waiting run per group and cancels an older waiting one, which
+# tests nothing. A dispatched run has a group of its own and is never held up.
+concurrency:
+  group: ${{ github.event_name == 'schedule' && 'e2e-schedule' || format('e2e-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   unit:
     needs: plan
@@ -78,7 +88,7 @@ jobs:
   plan:
     # Which sites to test. This cannot be a job-level `if` on the matrix job:
     # the `matrix` context is not available when job-level `if` is evaluated.
-    # Also whether this run tests at all (a scheduled run within 5 hours of the
+    # Also whether this run tests at all (a scheduled run within 4 h 30 min of the
     # last tested one does not), and the six-hourly slot it serves.
     runs-on: ubuntu-latest
     permissions:
@@ -128,7 +138,7 @@ jobs:
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:
-    # A run that is not due (a scheduled run within 5 hours of the last tested
+    # A run that is not due (a scheduled run within 4 h 30 min of the last tested
     # one, or any run whose every site a deploy holds, #66) tests nothing, and
     # ends as success, unless a site's hold could not be read: then that site's
     # unreadable job fails, and the run with it (#68). Otherwise, as success:
@@ -136,8 +146,12 @@ jobs:
     # shared job that succeeded or failed, e2e.schedule_due counts a skipped
     # unit job as not tested, e2e.run_alarm skips a run that tested no site and
     # did not fail). For a person, this job says so in the job list and the
-    # summary, with the plan job's reason (#55). No cancel: a cancelled
-    # scheduled run may send mail, and that cannot be ruled out.
+    # summary, with the plan job's reason (#55). This job never cancels the run:
+    # a cancelled scheduled run may send mail, and that cannot be ruled out. The
+    # workflow's concurrency group can still cancel a scheduled run that is
+    # waiting (#87); that needs three slots to start within one testing run
+    # (about 8 min) or behind another workflow's run on a site, so it is rare; it is
+    # accepted for the one-at-a-time guard that stops two slots both testing.
     needs: plan
     if: ${{ needs.plan.outputs.due == 'false' }}
     # The job's name holds no expression and is true whether or not it runs: a
