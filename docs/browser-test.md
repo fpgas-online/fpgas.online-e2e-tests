@@ -26,7 +26,10 @@ On the picked board the scheduled run does six things at welland, and the first 
   on a line of its own. Each answer is read three ways: the bytes the terminal's WebSocket carried, a copy through the
   clipboard, and OCR of the screen. The first two must show it, and the screen must show it or read like the first.
 - It logs in with the ssh command the page prints, using the password from the login banner, and runs `hostname`.
-  The answer must name the same board.
+  The answer must name the same board. Its ssh sends the terminal type an ordinary terminal sends, `xterm-256color`,
+  so the login gets a window of its own in the shared tmux session, as a visitor's does. Before that change the
+  login sent none and got a plain shell (fpgas.online-e2e-tests issue 122). The log shows the lines the Pi printed
+  before tmux started, and the version of setup-pi on the board, which the same login reads with `dpkg-query`.
 - At welland, it reads the line under the board page's title. That line must be the one the site writes for an offered board whose
   boot check passed: "Passed its boot check …, and has been running since." The line could instead say the board is
   restarting, is offline, or is not offered, that the site could not read the board's state, or that its boot check has

@@ -29,7 +29,13 @@ from e2e.registrywatch import verdict as registry_verdict
 from e2e.session import BoardSession
 from e2e.sites import NO_PICTURE_SITES, PAGE_STATE_SITES, SITES
 from e2e.sshbanner import parse_instructions
-from e2e.sshclient import SshFailed, SshNoBannerPassword, SshUnreachable, log_in_with_the_printed_command
+from e2e.sshclient import (
+    SETUP_PI_VERSION,
+    SshFailed,
+    SshNoBannerPassword,
+    SshUnreachable,
+    log_in_with_the_printed_command,
+)
 
 # /proc/uptime is exactly two floats on one line: seconds up, seconds idle.
 # Anchored, because an unanchored number picks up the clock in the prompt
@@ -350,7 +356,9 @@ def _logs_in_to_the_board(
 ) -> None:
     board = session.board
     try:
-        login = log_in_with_the_printed_command(command, ["hostname"], known_hosts, timeout=timeout)
+        login = log_in_with_the_printed_command(
+            command, ["hostname", SETUP_PI_VERSION], known_hosts, timeout=timeout
+        )
     except SshUnreachable as exc:
         evidence.ground_truth(
             f"`{command}` logs in with the banner's password", False, detail=str(exc), error=SshPortUnreachable
@@ -367,6 +375,8 @@ def _logs_in_to_the_board(
     evidence.ground_truth(
         f"`{command}` logs in with the banner's password", True, detail=f"the banner read {quoted(login.banner)}"
     )
+    # Which setup-pi made the login's tmux setup: a note for the reader, not a claim (#122).
+    print(f"[e2e] setup-pi on the board: {quoted(login.outputs.get(SETUP_PI_VERSION, 'not read'))}")
     remote = login.outputs["hostname"]
     evidence.ground_truth(
         "ssh reached the board the page said it would",

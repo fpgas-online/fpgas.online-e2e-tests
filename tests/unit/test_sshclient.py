@@ -341,3 +341,165 @@ def test_leave_shell_sends_nothing_into_a_joined_window():
     left = sshclient.leave_shell(child, "\x1b[?1049h03:29:00 pi@pi3:~ $ " + PS1_BAR, timeout=0.1, bar_wait=0.1)
     assert left.closed and left.said.startswith("has no window of its own to close: the login joined")
     assert child.sent == []
+
+
+# -- a visitor's terminal type (#122): the login meets the shared session, logs what the Pi printed first --
+
+
+def test_the_login_sends_a_visitor_s_terminal_type(monkeypatch, tmp_path):
+    """Without TERM setup-pi gives a plain bash, so the test never met the shared session (#122)."""
+    seen = {}
+    child = _FakeChild(HINT + "03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
+
+    def spawn(*args, **kwargs):
+        seen.update(kwargs)
+        return child
+
+    monkeypatch.delenv("TERM", raising=False)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", spawn)
+    sshclient.log_in_with_the_printed_command(
+        "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
+    )
+    assert seen["env"]["TERM"] == sshclient.VISITOR_TERM == "xterm-256color"
+    assert "PATH" in seen["env"]  # the rest of the environment is kept
+
+
+def test_the_login_refuses_a_window_that_is_not_its_own_with_the_visitor_terminal_too(monkeypatch, tmp_path):
+    """The refusal of #74 under the new terminal type: tmux started, no join hint, so nothing is typed."""
+    from e2e.terminal import TerminalNotOwn
+
+    child = _FakeChild("tmux found!\r\n\x1b[?1049h03:29:00 pi@pi3:~ $ " + PS1_BAR)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    with pytest.raises(TerminalNotOwn, match="the login joined a window that is not its own"):
+        sshclient.log_in_with_the_printed_command(
+            "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
+        )
+    assert child.sent == ["ship7ohT"]  # the password only: no command, no exit, no resize request
+
+
+def test_first_lines_stop_where_tmux_takes_the_screen_and_leave_out_last_login():
+    text = "Last login: Sat Dec 26 from 192.0.2.9\r\ntmux found!\r\n\x1b[?1049h\x1b[Hwindow text\r\n"
+    assert sshclient.first_lines(text) == ("tmux found!",)
+
+
+def test_first_lines_keep_setup_pi_s_message_on_a_terminal_the_pi_does_not_know():
+    text = (
+        "tmux found!\r\n"
+        "This machine does not know the terminal 'xterm-kitty', so you are not in the shared tmux session.\r\n"
+        "To join it, log in with: TERM=xterm-256color ssh ...\r\n"
+        "03:29:00 pi@pi7:~ $ "
+    )
+    assert sshclient.first_lines(text) == (
+        "tmux found!",
+        "This machine does not know the terminal 'xterm-kitty', so you are not in the shared tmux session.",
+        "To join it, log in with: TERM=xterm-256color ssh ...",
+        "03:29:00 pi@pi7:~ $",
+    )
+
+
+def test_first_lines_are_bounded():
+    text = "".join(f"line {n} " + "x" * 300 + "\r\n" for n in range(30))
+    lines = sshclient.first_lines(text)
+    assert len(lines) == sshclient.FIRST_LINES
+    assert all(len(line) == sshclient.FIRST_LINE_CHARS for line in lines)
+
+
+def test_the_login_logs_what_the_pi_printed_first(monkeypatch, tmp_path, capsys):
+    screen = "tmux found!\r\n\x1b[?1049h" + HINT + "03:29:00 pi@pi7:~ $ " + BAR
+    _child, result = _login(monkeypatch, tmp_path, screen, on_leave=BAR_AFTER)
+    assert "[e2e] the Pi printed first: 'tmux found!'\n" in capsys.readouterr().out
+    assert result.first_lines == ("tmux found!",)
+
+
+class _VersionChild(_FakeChild):
+    def sendline(self, line):
+        if line == sshclient.SETUP_PI_VERSION:
+            self.sent.append(line)
+            self.pending.append(line + "\r\n1.2.3+45\r\n03:30:01 pi@pi7:~ $ ")
+            return
+        super().sendline(line)
+
+
+def test_the_setup_pi_version_is_read_in_the_same_login(monkeypatch, tmp_path):
+    child = _VersionChild(HINT + "03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    result = sshclient.log_in_with_the_printed_command(
+        "ssh -p 10722 pi@ps1.fpgas.online",
+        ["hostname", sshclient.SETUP_PI_VERSION],
+        tmp_path / "known_hosts",
+        timeout=5,
+    )
+    assert result.outputs[sshclient.SETUP_PI_VERSION] == "1.2.3+45"
+    assert child.sent == ["ship7ohT", "hostname", sshclient.SETUP_PI_VERSION, sshclient.WebTerminal.LEAVE_COMMAND]
+    assert result.left.closed
+
+
+def test_the_version_command_is_dpkg_s_for_the_setup_pi_package():
+    assert sshclient.SETUP_PI_VERSION == "dpkg-query -W -f='${Version}\\n' fpgas-online-setup-pi"
+
+
+def test_the_board_journey_asks_for_the_setup_pi_version_and_logs_it(monkeypatch, tmp_path, capsys):
+    from types import SimpleNamespace
+
+    from e2e import journeys
+
+    asked = []
+
+    def login(command, commands, known_hosts, timeout=30.0):
+        asked.extend(commands)
+        return sshclient.SshLogin(
+            command=command, banner="b", password="p", transcript="",
+            outputs={"hostname": "pi7", sshclient.SETUP_PI_VERSION: "1.2.3+45"},
+        )
+
+    facts = []
+    evidence = SimpleNamespace(ground_truth=lambda what, ok, **kw: facts.append((what, ok)))
+    monkeypatch.setattr(journeys, "log_in_with_the_printed_command", login)
+    session = SimpleNamespace(board=SimpleNamespace(hostname="pi7"))
+    journeys._logs_in_to_the_board("ssh -p 10722 pi@ps1.fpgas.online", session, evidence, tmp_path / "kh", 5)
+    assert asked == ["hostname", sshclient.SETUP_PI_VERSION]
+    assert "[e2e] setup-pi on the board: '1.2.3+45'\n" in capsys.readouterr().out
+    assert all(ok for _what, ok in facts)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Last login: Sat Dec 26 09:00:01 2026 from 192.0.2.9",
+        "  Last login: Sat Dec 26",
+        "STY='' SSH_CONNECTION='198.51.100.7 51234 192.0.2.44 22' TERM=''",
+        "connected from 2001:db8:0:1:2:3:4:5",
+        "connected from 2001:db8::7",
+    ],
+)
+def test_first_lines_leave_out_any_line_that_names_an_address(line):
+    assert sshclient.first_lines("tmux found!\r\n" + line + "\r\n03:29:00 pi@pi7:~ $ ") == (
+        "tmux found!",
+        "03:29:00 pi@pi7:~ $",
+    )
+
+
+class _RepaintChild(_FakeChild):
+    """tmux repaints its bar (row 40, by cursor position) right after the answer, as on a Pi (#54)."""
+
+    def sendline(self, line):
+        if line == "hostname":
+            self.sent.append(line)
+            # tmux's clock repaint lands between the answer and its line end: the cursor to the bar's row, the bar,
+            # and the cursor back after the answer, by position (as tmux moves it, without saving it).
+            rows, cols = sshclient.PTY_SIZE
+            text = "[default-10:h- 1:bash*".ljust(cols - 11) + "pi7 03:30AM"
+            # "pi7" is on the login's third row (after the password prompt's row and the echo's).
+            bar = f"\x1b[{rows};1H\x1b[30;42m{text}\x1b[0m\x1b[3;4H"
+            self.pending.append("hostname\r\npi7" + bar + "\r\n03:30:00 pi@pi7:~ $ ")
+            return
+        super().sendline(line)
+
+
+def test_a_bar_tmux_repaints_after_the_answer_is_not_glued_to_it(monkeypatch, tmp_path):
+    child = _RepaintChild(HINT + "03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    result = sshclient.log_in_with_the_printed_command(
+        "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
+    )
+    assert result.outputs["hostname"] == "pi7"
