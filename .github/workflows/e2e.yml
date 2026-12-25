@@ -150,7 +150,7 @@ jobs:
     # a cancelled scheduled run may send mail, and that cannot be ruled out. The
     # workflow's concurrency group can still cancel a scheduled run that is
     # waiting (#87); that needs three slots to start within one testing run
-    # (about 8 min) or behind a daily or audit run, so it is rare, and it is
+    # (about 8 min) or behind another workflow's run on a site, so it is rare; it is
     # accepted for the one-at-a-time guard that stops two slots both testing.
     needs: plan
     if: ${{ needs.plan.outputs.due == 'false' }}
