@@ -460,3 +460,46 @@ def test_the_board_journey_asks_for_the_setup_pi_version_and_logs_it(monkeypatch
     assert asked == ["hostname", sshclient.SETUP_PI_VERSION]
     assert "[e2e] setup-pi on the board: '1.2.3+45'\n" in capsys.readouterr().out
     assert all(ok for _what, ok in facts)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Last login: Sat Dec 26 09:00:01 2026 from 192.0.2.9",
+        "  Last login: Sat Dec 26",
+        "STY='' SSH_CONNECTION='198.51.100.7 51234 192.0.2.44 22' TERM=''",
+        "connected from 2001:db8:0:1:2:3:4:5",
+        "connected from 2001:db8::7",
+    ],
+)
+def test_first_lines_leave_out_any_line_that_names_an_address(line):
+    assert sshclient.first_lines("tmux found!\r\n" + line + "\r\n03:29:00 pi@pi7:~ $ ") == (
+        "tmux found!",
+        "03:29:00 pi@pi7:~ $",
+    )
+
+
+class _RepaintChild(_FakeChild):
+    """tmux repaints its bar (row 40, by cursor position) right after the answer, as on a Pi (#54)."""
+
+    def sendline(self, line):
+        if line == "hostname":
+            self.sent.append(line)
+            # tmux's clock repaint lands between the answer and its line end: the cursor to the bar's row, the bar,
+            # and the cursor back after the answer, by position (as tmux moves it, without saving it).
+            rows, cols = sshclient.PTY_SIZE
+            text = "[default-10:h- 1:bash*".ljust(cols - 11) + "pi7 03:30AM"
+            # "pi7" is on the login's third row (after the password prompt's row and the echo's).
+            bar = f"\x1b[{rows};1H\x1b[30;42m{text}\x1b[0m\x1b[3;4H"
+            self.pending.append("hostname\r\npi7" + bar + "\r\n03:30:00 pi@pi7:~ $ ")
+            return
+        super().sendline(line)
+
+
+def test_a_bar_tmux_repaints_after_the_answer_is_not_glued_to_it(monkeypatch, tmp_path):
+    child = _RepaintChild(HINT + "03:29:00 pi@pi7:~ $ " + BAR, on_leave=BAR_AFTER)
+    monkeypatch.setattr(sshclient.pexpect, "spawn", lambda *args, **kwargs: child)
+    result = sshclient.log_in_with_the_printed_command(
+        "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
+    )
+    assert result.outputs["hostname"] == "pi7"

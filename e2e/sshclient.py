@@ -51,10 +51,15 @@ PTY_SIZE = (40, 120)
 # may share: it types only there, known by setup-pi's join hint, and closes it when it leaves.
 VISITOR_TERM = "xterm-256color"
 # What the login logs of what the Pi printed after the password, before tmux took the screen (#122): setup-pi's
-# own lines, so a reader sees why the login got tmux or a plain shell. Bounded; "Last login:" lines are left out,
-# as they name the address the runner came from.
+# own lines, so a reader sees why the login got tmux or a plain shell. Bounded; a line that names an address is left
+# out ("Last login: ... from", setup-pi's SSH_CONNECTION=, any IPv4 or IPv6 address): the runner's or the Pi's.
 FIRST_LINES = 10
 FIRST_LINE_CHARS = 160
+_ADDRESS = re.compile(
+    # IPv6: five or more groups, or "::"; a clock such as 03:29:00 (three groups) is not an address.
+    r"Last login:|SSH_CONNECTION=|\b\d{1,3}(?:\.\d{1,3}){3}\b"
+    r"|\b(?:[0-9a-fA-F]{1,4}:){4,7}[0-9a-fA-F]{1,4}\b|[0-9a-fA-F]*::[0-9a-fA-F]+"
+)
 # Which setup-pi the board runs, read in the same login (#122): the package that holds the login's tmux setup.
 SETUP_PI_VERSION = "dpkg-query -W -f='${Version}\\n' fpgas-online-setup-pi"
 
@@ -127,11 +132,13 @@ def first_lines(text: str) -> tuple[str, ...]:
 
     `text` is what the login received after the password. It is cut at the first sign that tmux started
     (TMUX_STARTED), stripped of escapes and blank lines, and bounded (FIRST_LINES of FIRST_LINE_CHARS).
-    "Last login:" lines are left out: they name the address the runner came from.
+    A line that names an address is left out (_ADDRESS): "Last login:" and setup-pi's SSH_CONNECTION= name the
+    runner's, and the Pi's own may follow.
     """
     cut = min((at for at in (text.find(sign) for sign in TMUX_STARTED) if at >= 0), default=len(text))
-    lines = [line.strip() for line in ocr.strip_ansi(text[:cut]).splitlines()]
-    kept = [line for line in lines if line and not line.startswith("Last login:")]
+    plain = re.sub(r"\x1b[78]|[\x00-\x08\x0b-\x1f\x7f]", "", ocr.strip_ansi(text[:cut]).replace("\r", "\n"))
+    lines = [line.strip() for line in plain.splitlines()]
+    kept = [line for line in lines if line and not _ADDRESS.search(line)]
     return tuple(line[:FIRST_LINE_CHARS] for line in kept[:FIRST_LINES])
 
 
@@ -341,8 +348,9 @@ def log_in_with_the_printed_command(
                 timeout,
             )
             transcript += text
-            after_echo = ocr.strip_ansi(text).split(cmd, 1)[-1]
-            outputs[cmd] = strip_prompt_and_echo(after_echo, cmd, prompt)
+            # The raw text: strip_prompt_and_echo finds the echo itself and keeps the rows tmux places with the
+            # cursor apart, so a repainted bar is not glued to the answer (#54). Stripping escapes first glued it.
+            outputs[cmd] = strip_prompt_and_echo(text, cmd, prompt)
         # Our own commands are back at a prompt, so the line is ours and free.
         left = leave_shell(child, transcript)
         print(f"[e2e] the ssh login {left.said}")
