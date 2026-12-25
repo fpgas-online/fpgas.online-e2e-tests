@@ -214,8 +214,10 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
     two registry reads, which a list read widens, whatever the verdict. An offer shorter than the time between two reads
     is not seen."""
     head = f"the gateway cut the power at {cut:%H:%M:%S} UTC"
+    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
+    gap = f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
     if not listings or any(x.at is None or x.done is None for x in listings):
-        return False, f"{head}: a read of the board list has no time, so the window cannot be placed"
+        return False, f"{head}: a read of the board list has no time, so the window cannot be placed{gap}"
     shown, last = [], None
     for x in listings:
         key = (x.listed, x.error)
@@ -223,8 +225,7 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
             shown.append(x.said())
             last = key
     changes = f"; the list changed ({LISTED_FROM}), in {len(listings)} reads: " + "; ".join(shown)
-    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:]) if a.at and b.at]
-    changes += f"; the longest gap between two registry reads: {max(gaps):.1f} s" if gaps else ""
+    changes += gap
     after = [x for x in listings if x.at >= cut]
     flip = next((x for x in after if x.listed is False and not x.error), None)
     by = cut + datetime.timedelta(seconds=1) + FLIP
@@ -266,7 +267,7 @@ def listed_verdict(listings: list[Listing], samples: list[Sample], cut: datetime
 
 
 class RegistryWatch:
-    """Reads the row of the machine at `hostname`, then the board list, every PERIOD seconds from start() to stop()."""
+    """Reads the row of the machine at `hostname`, then the board list, then pauses PERIOD, from start() to stop()."""
 
     def __init__(self, base_url: str, hostname: str, fetch=None):
         self.url = base_url.rstrip("/") + REGISTRY

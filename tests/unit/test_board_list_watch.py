@@ -214,7 +214,8 @@ def test_a_list_read_with_no_time_cannot_place_the_window():
     samples, cut = filled(RESET_309), the_cut(RESET_309)
     listings = following(samples)
     listings[3] = dataclasses.replace(listings[3], done=None)
-    assert "has no time" in registrywatch.listed_verdict(listings, samples, cut)[1]
+    detail = registrywatch.listed_verdict(listings, samples, cut)[1]
+    assert "has no time" in detail and "the longest gap between two registry reads" in detail
 
 
 def test_the_journey_needs_the_off_line_and_a_timed_read():

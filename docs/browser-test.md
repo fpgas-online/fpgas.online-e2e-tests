@@ -255,13 +255,14 @@ deploy holds welland, and by nothing else.
   - that the public board list, the site's `/fpgas/` page, left the board out within 10 s of the gateway's off line, and
     did not list it again until the registry offered it again. The page is what a visitor is offered, and the site
     builds it with a reader of its own, not the registry's (fpgas.online-site issue 331). Each round reads the
-    registry's row, then the list, then pauses 1 s, so two reads of either are 1 s plus the time of both reads apart:
-    4.8 s at the longest in run 51689212832 (24 Dec 2026, UTC). Every change of the list is printed beside the
-    registry's, with the longest gap between two registry reads. A read that lists the board passes when the registry's
-    re-offer began before it ended or is the next registry read after it (the check may pass between the two reads of
-    one round); both are timed by the runner's clock. An offer shorter than the time between two reads is not seen, so a
-    pass cannot show that such an offer never happened: the site's own unit tests are the guard for that race; this
-    checks that the two readers agree on a real Reset (fpgas.online-e2e-tests issue 108).
+    registry's row, then the list, then pauses 1 s, so two reads of either are 1 s plus the time of both reads apart: in
+    run 51689212832 (24 Dec 2026, UTC) the registry's reads came about 3 s apart on average and 4.8 s at the longest,
+    against about 1.5 s before the list was read too. Every change of the list is printed beside the registry's, with
+    the longest gap between two registry reads. A read that lists the board passes when the registry's re-offer began
+    before it ended or is the next registry read after it (the check may pass between the two reads of one round); both
+    are timed by the runner's clock. An offer shorter than the time between two reads is not seen, so a pass cannot show
+    that such an offer never happened: the site's own unit tests are the guard for that race; this checks that the two
+    readers agree on a real Reset (fpgas.online-e2e-tests issue 108).
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power
   cycle makes, and `tests/test_release.py` for the release command.
