@@ -12,6 +12,7 @@ around the command: if the printed command is wrong, this fails.
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shlex
 import time
@@ -25,6 +26,7 @@ from e2e.screen import ScreenMirror, TextScreen
 from e2e.sshbanner import password_from_banner
 from e2e.terminal import (
     DEFAULT_PROMPT,
+    TMUX_STARTED,
     Leaving,
     TerminalBusy,
     TerminalLost,
@@ -43,6 +45,18 @@ from e2e.terminal import (
 
 # The pty the login runs in, (rows, columns): the screen is rebuilt at this size.
 PTY_SIZE = (40, 120)
+# The terminal type the login's ssh sends, as a visitor's ordinary terminal does (#122). Without one (the runner
+# sets no TERM) setup-pi cannot draw tmux on the terminal and gives the login a plain bash, so the test never met
+# the shared session the page describes. With it, the login gets its own window in that session, which a visitor
+# may share: it types only there, known by setup-pi's join hint, and closes it when it leaves.
+VISITOR_TERM = "xterm-256color"
+# What the login logs of what the Pi printed after the password, before tmux took the screen (#122): setup-pi's
+# own lines, so a reader sees why the login got tmux or a plain shell. Bounded; "Last login:" lines are left out,
+# as they name the address the runner came from.
+FIRST_LINES = 10
+FIRST_LINE_CHARS = 160
+# Which setup-pi the board runs, read in the same login (#122): the package that holds the login's tmux setup.
+SETUP_PI_VERSION = "dpkg-query -W -f='${Version}\\n' fpgas-online-setup-pi"
 
 _HOST_KEY_QUESTION = r"\(yes/no(?:/\[fingerprint\])?\)\?"
 _PASSWORD_PROMPT = r"[Pp]assword:"
@@ -98,6 +112,7 @@ class SshLogin:
     outputs: dict[str, str]
     transcript: str
     left: Leaving = Leaving(False, "not left yet")  # what leaving the shell did (see leave_shell)
+    first_lines: tuple[str, ...] = ()  # what the Pi printed after the password, before tmux (see first_lines)
 
 
 def screen_of(transcript: str) -> TextScreen:
@@ -105,6 +120,19 @@ def screen_of(transcript: str) -> TextScreen:
     mirror = ScreenMirror(cols=PTY_SIZE[1], rows=PTY_SIZE[0])
     mirror.received(transcript)
     return mirror.text()
+
+
+def first_lines(text: str) -> tuple[str, ...]:
+    """What the Pi printed after the password and before tmux took the screen, as lines (#122).
+
+    `text` is what the login received after the password. It is cut at the first sign that tmux started
+    (TMUX_STARTED), stripped of escapes and blank lines, and bounded (FIRST_LINES of FIRST_LINE_CHARS).
+    "Last login:" lines are left out: they name the address the runner came from.
+    """
+    cut = min((at for at in (text.find(sign) for sign in TMUX_STARTED) if at >= 0), default=len(text))
+    lines = [line.strip() for line in ocr.strip_ansi(text[:cut]).splitlines()]
+    kept = [line for line in lines if line and not line.startswith("Last login:")]
+    return tuple(line[:FIRST_LINE_CHARS] for line in kept[:FIRST_LINES])
 
 
 def leave_shell(child, transcript: str, timeout: float = 10.0, bar_wait: float = 20.0) -> Leaving:
@@ -245,15 +273,17 @@ def log_in_with_the_printed_command(
 ) -> SshLogin:
     """Run the page's ssh command, log in with the banner's password, run `commands`.
 
-    Two things are added to the printed command, both to make this machine
-    look like a visitor's: VISITOR_OPTIONS (no keys), and `known_hosts` as a
+    Three things are added to the printed command, all to make this machine
+    look like a visitor's: VISITOR_OPTIONS (no keys), `known_hosts` as a
     file for this run, so every run meets the host for the first time and
-    has to answer the "continue connecting?" question, as a new user does.
+    has to answer the "continue connecting?" question, as a new user does,
+    and VISITOR_TERM, the terminal type an ordinary terminal sends (#122).
     """
     argv = printed_command_argv(command)
     argv[1:1] = VISITOR_OPTIONS + ["-o", f"UserKnownHostsFile={known_hosts}"]
     known_hosts.parent.mkdir(parents=True, exist_ok=True)
-    child = pexpect.spawn(argv[0], argv[1:], encoding="utf-8", timeout=timeout, dimensions=PTY_SIZE)
+    env = {**os.environ, "TERM": VISITOR_TERM}
+    child = pexpect.spawn(argv[0], argv[1:], encoding="utf-8", timeout=timeout, dimensions=PTY_SIZE, env=env)
     transcript = ""
     try:
         # A person first sees either the host-key question or the banner and
@@ -285,6 +315,8 @@ def log_in_with_the_printed_command(
         so_far = transcript
         text = _read_until(child, lambda t: read_text_screen(screen_of(so_far + t)).state != "none", timeout)
         transcript += text
+        printed_first = first_lines(text)
+        print(f"[e2e] the Pi printed first: {quoted(' | '.join(printed_first))}")
         # Before anything is sent to the shell: a window this login did not make is someone else's (#74).
         # The hint comes with the login's first frames, and the read above settled for a second after them.
         joined = joined_window(transcript, *PTY_SIZE)
@@ -315,7 +347,8 @@ def log_in_with_the_printed_command(
         left = leave_shell(child, transcript)
         print(f"[e2e] the ssh login {left.said}")
         login = SshLogin(
-            command=command, banner=banner, password=password, outputs=outputs, transcript=transcript, left=left
+            command=command, banner=banner, password=password, outputs=outputs, transcript=transcript, left=left,
+            first_lines=printed_first,
         )
     finally:
         # Then hang up. A bare `exit` could end a shell others use (a single
