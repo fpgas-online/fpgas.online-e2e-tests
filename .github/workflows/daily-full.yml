@@ -10,8 +10,8 @@ name: daily full run
 on:
   schedule:
     # 18:17 UTC (04:47 in Adelaide in summer): a quiet hour at welland, so that a visitor is least likely to meet
-    # the board gone. Not on the hour, where GitHub drops most schedule slots (alarm.yml), and away from e2e.yml's
-    # two-hourly slot at 18:00.
+    # the board gone. Not on the hour, where GitHub drops most schedule slots (alarm.yml). e2e.yml's slots are at
+    # minutes 7, 22, 37 and 52 (#87); a scheduled e2e run beside this one waits for welland's lock, which both take.
     - cron: "17 18 * * *"
   workflow_dispatch:
 

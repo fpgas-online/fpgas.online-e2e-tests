@@ -44,7 +44,7 @@ def test_a_run_skips_within_the_window_of_the_last_tested_run():
 def test_a_run_tests_from_the_window_on():
     now = datetime(2026, 10, 7, 12, tzinfo=UTC)
     assert decide(now, now - MIN_GAP)[0] is True
-    # the 19-hour gap of issue #16 is caught at the next two-hourly start
+    # the 19-hour gap of issue #16 is caught at the next slot that starts
     assert decide(now, now - timedelta(hours=19))[0] is True
 
 
