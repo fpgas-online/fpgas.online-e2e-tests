@@ -64,7 +64,7 @@ def test_a_list_that_follows_the_registry_passes_and_prints_its_changes():
                              "the board list left it out from 00:07:30.1 UTC")
     again = "with the registry offering it again at 00:09:05.2 UTC (+98 s): operational, offered True, check pass"
     assert again in detail
-    assert f"the list changed ({registrywatch.LISTED_FROM}): " in detail
+    assert f"the list changed ({registrywatch.LISTED_FROM}), in {len(samples)} reads: " in detail
     assert "00:09:05.5 UTC (+99 s): listed" in detail
 
 
@@ -142,6 +142,30 @@ def test_an_unreadable_registry_read_between_a_listing_and_the_reoffer_fails():
     assert not ok and "so whether the list was ahead of it then is not known" in detail
 
 
+def test_a_registry_read_between_a_listing_and_the_reoffer_that_does_not_say_offered_fails():
+    """Review of docs PR 414: a row with no `offered` there is no evidence the list was only one round ahead."""
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    listings = following(samples)
+    _, before = round_before_the_reoffer(samples, listings)
+    listings[before - 1] = dataclasses.replace(listings[before - 1], listed=True)
+    samples[before] = dataclasses.replace(samples[before], offered=None)
+    ok, detail = registrywatch.listed_verdict(listings, samples, cut)
+    assert not ok and "so whether the list was ahead of it then is not known" in detail
+
+
+def test_the_longest_gap_is_printed_when_the_list_never_leaves_the_board_out():
+    """Review of docs PR 414: the gap is printed on every path, not only after the list's flip."""
+    samples, cut = filled(RESET_309), the_cut(RESET_309)
+    gaps = [(b.at - a.at).total_seconds() for a, b in zip(samples, samples[1:])]
+    listings = [dataclasses.replace(x, listed=True) for x in following(samples)]
+    ok, detail = registrywatch.listed_verdict(listings, samples, cut)
+    assert not ok and "did not leave the board out" in detail
+    assert detail.endswith(f"; the longest gap between two registry reads: {max(gaps):.1f} s")
+    short = [x for x in listings if x.at < cut + datetime.timedelta(seconds=5)]
+    ok, detail = registrywatch.listed_verdict(short, samples, cut)
+    assert not ok and "so whether it did is not known" in detail and "the longest gap between" in detail
+
+
 def test_a_registry_that_drops_the_board_after_its_reoffer_is_not_judged_here():
     """offered_verdict judges only the first re-offer, and so does the list's claim."""
     samples, cut = filled(RESET_309), the_cut(RESET_309)
@@ -190,7 +214,8 @@ def test_a_list_read_with_no_time_cannot_place_the_window():
     samples, cut = filled(RESET_309), the_cut(RESET_309)
     listings = following(samples)
     listings[3] = dataclasses.replace(listings[3], done=None)
-    assert "has no time" in registrywatch.listed_verdict(listings, samples, cut)[1]
+    detail = registrywatch.listed_verdict(listings, samples, cut)[1]
+    assert "has no time" in detail and "the longest gap between two registry reads" in detail
 
 
 def test_the_journey_needs_the_off_line_and_a_timed_read():
