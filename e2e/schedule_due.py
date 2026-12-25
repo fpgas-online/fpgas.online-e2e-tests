@@ -4,7 +4,8 @@ GitHub drops and delays `schedule` slots: the six-hourly cron ran about every
 second slot, with gaps up to 19 hours (issue #16), and about one in five of the
 two-hourly slots started (issue #87). The workflow is therefore scheduled four
 times an hour, and a scheduled run tests only when no scheduled run that tested
-started in the last MIN_GAP. A dropped slot costs about 15 minutes. A dispatched
+started in the last MIN_GAP. A dropped slot costs about 15 minutes, but GitHub drops
+slots in runs (#87), so more slots narrow the gaps without bounding them. A dispatched
 run always tests. The workflow lets one scheduled run go at a time, so two
 slots cannot both decide to test (#87).
 

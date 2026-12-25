@@ -146,8 +146,12 @@ jobs:
     # shared job that succeeded or failed, e2e.schedule_due counts a skipped
     # unit job as not tested, e2e.run_alarm skips a run that tested no site and
     # did not fail). For a person, this job says so in the job list and the
-    # summary, with the plan job's reason (#55). No cancel: a cancelled
-    # scheduled run may send mail, and that cannot be ruled out.
+    # summary, with the plan job's reason (#55). This job never cancels the run:
+    # a cancelled scheduled run may send mail, and that cannot be ruled out. The
+    # workflow's concurrency group can still cancel a scheduled run that is
+    # waiting (#87); that needs three slots to start within one testing run
+    # (about 8 min) or behind a daily or audit run, so it is rare, and it is
+    # accepted for the one-at-a-time guard that stops two slots both testing.
     needs: plan
     if: ${{ needs.plan.outputs.due == 'false' }}
     # The job's name holds no expression and is true whether or not it runs: a

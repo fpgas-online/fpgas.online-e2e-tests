@@ -61,7 +61,8 @@ activity in the repository. Each site's `/management/` page then reads
     gh workflow enable daily-full.yml --repo fpgas-online/fpgas.online-e2e-tests
 
 The workflow asks to run four times an hour and tests when no scheduled run
-tested in the last 4 hours 30 minutes; GitHub starts it less often (see [The browser test and its alarm](docs/browser-test.md), which has the
+tested in the last 4 hours 30 minutes; GitHub starts it less often (see
+[The browser test and its alarm](docs/browser-test.md), which has the
 measurement), so tests can be many hours
 apart. Each runs on one randomly chosen board per site, and
 it never power-cycles or reprograms a board. The daily full run (`daily-full.yml`, #96) does, once a day at welland,
