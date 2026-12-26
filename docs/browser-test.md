@@ -195,8 +195,9 @@ An example of an open alarm is
 
 The alarm opens an issue and sets nothing else: no assignee, no label, no mention. Whoever watches the repository
 fpgas-online/fpgas.online-e2e-tests on GitHub gets GitHub's usual notification for a new issue or comment. Each
-site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 24 hours,
-the same threshold as the alarms. Of the gaps above, only the longest two (25.3 and 34.8 hours) were that long.
+site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 24 hours.
+That is the threshold of the three 24-hour alarms in the table above. Of the gaps above, only the longest two (25.3 and
+34.8 hours) were that long.
 
 ## Running it by hand
 
