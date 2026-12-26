@@ -150,7 +150,8 @@ def test_the_pins_are_put_back_to_inputs_after_the_load_and_the_wait_comes_befor
     typed = terminal.typed
     assert typed.index(LOADER) < typed.index(acorn.RELEASE_PINS) < typed.index(acorn.WAIT) < typed.index(acorn.RESCAN)
     assert typed.index(acorn.WAIT) + 1 == typed.index(acorn.RESCAN)
-    assert any(e.passed and e.description.startswith("the JTAG pins were put back") for e in evidence.entries)
+    pins = "the page's command to put the JTAG pins back"
+    assert any(e.passed and e.description.startswith(pins) for e in evidence.entries)
 
 
 def test_a_pin_release_that_fails_fails_the_run_after_the_card_was_looked_for():
@@ -171,3 +172,19 @@ def test_no_pin_release_after_a_loader_that_never_returns():
     terminal = FakeTerminal(hangs={LOADER}, busy={CLEANUP})
     drive_failing(terminal)
     assert acorn.RELEASE_PINS not in terminal.typed and acorn.WAIT not in terminal.typed
+
+
+def test_a_pins_command_that_never_returns_after_a_good_load_keeps_the_loads_result_and_types_nothing_more():
+    terminal = FakeTerminal(hangs={acorn.RELEASE_PINS})
+    evidence, _, said = drive_failing(terminal)
+    assert "did not return" in said and "until a person resets it" in said
+    assert any(e.passed and e.description.startswith("openFPGALoader programmed") for e in evidence.entries)
+    assert after(terminal.typed, acorn.RELEASE_PINS) == [CLEANUP, ECHO]
+
+
+def test_a_pins_command_that_never_returns_after_a_failed_load_reports_the_load_and_gives_no_rescan():
+    terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED}, hangs={acorn.RELEASE_PINS})
+    _, _, said = drive_failing(terminal)
+    assert "done 0" in said and "did not return" in said
+    assert acorn.RESCAN not in terminal.typed
+    assert after(terminal.typed, acorn.RELEASE_PINS) == [CLEANUP, ECHO]

@@ -1,8 +1,9 @@
 """Console blocks of the visitor docs, vendored so that unit tests can pin commands to them without the network.
 
 A vendored file holds, for each docs page, every ```console block of that page in order, verbatim, under a header
-that names the docs repository and the commit it was read at. `scripts/docs_drift.py` compares it with the docs'
-current origin/HEAD, by hand; unit CI only reads the vendored copy.
+that names the docs repository and the commit it was read at. `scripts/docs_drift.py` compares it with the docs, by
+hand and in the CI jobs named `docs-drift` (unit and alarm workflows); the unit tests themselves only read the
+vendored copy.
 """
 
 from __future__ import annotations

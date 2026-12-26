@@ -33,20 +33,34 @@ class Block(NamedTuple):
 # A block added to the page makes the count differ at the next re-vendor (scripts/docs_drift.py --write), so this
 # fails until the block is placed here.
 PAGE = [
-    Block("To make a design: the clone", [
-        "git clone https://github.com/fpgas-online/fpgas.online-test-designs.git",
-        "cd fpgas.online-test-designs",
-    ], False, NOT_BUILT),
+    Block(
+        "To make a design: the clone",
+        [
+            "git clone https://github.com/fpgas-online/fpgas.online-test-designs.git",
+            "cd fpgas.online-test-designs",
+        ],
+        False,
+        NOT_BUILT,
+    ),
     Block("To make a design: the tools", ["uv sync --extra build"], False, NOT_BUILT),
-    Block("To make a design: the build", [
-        "uv run python designs/uart/gateware/uart_soc_acorn.py --toolchain openxc7 --build",
-    ], False, NOT_BUILT),
+    Block(
+        "To make a design: the build",
+        [
+            "uv run python designs/uart/gateware/uart_soc_acorn.py --toolchain openxc7 --build",
+        ],
+        False,
+        NOT_BUILT,
+    ),
     Block("step 2: list the card", [acorn.IDENTIFY], True),
     Block("step 3: detach the card", [acorn.DETACH], True),
     # Step 1 puts the file in /home/pi/Uploads/, which is ~/Uploads for the user pi; the recipe spells it from ~.
     Block("step 5: load your file", [acorn.load_command("/home/pi/Uploads/design.bit")], True),
-    Block("step 5: load the ready file", [acorn.load_command(READY)], False,
-          "not typed: the recipe loads the uploaded file, step 5's first command; pinned so that a new name is seen"),
+    Block(
+        "step 5: load the ready file",
+        [acorn.load_command(READY)],
+        False,
+        "not typed: the recipe loads the uploaded file, step 5's first command; pinned so that a new name is seen",
+    ),
     Block("step 6: the JTAG pins back to inputs", [acorn.RELEASE_PINS], True),
     Block("step 7: wait, rescan, list", [acorn.WAIT, acorn.RESCAN, acorn.LIST], True),
 ]

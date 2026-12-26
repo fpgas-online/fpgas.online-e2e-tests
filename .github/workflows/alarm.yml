@@ -49,8 +49,12 @@ jobs:
     # agree. The docs repository is public: read with this workflow's own token, nothing more.
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check out the docs' default branch
         uses: actions/checkout@v4
         with:

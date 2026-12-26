@@ -405,15 +405,28 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
     programming = terminal.run(load_command(path), timeout=LOAD_TIMEOUT)
     status, status_detail = terminal.exit_status()
     loaded, loaded_detail = loader.loaded(programming.text, status)
-    terminal.run(RELEASE_PINS)  # load.md step 6, whatever the load did: the loader drove the pins either way
-    pins_status, pins_read = terminal.exit_status()
-    pins = f"`{RELEASE_PINS}` (load.md step 6): exit status {pins_status} ({pins_read})"
+    # load.md step 6, whatever the load did: the loader drove the pins either way. A command that cannot be typed or
+    # does not return is folded into what is reported, never raised over the load's own result (the load is judged
+    # next, with its output); after it nothing more is typed but the cleanup.
+    try:
+        terminal.run(RELEASE_PINS)
+        pins_status, pins_read = terminal.exit_status()
+        pins_lost = None
+        # The loop's exit status is that of its last `pinctrl` (pin 11); only a read-back would show all four.
+        pins = f"`{RELEASE_PINS}` (load.md step 6): exit status {pins_status} ({pins_read})"
+    except (TerminalBusy, TerminalLost, TimeoutError) as exc:
+        pins_status, pins_lost = None, exc
+        pins = f"`{RELEASE_PINS}` (load.md step 6) could not be typed or did not return ({exc}); {OFF_THE_BUS}"
+    failed_after = ""
+    if not loaded:
+        failed_after = f"; {pins}" + ("" if pins_lost else f"; {_after_a_failed_load(terminal, evidence)}")
     evidence.ground_truth(
         "openFPGALoader programmed the FPGA (`done 1`, exit status 0)",
         loaded,
-        detail=f"{loaded_detail} ({status_detail}); output: {quoted(programming.text, tail=400)}"
-        + ("" if loaded else f"; {pins}; {_after_a_failed_load(terminal, evidence)}"),
+        detail=f"{loaded_detail} ({status_detail}); output: {quoted(programming.text, tail=400)}{failed_after}",
     )
+    if pins_lost:
+        evidence.ground_truth("the terminal took the page's pins command (load.md step 6)", False, detail=pins)
 
     terminal.run(WAIT)
     terminal.run(RESCAN)
@@ -431,7 +444,9 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
             )
             # Judged after the card was looked for, so that a failure here never leaves the card unlooked-for.
             evidence.ground_truth(
-                "the JTAG pins were put back to inputs (exit status 0)", pins_status == 0, detail=pins
+                "the page's command to put the JTAG pins back to inputs returned exit status 0",
+                pins_status == 0,
+                detail=pins,
             )
             return
         if attempt < RESCAN_TRIES:

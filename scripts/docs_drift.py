@@ -45,7 +45,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     commit = _git(args.docs, "rev-parse", "--verify", f"{args.ref}^{{commit}}").strip()
-    print(f"reading {docpins.DOCS_REPO} {args.ref}: {commit} (fetch the checkout first to be current)")
+    hint = " (fetch the checkout first to be current)" if args.ref.startswith("origin/") else ""
+    print(f"reading {docpins.DOCS_REPO} {args.ref}: {commit}{hint}")
     current = {page: docpins.console_blocks(_git(args.docs, "show", f"{commit}:{page}")) for page in PAGES}
     fresh = docpins.render(commit, current, COMMAND)
     if args.write:
