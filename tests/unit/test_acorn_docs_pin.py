@@ -59,12 +59,6 @@ PAGE = [
     ),
     Block("To make a design: the tools", ["uv sync --extra build"], False, NOT_BUILT),
     Block(
-        "To make a design: the chip database's folder",
-        ['export CHIPDB="$PWD/chipdb"', 'mkdir -p "$CHIPDB"'],
-        False,
-        NOT_BUILT,
-    ),
-    Block(
         "To make a design: the build",
         [
             'GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --variant cle-215+'
