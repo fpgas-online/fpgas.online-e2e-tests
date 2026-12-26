@@ -1,10 +1,15 @@
 """Has the Acorn load page moved on from the copy the unit tests pin the recipe to?
 
-Run by hand, not in unit CI (that has no network and no docs checkout):
+By hand:
 
     uv run python scripts/docs_drift.py <a checkout of fpgas-online/fpgas.online-docs>
 
-It is read-only: it reads the pages at the checkout's origin/HEAD as last fetched (never the working tree), and
+and in CI, as the `docs-drift` job of the unit workflow (every pull request and push to main) and of the alarm
+workflow (its scheduled runs), on a fresh checkout of the docs' default branch with `--ref HEAD`. Exit status 1 fails
+that job, and the diff is in its log. The unit tests themselves stay offline: they read only the vendored copy.
+
+It is read-only: it reads the pages at the checkout's origin/HEAD as last fetched (never the working tree; `--ref`
+names another commit, such as HEAD of a fresh checkout), and
 compares their console blocks with tests/unit/data/acorn-load-docs.txt. Fetch first, `git -C <checkout> fetch
 origin`, to compare with the docs as they are now; it prints the commit it read. Exit status 0: no drift; 1: drift,
 with a diff. With `--write` it rewrites the vendored file from origin/HEAD instead (the only file it writes); then the
@@ -30,15 +35,18 @@ def _git(docs: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(docs), *args], check=True, capture_output=True, text=True).stdout
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("docs", type=Path, help="a checkout of fpgas-online/fpgas.online-docs")
-    parser.add_argument("--write", action="store_true", help="rewrite the vendored file from origin/HEAD")
-    args = parser.parse_args()
+    parser.add_argument("--write", action="store_true", help="rewrite the vendored file from the docs' ref")
+    parser.add_argument(
+        "--ref", default="origin/HEAD", help="the docs commit to read (default origin/HEAD, as last fetched)"
+    )
+    args = parser.parse_args(argv)
 
-    commit = _git(args.docs, "rev-parse", "origin/HEAD").strip()
-    print(f"reading {docpins.DOCS_REPO} origin/HEAD as last fetched: {commit} (fetch the checkout first to be current)")
-    current = {page: docpins.console_blocks(_git(args.docs, "show", f"origin/HEAD:{page}")) for page in PAGES}
+    commit = _git(args.docs, "rev-parse", "--verify", f"{args.ref}^{{commit}}").strip()
+    print(f"reading {docpins.DOCS_REPO} {args.ref}: {commit} (fetch the checkout first to be current)")
+    current = {page: docpins.console_blocks(_git(args.docs, "show", f"{commit}:{page}")) for page in PAGES}
     fresh = docpins.render(commit, current, COMMAND)
     if args.write:
         VENDORED.write_text(fresh)
