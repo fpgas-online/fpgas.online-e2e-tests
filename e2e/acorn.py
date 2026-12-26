@@ -417,6 +417,14 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
     except (TerminalBusy, TerminalLost, TimeoutError) as exc:
         pins_status, pins_lost = None, exc
         pins = f"`{RELEASE_PINS}` (load.md step 6) could not be typed or did not return ({exc}); {OFF_THE_BUS}"
+    # The whole capture line, as its own record (e2e-tests issue 132): what a recurrence needs, from the log alone.
+    seen = loader.capture(programming.text)
+    captured = loader.describe(seen)
+    evidence.claim(
+        "openFPGALoader printed its last capture line (isc_done, isc_ena, init, done)",
+        seen is not None,
+        detail=captured,
+    )
     failed_after = ""
     if not loaded:
         failed_after = f"; {pins}" + ("" if pins_lost else f"; {_after_a_failed_load(terminal, evidence)}")
@@ -456,7 +464,7 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
         False,
         detail=f"after {RESCAN_TRIES} tries {RESCAN_INTERVAL:.0f} s apart {shown}. The card did not come back: "
         "it is off the PCIe bus until a person resets it. Nothing else was done: no reset, no power cycle; "
-        f"{pins}",
+        f"{pins}; the loader's last capture: {captured}",
     )
 
 
