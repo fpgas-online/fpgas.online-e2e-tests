@@ -26,10 +26,11 @@ On the picked board the scheduled run does six things at welland, and the first 
   on a line of its own. Each answer is read three ways: the bytes the terminal's WebSocket carried, a copy through the
   clipboard, and OCR of the screen. The first two must show it, and the screen must show it or read like the first.
 - It logs in with the ssh command the page prints, using the password from the login banner, and runs `hostname`.
-  The answer must name the same board. Its ssh sends the terminal type an ordinary terminal sends, `xterm-256color`,
-  so the login gets a window of its own in the shared tmux session, as a visitor's does. Before that change the
-  login sent none and got a plain shell (fpgas.online-e2e-tests issue 122). The log shows the lines the Pi printed
-  before tmux started, and the version of setup-pi on the board, which the same login reads with `dpkg-query`.
+  The answer must name the same board. Its ssh sends `xterm-256color`, the terminal type an ordinary terminal sends.
+  So the login gets a window of its own in the shared tmux session, as a visitor's does. Until fpgas.online-e2e-tests
+  PR 123 (26 Dec 2026), it sent no terminal type and got a plain shell (issue 122 there). The run's log shows the lines
+  the Pi printed before tmux started. It also shows the version of setup-pi on the board, which the same login reads
+  with `dpkg-query`.
 - At welland, it reads the line under the board page's title. That line must be the one the site writes for an offered board whose
   boot check passed: "Passed its boot check …, and has been running since." The line could instead say the board is
   restarting, is offline, or is not offered, that the site could not read the board's state, or that its boot check has
@@ -194,7 +195,8 @@ An example of an open alarm is
 
 The alarm opens an issue and sets nothing else: no assignee, no label, no mention. Whoever watches the repository
 fpgas-online/fpgas.online-e2e-tests on GitHub gets GitHub's usual notification for a new issue or comment. Each
-site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 6 hours, which, with the gaps above, is often.
+site's `/management/` page also shows "Browser test: stopped" when the newest result it reads is older than 24 hours,
+the same threshold as the alarms. Of the gaps above, only the longest two (25.3 and 34.8 hours) were that long.
 
 ## Running it by hand
 
