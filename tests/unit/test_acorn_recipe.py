@@ -21,7 +21,7 @@ from tests.unit.test_acorn_decisions import (
     LS_LINK_11,
     LS_LINK_13,
 )
-from tests.unit.test_acorn_docs_pin import GPIOCHIP0, LOAD
+from tests.unit.test_acorn_docs_pin import GPIOCHIP0, PAGE
 from tests.unit.test_acorn_gate import REVIEW_STREAMS
 
 NAME = "acorn-cle-215p-sqrl_acorn.bit"
@@ -73,6 +73,8 @@ class FakeTerminal:
             acorn.LIST: ["", LISTED],  # gone after the detach, back after the rescan
             acorn.ABSENT: acorn.GONE_TOKEN,
             LOADER: LOADED,
+            acorn.RELEASE_PINS: "",
+            acorn.WAIT: "",
             acorn.RESCAN: "1",
             CLEANUP: "",
             **(replies or {}),
@@ -164,6 +166,9 @@ def test_a_converted_cle_215p_goes_through_every_step_in_order_and_is_cleaned_up
         ECHO,
         LOADER,
         ECHO,
+        acorn.RELEASE_PINS,
+        ECHO,
+        acorn.WAIT,
         acorn.RESCAN,
         acorn.LIST,
         CLEANUP,
@@ -187,9 +192,10 @@ def test_done_1_and_the_card_coming_back_are_two_separate_ground_truths():
 def test_every_command_typed_is_one_the_docs_give_the_gates_positive_check_or_the_cleanup():
     terminal = FakeTerminal(replies={acorn.LS_GPIOCHIP0: [LS_LINK_11, LS_LINK_13]})
     drive(terminal)
-    docs = {c for block in LOAD + GPIOCHIP0 for c in docpins.commands(block)}
+    docs = {c for placed in PAGE if placed.typed for c in placed.commands}
+    docs |= {c for block in GPIOCHIP0 for c in docpins.commands(block)}
     substituted = {
-        acorn.load_command("Uploads/design.bit"): LOADER,
+        acorn.load_command("/home/pi/Uploads/design.bit"): LOADER,
         acorn.link_command(15): acorn.link_command(13),
     }
     assert acorn.ABSENT not in docs  # the one deviation, recorded in the PR
@@ -277,3 +283,15 @@ def test_a_terminal_lost_after_the_detach_is_a_failure_that_says_the_card_is_off
     _, _, said = drive_failing(terminal)
     assert LOADER not in terminal.typed
     assert "off the PCIe bus" in said
+
+
+def test_every_block_the_page_map_calls_typed_is_typed_in_a_run():
+    terminal = FakeTerminal(replies={acorn.LS_GPIOCHIP0: [LS_LINK_11, LS_LINK_13]})
+    drive(terminal)
+    spelled = {acorn.load_command("/home/pi/Uploads/design.bit"): LOADER}
+    for placed in PAGE:
+        for command in placed.commands:
+            if placed.typed:
+                assert spelled.get(command, command) in terminal.typed, (placed.where, command)
+            else:
+                assert command not in terminal.typed, (placed.where, command)

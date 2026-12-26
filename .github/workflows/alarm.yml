@@ -12,6 +12,9 @@ name: alarm
 # What it cannot catch: GitHub stopping every schedule in this repository,
 # this one included. Only a check from outside the repository would; that
 # needs a credential with write access here, which this repository does not have.
+#
+# docs-drift rides on these runs (issue 124): the same check as the unit workflow's, so a docs change
+# is seen when no pull request is open here, at no extra scheduled start.
 
 on:
   schedule:
@@ -39,3 +42,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run python -m e2e.run_alarm
+
+  docs-drift:
+    # Has the visitor's Acorn load page moved on from the copy tests/unit/data/acorn-load-docs.txt pins the recipe to
+    # (issue 124)? Fails with the diff if so: re-vendor with scripts/docs_drift.py --write and bring the recipe to
+    # agree. The docs repository is public: read with this workflow's own token, nothing more.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the docs' default branch
+        uses: actions/checkout@v4
+        with:
+          repository: fpgas-online/fpgas.online-docs
+          path: docs-checkout
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - name: Compare the Acorn load page's console blocks with the vendored copy
+        run: uv run python scripts/docs_drift.py docs-checkout --ref HEAD

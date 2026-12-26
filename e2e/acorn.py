@@ -35,8 +35,12 @@ IDENTIFY = f"lspci -vnn -s {SLOT} | head -2"  # load.md step 2
 GPIODETECT = "sudo gpiodetect"  # gpiochip0.inc
 LS_GPIOCHIP0 = "ls -l /dev/gpiochip0"  # gpiochip0.inc
 DETACH = f"echo 1 | sudo tee /sys/bus/pci/devices/{SLOT}/remove"  # load.md step 3
-RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 6
-# load.md step 6's listing. It is also the detach gate's: step 3 says only "the card no longer shows in `lspci`", and
+# load.md step 6: openFPGALoader leaves three of the four JTAG pins driven (test-designs issue 120), so they are put
+# back to inputs after the load, before the card is looked for again.
+RELEASE_PINS = "for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done"
+WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus"
+RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 7
+# load.md step 7's listing. It is also the detach gate's: step 3 says only "the card no longer shows in `lspci`", and
 # this is the page's own command that lists that one slot.
 LIST = f"lspci -nn -s {SLOT}"
 # NOT in the docs: the detach gate's positive check. An absence alone is not enough, because the terminal's readings
@@ -264,9 +268,10 @@ def came_back(output: str) -> tuple[bool, str]:
 
 # -- the driver ------------------------------------------------------------------------------------------------------
 
-# load.md gives no delay between the rescan and the listing. The rescan enumerates the bus before it returns, so a
-# card whose link is up shows at once; the tries only cover a link that trains a little later. Five tries two seconds
-# apart: ten seconds in all, short enough that a card which is not coming back is reported at once.
+# load.md step 7 waits one second (`sleep 1`, typed as the page gives it) before the rescan, and none between the rescan
+# and the listing. The rescan enumerates the bus before it returns, so a card whose link is up shows at once; the
+# tries repeat only the listing, and cover a link that trains a little later. They do not repeat the rescan. Five
+# tries two seconds apart: ten seconds in all, short enough that a card which is not coming back is reported at once.
 RESCAN_TRIES = 5
 RESCAN_INTERVAL = 2.0  # seconds
 LOAD_TIMEOUT = 180.0  # seconds: the same as the Arty load in e2e.journeys, as the plan gives; Phase 2 measures it
@@ -300,9 +305,11 @@ def load_through_the_terminal(
       3. gpiochip0 made the header's GPIO chip, as the include says, or stop. This comes before the detach, not after
          it as on the page: it does not touch the card, and a stop here then leaves the card on the bus;
       4. `may_disrupt()` again, the detach, and the GATE (`detach_gate`), or the loader is never typed;
-      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`); after a failed load that returned to the
-         prompt, one rescan and listing, recorded, then the failure;
-      6. the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times.
+      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`);
+      6. once the loader returned to the prompt, loaded or not, the JTAG pins put back to inputs (`RELEASE_PINS`),
+         its exit status read; after a failed load, the wait, one rescan and listing, recorded, then the failure;
+      7. the wait (`sleep 1`), the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times; then
+         the pins' exit status is judged.
     A failure at any step raises (through `evidence`) and nothing later is typed but the cleanup: the uploaded file is
     deleted by its exact path whatever happened, once `upload()` has shown that this run wrote it. `wait(seconds)`
     waits between listings.
@@ -398,13 +405,30 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
     programming = terminal.run(load_command(path), timeout=LOAD_TIMEOUT)
     status, status_detail = terminal.exit_status()
     loaded, loaded_detail = loader.loaded(programming.text, status)
+    # load.md step 6, whatever the load did: the loader drove the pins either way. A command that cannot be typed or
+    # does not return is folded into what is reported, never raised over the load's own result (the load is judged
+    # next, with its output); after it nothing more is typed but the cleanup.
+    try:
+        terminal.run(RELEASE_PINS)
+        pins_status, pins_read = terminal.exit_status()
+        pins_lost = None
+        # The loop's exit status is that of its last `pinctrl` (pin 11); only a read-back would show all four.
+        pins = f"`{RELEASE_PINS}` (load.md step 6): exit status {pins_status} ({pins_read})"
+    except (TerminalBusy, TerminalLost, TimeoutError) as exc:
+        pins_status, pins_lost = None, exc
+        pins = f"`{RELEASE_PINS}` (load.md step 6) could not be typed or did not return ({exc}); {OFF_THE_BUS}"
+    failed_after = ""
+    if not loaded:
+        failed_after = f"; {pins}" + ("" if pins_lost else f"; {_after_a_failed_load(terminal, evidence)}")
     evidence.ground_truth(
         "openFPGALoader programmed the FPGA (`done 1`, exit status 0)",
         loaded,
-        detail=f"{loaded_detail} ({status_detail}); output: {quoted(programming.text, tail=400)}"
-        + ("" if loaded else f"; {_after_a_failed_load(terminal, evidence)}"),
+        detail=f"{loaded_detail} ({status_detail}); output: {quoted(programming.text, tail=400)}{failed_after}",
     )
+    if pins_lost:
+        evidence.ground_truth("the terminal took the page's pins command (load.md step 6)", False, detail=pins)
 
+    terminal.run(WAIT)
     terminal.run(RESCAN)
     shown = ""
     for attempt in range(1, RESCAN_TRIES + 1):
@@ -418,6 +442,12 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
                 detail=f"{shown} on try {attempt} of {RESCAN_TRIES}; {screen_detail}. This shows that the card is "
                 "configured and back on the bus, not that the load happened: `done 1` shows that",
             )
+            # Judged after the card was looked for, so that a failure here never leaves the card unlooked-for.
+            evidence.ground_truth(
+                "the page's command to put the JTAG pins back to inputs returned exit status 0",
+                pins_status == 0,
+                detail=pins,
+            )
             return
         if attempt < RESCAN_TRIES:
             wait(RESCAN_INTERVAL)
@@ -425,7 +455,8 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
         f"the card came back on the PCIe bus after the rescan ({DESIGN_ID})",
         False,
         detail=f"after {RESCAN_TRIES} tries {RESCAN_INTERVAL:.0f} s apart {shown}. The card did not come back: "
-        "it is off the PCIe bus until a person resets it. Nothing else was done: no reset, no power cycle",
+        "it is off the PCIe bus until a person resets it. Nothing else was done: no reset, no power cycle; "
+        f"{pins}",
     )
 
 
@@ -433,11 +464,13 @@ def _after_a_failed_load(terminal, evidence: EvidenceLog) -> str:
     """After a load that failed but returned to the prompt: one rescan and listing, recorded, and what they showed.
 
     The likeliest failures (the GPIO chip, a missing file, JTAG not answering) leave the FPGA on its flash image, and
-    load.md step 6 says a rescan with no PCIe design is harmless ("A design without PCIe shows none"), so the card is
-    given its chance to be left as found. Never after a timeout (the loader may still hold the line) nor on a busy
-    line: WebTerminal.run refuses that, and the refusal is reported here rather than raised over the load's failure.
+    load.md's check says a rescan with no PCIe design is harmless ("A design without PCIe shows no line"), so the
+    card is given its chance to be left as found. Never after a timeout (the loader may still hold the line) nor on a
+    busy line: WebTerminal.run refuses that, and the refusal is reported here rather than raised over the load's
+    failure.
     """
     try:
+        terminal.run(WAIT)  # load.md step 7, as after a load that worked
         terminal.run(RESCAN)
         listing = terminal.run(LIST)
     except (TerminalBusy, TerminalLost, TimeoutError) as exc:
