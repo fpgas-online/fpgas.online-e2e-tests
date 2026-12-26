@@ -18,6 +18,9 @@ from tests.unit.test_acorn_recipe import (
     only_cleanup,
 )
 
+# After a failed load that returned: its status, the pins (step 6), the wait, one rescan and listing, the cleanup.
+AFTER_A_FAILED_LOAD = [ECHO, acorn.RELEASE_PINS, ECHO, acorn.WAIT, acorn.RESCAN, acorn.LIST, CLEANUP, ECHO]
+
 # -- gpiochip0 -------------------------------------------------------------------------------------------------------
 
 
@@ -49,12 +52,12 @@ def test_no_pinctrl_rp1_stops_before_the_card_is_touched():
 
 
 def test_done_0_is_a_failure_after_one_rescan_that_brings_the_card_back_as_found():
-    """The FPGA kept its flash image: load.md step 6's rescan is harmless, and the card is left as found."""
+    """The FPGA kept its flash image: a rescan is harmless (load.md's check), and the card is left as found."""
     terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED})
     evidence, _, said = drive_failing(terminal)
     assert "done 0" in said
     assert "back on the bus" in said
-    assert after(terminal.typed, LOADER) == [ECHO, acorn.RESCAN, acorn.LIST, CLEANUP, ECHO]
+    assert after(terminal.typed, LOADER) == AFTER_A_FAILED_LOAD
     assert any(e.passed and e.description.startswith("after the failed load") for e in evidence.entries)
 
 
@@ -62,7 +65,7 @@ def test_done_0_with_the_card_not_coming_back_says_it_is_off_the_bus_and_does_no
     terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED, acorn.LIST: [""]})
     evidence, recorder, said = drive_failing(terminal)
     assert "did not come back" in said and "until a person resets it" in said
-    assert after(terminal.typed, LOADER) == [ECHO, acorn.RESCAN, acorn.LIST, CLEANUP, ECHO]
+    assert after(terminal.typed, LOADER) == AFTER_A_FAILED_LOAD
     assert recorder.waits == []  # one listing, no retries
     assert any(not e.passed and e.description.startswith("after the failed load") for e in evidence.entries)
 
@@ -136,3 +139,35 @@ def test_a_file_this_run_could_not_show_it_wrote_is_never_deleted():
     assert terminal.typed == [acorn.IDENTIFY]
     kept = [e for e in evidence.entries if "deleted" in e.description]
     assert kept and not kept[0].passed and "may not be ours" in kept[0].detail
+
+
+# -- load.md steps 6 and 7: the pins and the wait ------------------------------------------------------------------
+
+
+def test_the_pins_are_put_back_to_inputs_after_the_load_and_the_wait_comes_before_the_rescan():
+    terminal = FakeTerminal()
+    evidence, _ = drive(terminal)
+    typed = terminal.typed
+    assert typed.index(LOADER) < typed.index(acorn.RELEASE_PINS) < typed.index(acorn.WAIT) < typed.index(acorn.RESCAN)
+    assert typed.index(acorn.WAIT) + 1 == typed.index(acorn.RESCAN)
+    assert any(e.passed and e.description.startswith("the JTAG pins were put back") for e in evidence.entries)
+
+
+def test_a_pin_release_that_fails_fails_the_run_after_the_card_was_looked_for():
+    terminal = FakeTerminal(statuses={acorn.RELEASE_PINS: 1})
+    evidence, _, said = drive_failing(terminal)
+    assert "pinctrl" in said and "exit status 1" in said
+    assert acorn.RESCAN in terminal.typed and acorn.LIST in after(terminal.typed, acorn.RESCAN)
+    assert any(e.passed and e.description.startswith("the card came back") for e in evidence.entries)
+
+
+def test_the_pins_are_released_after_a_failed_load_too_and_said_in_its_failure():
+    terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED})
+    _, _, said = drive_failing(terminal)
+    assert "load.md step 6" in said
+
+
+def test_no_pin_release_after_a_loader_that_never_returns():
+    terminal = FakeTerminal(hangs={LOADER}, busy={CLEANUP})
+    drive_failing(terminal)
+    assert acorn.RELEASE_PINS not in terminal.typed and acorn.WAIT not in terminal.typed

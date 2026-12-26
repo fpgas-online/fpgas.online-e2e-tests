@@ -1,16 +1,26 @@
 # Console blocks of fpgas-online/fpgas.online-docs, vendored for the unit tests. Do not edit by hand.
-# commit: de220d344beb48e3403f95f04aaf766b87ab79ba
+# commit: 35d4b2eda4580db247bff360e7cee8ce01c594dd
 # Compare with the docs' origin/HEAD: uv run python scripts/docs_drift.py <docs checkout>
 # Each page is a line `== <path in the docs repo>`, then its console blocks, each ended by a line `--`.
 == docs/user/boards/acorn/load.md
+$ git clone https://github.com/fpgas-online/fpgas.online-test-designs.git
+$ cd fpgas.online-test-designs
+--
+$ uv sync --extra build
+--
+$ uv run python designs/uart/gateware/uart_soc_acorn.py --toolchain openxc7 --build
+--
 $ lspci -vnn -s 0001:01:00.0 | head -2
 --
 $ echo 1 | sudo tee /sys/bus/pci/devices/0001:01:00.0/remove
 --
-$ openFPGALoader --cable libgpiod --pins 10:9:11:8 Uploads/design.bit
+$ openFPGALoader --cable libgpiod --pins 10:9:11:8 /home/pi/Uploads/design.bit
 --
 $ openFPGALoader --cable libgpiod --pins 10:9:11:8 /usr/share/fpgas-online/acorn-pcie/images/acorn-cle-215p-sqrl_acorn.bit
 --
+$ for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done
+--
+$ sleep 1
 $ echo 1 | sudo tee /sys/bus/pci/rescan
 $ lspci -nn -s 0001:01:00.0
 --
