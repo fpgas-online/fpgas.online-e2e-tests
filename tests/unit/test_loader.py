@@ -72,11 +72,14 @@ def test_only_a_whole_line_counts():
 
 # -- the whole capture line (e2e-tests issue 132) --------------------------------------------------------------------
 
-# The end of the load's output as the evidence quoted it: daily full run 52014869734, acorn-olive, log line 708.
+# The end of the load's output as the evidence quoted it: daily full run 52014869734, acorn-olive (line 708 of
+# the run's whole log, 573 of its job's own log).
 FAILED_26_DEC = (
     "Load SRAM: [==================================================] 100.00%\nDone\n\n\n\nShift IR 31\n\n\n\n"
     "ir: 1 isc_done 0 isc_ena 0 init 1 done 1"
 )
+# done 0, as the verify tests quote it (fpgas.online-test-designs tests/test_verify_boards.py NOT_LOADED).
+NOT_CONFIGURED_ARTY = "Shift IR 11\nir: 1 isc_done 0 isc_ena 0 init 1 done 0\n"
 # A good load on the same board, e2e run 52017846331, job log line 560.
 GOOD_26_DEC = "Load SRAM: [==================================================] 100.00%\nDone\n\n\nShift IR 35\n" + (
     "ir: 1 isc_done 1 isc_ena 0 init 1 done 1"
@@ -122,3 +125,14 @@ def test_the_shift_ir_printed_after_the_last_capture_line_is_not_its_own():
 def test_no_capture_line_is_said_so():
     assert capture("Load SRAM: 100.00%\n") is None
     assert describe(None) == "no `ir: ... done N` line in the output"
+
+
+def test_a_shift_ir_that_is_not_the_lines_own_capture_is_not_shown():
+    # A second load whose `Shift IR` line the terminal lost: the first load's 35 is not this line's 31.
+    out = "Shift IR 35\nir: 1 isc_done 1 isc_ena 0 init 1 done 1\nir: 1 isc_done 0 isc_ena 0 init 1 done 1\n"
+    assert capture(out).shift_ir is None
+
+
+def test_the_recorded_values_agree_with_their_lines():
+    assert capture(FAILED_26_DEC).shift_ir == "31" and capture(GOOD_26_DEC).shift_ir == "35"
+    assert capture(NOT_CONFIGURED_ARTY).shift_ir == "11"
