@@ -1,5 +1,5 @@
 # Console blocks of fpgas-online/fpgas.online-docs, vendored for the unit tests. Do not edit by hand.
-# commit: cd3aa1a99f4ae7def3015ea5e7b0164c882fe85d
+# commit: 1923a5ba8dfe83686168d77c490f70dcd6536e56
 # Compare with the docs' origin/HEAD: uv run python scripts/docs_drift.py <docs checkout>
 # Each page is a line `== <path in the docs repo>`, then its console blocks, each ended by a line `--`.
 == docs/user/boards/acorn/load.md
@@ -16,9 +16,6 @@ $ git clone https://github.com/fpgas-online/fpgas.online-test-designs.git
 $ cd fpgas.online-test-designs
 --
 $ uv sync --extra build
---
-$ export CHIPDB="$PWD/chipdb"
-$ mkdir -p "$CHIPDB"
 --
 $ GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --variant cle-215+ --toolchain openxc7 --build
 --
