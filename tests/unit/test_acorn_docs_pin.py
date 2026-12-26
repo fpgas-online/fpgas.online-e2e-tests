@@ -34,6 +34,21 @@ class Block(NamedTuple):
 # fails until the block is placed here.
 PAGE = [
     Block(
+        "To make a design: the packages and the openXC7 snap",
+        [
+            "sudo apt-get update",
+            "sudo apt-get install -y yosys gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf",
+            "wget -q https://github.com/openXC7/openXC7-snap/releases/download/0.8.2/openxc7_0.8.2_amd64.snap",
+            "sudo snap install --classic --dangerous ./openxc7_0.8.2_amd64.snap",
+            "sudo snap alias openxc7.nextpnr-xilinx nextpnr-xilinx",
+            "sudo snap alias openxc7.fasm2frames fasm2frames",
+            "sudo snap alias openxc7.xc7frames2bit xc7frames2bit",
+            "sudo snap alias openxc7.bbasm bbasm",
+        ],
+        False,
+        NOT_BUILT,
+    ),
+    Block(
         "To make a design: the clone",
         [
             "git clone https://github.com/fpgas-online/fpgas.online-test-designs.git",
@@ -44,9 +59,16 @@ PAGE = [
     ),
     Block("To make a design: the tools", ["uv sync --extra build"], False, NOT_BUILT),
     Block(
+        "To make a design: the chip database's folder",
+        ['export CHIPDB="$PWD/chipdb"', 'mkdir -p "$CHIPDB"'],
+        False,
+        NOT_BUILT,
+    ),
+    Block(
         "To make a design: the build",
         [
-            "uv run python designs/uart/gateware/uart_soc_acorn.py --toolchain openxc7 --build",
+            'GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --variant cle-215+'
+            " --toolchain openxc7 --build",
         ],
         False,
         NOT_BUILT,
