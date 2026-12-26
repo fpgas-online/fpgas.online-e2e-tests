@@ -23,11 +23,76 @@ The line is NOT printed on the PDI path of the same function (a `.pdi` file, Ver
 from __future__ import annotations
 
 import re
+from typing import NamedTuple
 
 from e2e import ocr
 
 # Whole line, so that "isc_done 1" earlier on it can never be taken for the DONE pin.
-_DONE_LINE = re.compile(r"^ir: [0-9a-f]+ isc_done [01] isc_ena [01] init [01] done (?P<done>[01])$", re.MULTILINE)
+_CAPTURE_LINE = re.compile(
+    r"^ir: (?P<ir>[0-9a-f]+) isc_done (?P<isc_done>[01]) isc_ena (?P<isc_ena>[01]) init (?P<init>[01]) "
+    r"done (?P<done>[01])$",
+    re.MULTILINE,
+)
+# The line the loader prints just before it: the whole IR capture, in hex (xilinx.cpp: "Shift IR %02x").
+_SHIFT_IR = re.compile(r"^Shift IR (?P<value>[0-9a-f]+)$", re.MULTILINE)
+
+
+class Capture(NamedTuple):
+    """The loader's last capture line, as printed, with its bits and the `Shift IR` value printed before it."""
+
+    line: str
+    shift_ir: str | None
+    isc_done: int
+    isc_ena: int
+    init: int
+    done: int
+
+
+def _readable(output: str) -> str:
+    """The terminal's text with escape sequences and carriage returns removed, each line stripped."""
+    cleaned = ocr.strip_ansi(output).replace("\r", "")
+    return "\n".join(line.strip() for line in cleaned.split("\n"))
+
+
+def capture(output: str) -> Capture | None:
+    """The loader's last capture line in the output, or None when it is not there.
+
+    Read as done_bit reads it (see there): the last whole line counts. `shift_ir` is the `Shift IR` value printed
+    before that line, or None when none is (a terminal that lost the line loses only that part).
+    """
+    text = _readable(output)
+    found = list(_CAPTURE_LINE.finditer(text))
+    if not found:
+        return None
+    last = found[-1]
+    before = [m for m in _SHIFT_IR.finditer(text) if m.end() <= last.start()]
+    return Capture(
+        line=last.group(0),
+        shift_ir=before[-1].group("value") if before else None,
+        isc_done=int(last.group("isc_done")),
+        isc_ena=int(last.group("isc_ena")),
+        init=int(last.group("init")),
+        done=int(last.group("done")),
+    )
+
+
+# e2e-tests issue 132: one load ended `isc_done 0 ... done 1` (Shift IR 31) and its card stayed off the PCIe bus;
+# every load that brought the card back had isc_done 1 (Shift IR 35). One case is not a rule, so this is said, not
+# judged.
+ISC_DONE_0 = (
+    "isc_done 0 with done 1: every load on record that brought the card back had isc_done 1 "
+    "(fpgas.online-e2e-tests issue 132)"
+)
+
+
+def describe(seen: Capture | None) -> str:
+    """The capture line as evidence: verbatim, with `Shift IR`, and what is known about isc_done 0 with done 1."""
+    if seen is None:
+        return "no `ir: ... done N` line in the output"
+    text = (f"`Shift IR {seen.shift_ir}`, " if seen.shift_ir else "") + f"`{seen.line}`"
+    if seen.done == 1 and seen.isc_done == 0:
+        text += f"; {ISC_DONE_0}"
+    return text
 
 
 def done_bit(output: str) -> int | None:
@@ -38,9 +103,8 @@ def done_bit(output: str) -> int | None:
     a second load in the same output is the one that counts. A line the terminal split by a newline is not read
     (the loader printed it in one piece, so a newline inside it is not the terminal's wrapping).
     """
-    cleaned = ocr.strip_ansi(output).replace("\r", "")
-    found = _DONE_LINE.findall("\n".join(line.strip() for line in cleaned.split("\n")))
-    return int(found[-1]) if found else None
+    seen = capture(output)
+    return seen.done if seen else None
 
 
 def loaded(output: str, exit_status: int | None) -> tuple[bool, str]:

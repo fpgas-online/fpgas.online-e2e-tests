@@ -8,6 +8,7 @@ from tests.unit.test_acorn_recipe import (
     CLEANUP,
     ECHO,
     LISTED,
+    LOADED,
     LOADER,
     NOT_CONFIGURED,
     FakeTerminal,
@@ -188,3 +189,32 @@ def test_a_pins_command_that_never_returns_after_a_failed_load_reports_the_load_
     assert "done 0" in said and "did not return" in said
     assert acorn.RESCAN not in terminal.typed
     assert after(terminal.typed, acorn.RELEASE_PINS) == [CLEANUP, ECHO]
+
+
+# -- the loader's whole capture line (e2e-tests issue 132) -----------------------------------------------------------
+
+# A load that printed `done 1` but ended with isc_done 0, as daily full run 52014869734 did on acorn-olive.
+ISC_DONE_0 = LOADED.replace("Shift IR 35\nir: 1 isc_done 1", "Shift IR 31\nir: 1 isc_done 0")
+
+
+def test_the_capture_line_is_recorded_as_its_own_claim():
+    evidence, _ = drive(FakeTerminal())
+    line = [e for e in evidence.entries if e.description.startswith("openFPGALoader printed its last capture line")]
+    assert len(line) == 1 and line[0].passed and line[0].kind.value == "claim"
+    assert line[0].detail == "`Shift IR 35`, `ir: 1 isc_done 1 isc_ena 0 init 1 done 1`"
+
+
+def test_a_card_that_does_not_come_back_names_the_capture_line_and_isc_done_0():
+    terminal = FakeTerminal(replies={LOADER: ISC_DONE_0, acorn.LIST: [""]})
+    evidence, _, said = drive_failing(terminal)
+    assert "the loader's last capture: `Shift IR 31`, `ir: 1 isc_done 0 isc_ena 0 init 1 done 1`" in said
+    assert "issue 132" in said
+    loaded = [e for e in evidence.entries if e.description.startswith("openFPGALoader programmed")]
+    assert loaded and loaded[0].passed  # judged by done 1 and the exit status, as before: said, not judged
+
+
+def test_a_load_with_no_capture_line_fails_its_claim_too():
+    terminal = FakeTerminal(replies={LOADER: "Load SRAM: 100.00%\nDone"})
+    evidence, _, _ = drive_failing(terminal)
+    line = [e for e in evidence.entries if e.description.startswith("openFPGALoader printed its last capture line")]
+    assert line and not line[0].passed and "no `ir:" in line[0].detail
