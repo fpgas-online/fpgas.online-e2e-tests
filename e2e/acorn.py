@@ -23,7 +23,7 @@ from e2e.quote import quoted
 from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
-# fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "the board
+# fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "The board
 # is named in the PCI subsystem ID: `1e24:021f` for a CLE-215+ and `1e24:0101` for a CLE-101".
 DESIGN_ID = "10ee:7021"
 CLE215P_SUBSYSTEM = "1e24:021f"
@@ -40,7 +40,7 @@ DETACH = f"echo 1 | sudo tee /sys/bus/pci/devices/{SLOT}/remove"  # load.md step
 RELEASE_PINS = "for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done"
 WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus"
 RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 7
-# load.md step 7's listing. It is also the detach gate's: step 3 says only "the card no longer shows in `lspci`", and
+# load.md step 7's listing. It is also the detach gate's: step 3 says only "so that `lspci` no longer lists it", and
 # this is the page's own command that lists that one slot.
 LIST = f"lspci -nn -s {SLOT}"
 # NOT in the docs: the detach gate's positive check. An absence alone is not enough, because the terminal's readings
@@ -71,7 +71,7 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.bit")
 
 
 def uploaded_path(name: str) -> str:
-    """Where the page's upload button puts a file (load.md step 1: "into `/home/pi/Uploads/`").
+    """Where the page's upload button puts a file (load.md step 1: "puts it in `/home/pi/Uploads/`").
 
     Spelled from the home directory because the shared shell need not be in it. Raises ValueError for a name that
     could make the path, or a command built from it, reach any other file.
@@ -472,10 +472,10 @@ def _after_a_failed_load(terminal, evidence: EvidenceLog) -> str:
     """After a load that failed but returned to the prompt: one rescan and listing, recorded, and what they showed.
 
     The likeliest failures (the GPIO chip, a missing file, JTAG not answering) leave the FPGA on its flash image, and
-    load.md's check says a rescan with no PCIe design is harmless ("A design without PCIe shows no line"), so the
-    card is given its chance to be left as found. Never after a timeout (the loader may still hold the line) nor on a
-    busy line: WebTerminal.run refuses that, and the refusal is reported here rather than raised over the load's
-    failure.
+    load.md's check says a rescan with no PCIe design is harmless ("A design without PCIe, such as the UART design,
+    shows no line there"), so the card is given its chance to be left as found. Never after a timeout (the loader may
+    still hold the line) nor on a busy line: WebTerminal.run refuses that, and the refusal is reported here rather
+    than raised over the load's failure.
     """
     try:
         terminal.run(WAIT)  # load.md step 7, as after a load that worked
