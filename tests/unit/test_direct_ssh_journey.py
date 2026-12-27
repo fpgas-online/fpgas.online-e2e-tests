@@ -142,3 +142,23 @@ def test_a_failed_login_is_one_failed_claim(monkeypatch):
     log, _ = _unknown(monkeypatch, raises=SshFailed("no shell prompt"))
     assert [e.description for e in log.failures] == [
         "`ssh -4 -p 24422 pi@welland.fpgas.online` logs in with TERM=xterm-kitty"]
+
+
+def test_the_unknown_terminal_login_is_asked_only_where_setup_pi_s_fallback_is_known():
+    from e2e.sites import UNKNOWN_TERMINAL_FALLBACK_SITES
+
+    assert UNKNOWN_TERMINAL_FALLBACK_SITES == {"welland"}
+
+
+def test_at_a_site_whose_setup_pi_is_not_known_it_skips_before_opening_a_board():
+    import pytest
+
+    from tests.shared.test_direct_ssh import (
+        test_a_terminal_the_board_does_not_know_gets_a_plain_shell_and_says_why as t,
+    )
+
+    def board_page(*_args, **_kwargs):
+        raise AssertionError("a board was opened")
+
+    with pytest.raises(pytest.skip.Exception, match="not asked: ps1's setup-pi version is not known to us"):
+        t(SimpleNamespace(name="ps1"), board_page, EvidenceLog(), None)
