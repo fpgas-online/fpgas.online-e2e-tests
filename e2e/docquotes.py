@@ -8,8 +8,10 @@ held to the page twice:
 - online, scripts/docs_drift.py (the `docs-drift` CI job): each quote appears in its page at the docs commit read,
   and the job fails, naming it, when the page no longer says it.
 
-Both compare text flattened by `flat`: line breaks and runs of spaces are one space, a Markdown link is its text, and
-a comment's leading `#` is dropped, so that wrapping a line never counts as a change of words.
+Both compare text flattened by `flat`: line breaks and runs of spaces are one space, a Markdown link is its text, bold
+`**` markers are dropped, and so is a comment's leading `#`, so that wrapping a line never counts as a change of words.
+A quote is a whole sentence of the page and must stand there between word boundaries: a fragment could still be found
+in a page that had turned its meaning round ("never type it in place of ..."), a whole sentence cannot.
 """
 
 from __future__ import annotations
@@ -44,19 +46,20 @@ QUOTES = (
     ),
     Quote(
         LOAD,
-        "in place of `design.bit`",
+        "Load the design into SRAM: your file with the first command, its name in place of `design.bit`, or the"
+        " ready one with the second.",
         ("e2e/acorn.py",),
         "load_command types step 5's command with the uploaded file's path in it: these words allow that",
     ),
     Quote(
         LOAD,
-        "puts it in `/home/pi/Uploads/`",
+        "Upload the file with the page's upload button, which puts it in `/home/pi/Uploads/` on the host.",
         ("e2e/acorn.py",),
         "uploaded_path is this folder (spelled from ~): the test loads and deletes the file there",
     ),
     Quote(
         LOAD,
-        "Wait one second, then rescan the bus",
+        "Wait one second, then rescan the bus and list the card again.",
         ("e2e/acorn.py",),
         "WAIT is `sleep 1`: the length of the wait is the page's",
     ),
@@ -73,10 +76,15 @@ _COMMENT = re.compile(r"^\s*#\s?", re.MULTILINE)
 
 
 def flat(text: str) -> str:
-    """Text as words: Markdown links as their text, comment markers dropped, every run of whitespace one space."""
-    return " ".join(_COMMENT.sub("", _LINK.sub(r"\1", text)).split())
+    """Text as words: links as their text, bold and comment markers dropped, every run of whitespace one space."""
+    return " ".join(_COMMENT.sub("", _LINK.sub(r"\1", text)).replace("**", "").split())
+
+
+def says(text: str, quote: str) -> bool:
+    """Whether `text` says `quote`, as words: flattened, and with no word running on at either end."""
+    return re.search(rf"(?<!\w){re.escape(flat(quote))}(?!\w)", flat(text)) is not None
 
 
 def missing(quotes, texts: dict[str, str]) -> list[Quote]:
-    """The quotes whose words their page (a key of `texts`) no longer contains."""
-    return [q for q in quotes if flat(q.text) not in flat(texts[q.page])]
+    """The quotes whose words their page (a key of `texts`) no longer says."""
+    return [q for q in quotes if not says(texts[q.page], q.text)]

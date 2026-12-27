@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from e2e import docquotes
-from e2e.docquotes import QUOTES, Quote, flat, missing
+from e2e.docquotes import QUOTES, Quote, flat, missing, says
 
 ROOT = Path(__file__).parents[2]
 
@@ -29,7 +29,22 @@ def test_line_breaks_links_and_comment_markers_are_not_changes_of_words():
     assert flat(QUOTES[-1].text) in flat(comment)
 
 
+def test_there_are_quotes_to_check():
+    assert len(QUOTES) >= 6
+
+
 def test_a_page_that_rewords_a_quote_loses_it():
-    quote = Quote(docquotes.LOAD, "Wait one second, then rescan the bus", ("e2e/acorn.py",), "why")
+    quote = Quote(docquotes.LOAD, "Wait one second, then rescan the bus.", ("e2e/acorn.py",), "why")
     assert missing([quote], {docquotes.LOAD: "7. Wait a second, then rescan the bus."}) == [quote]
-    assert missing([quote], {docquotes.LOAD: "7. Wait one second, then rescan the bus and list it."}) == []
+    assert missing([quote], {docquotes.LOAD: "7. Wait one second, then rescan the bus. Then list it."}) == []
+
+
+def test_a_quote_must_stand_between_word_boundaries():
+    assert not says("then rescan the buses twice.", "rescan the bus")
+    # a whole sentence, capital to full stop, cannot be found in a page that turned its meaning round
+    assert not says("Never load the design into SRAM with it.", "Load the design into SRAM with it.")
+    assert says("Then rescan the bus.", "rescan the bus")
+
+
+def test_bold_on_the_page_is_not_a_change_of_words():
+    assert says("1. Upload it with the page's **upload** button.", "Upload it with the page's upload button.")

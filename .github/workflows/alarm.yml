@@ -46,7 +46,8 @@ jobs:
   docs-drift:
     # Has the visitor's Acorn load page moved on from the copy tests/unit/data/acorn-load-docs.txt pins the recipe to
     # (issue 124)? Fails with the diff if so: re-vendor with scripts/docs_drift.py --write and bring the recipe to
-    # agree. The docs repository is public: read with this workflow's own token, nothing more.
+    # agree. It also fails, naming it, when a page no longer says a sentence of e2e/docquotes.py QUOTES: reword or drop
+    # that quote by hand. The docs repository is public: read with this workflow's own token, nothing more.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

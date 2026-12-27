@@ -41,7 +41,7 @@ class FixtureHashMismatch(RuntimeError):
 # the plain journey try a one-command `openFPGALoader` on an Acorn. The Arty fixture stays the local file,
 # fixtures/counter_test/top.bit.
 RELEASE_FIXTURES: dict[tuple[str, str], ReleaseFixture] = {
-    # The design the docs call "the ready one", for a converted CLE-215+. Hash and size: line
+    # load.md step 5's ready design (the fpgas.online Acorn design), for a converted CLE-215+. Hash and size: line
     # "2cf44748...  acorn-cle-215p-sqrl_acorn.bit" of the SHA256SUMS asset of this tag, and the asset's size in the API.
     ("acorn", "cle-215p"): ReleaseFixture(
         tag="vivado-bitstreams-acorn-pcie-20261001-ge568a408e7bd",

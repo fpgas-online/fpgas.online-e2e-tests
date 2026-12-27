@@ -71,7 +71,7 @@ def test_a_ref_that_is_no_commit_stops_loudly(docs):
 def test_a_page_that_no_longer_says_a_quoted_sentence_fails_and_names_it(docs, capsys):
     repo, _ = docs
     vendored = docs_drift.docpins.read(docs_drift.VENDORED)
-    wait = "Wait one second, then rescan the bus"
+    wait = "Wait one second, then rescan the bus and list the card again."
     reworded = _commit(repo, vendored.blocks, "step 7 reworded", drop=wait)
     assert docs_drift.main([str(repo), "--ref", reworded]) == 1
     out = capsys.readouterr().out

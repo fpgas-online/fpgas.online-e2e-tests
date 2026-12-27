@@ -38,7 +38,7 @@ DETACH = f"echo 1 | sudo tee /sys/bus/pci/devices/{SLOT}/remove"  # load.md step
 # load.md step 6: openFPGALoader leaves three of the four JTAG pins driven (test-designs issue 120), so they are put
 # back to inputs after the load, before the card is looked for again.
 RELEASE_PINS = "for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done"
-WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus" (e2e/docquotes.py)
+WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus and list the card again." (e2e/docquotes.py)
 RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 7
 # load.md step 7's listing. It is also the detach gate's: step 3 gives no command of its own to show that the card is
 # gone, and this is the page's own command that lists that one slot.
@@ -65,7 +65,11 @@ def link_command(chip: int) -> str:
 
 
 def load_command(path: str) -> str:
-    """load.md step 5, with the uploaded file "in place of `design.bit`" (e2e/docquotes.py)."""
+    """load.md step 5, with the uploaded file in the place it gives (e2e/docquotes.py).
+
+    "Load the design into SRAM: your file with the first command, its name in place of `design.bit`, or the ready one
+    with the second."
+    """
     return f"openFPGALoader --cable libgpiod --pins {PINS} {path}"
 
 
@@ -74,7 +78,9 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.bit")
 
 
 def uploaded_path(name: str) -> str:
-    """Where the page's upload button puts a file (load.md step 1: "puts it in `/home/pi/Uploads/`"; e2e/docquotes.py).
+    """Where the page's upload button puts a file (load.md step 1; e2e/docquotes.py).
+
+    "Upload the file with the page's upload button, which puts it in `/home/pi/Uploads/` on the host."
 
     Spelled from the home directory because the shared shell need not be in it. Raises ValueError for a name that
     could make the path, or a command built from it, reach any other file.
