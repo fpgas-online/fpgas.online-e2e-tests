@@ -20,7 +20,7 @@ GPIOCHIP0 = VENDORED.blocks["docs/boards/acorn/inc/gpiochip0.inc"]
 
 READY = "/usr/share/fpgas-online/acorn-pcie/images/acorn-cle-215p-sqrl_acorn.bit"
 NOT_BUILT = "not typed: the test does not build a design; it uploads a prebuilt `.bit` (step 1) and loads that"
-# The page: "The ready design has a bridge there, UARTBone, and no console, so it gives no prompt."
+# The page: "The ready design has a bridge there, UARTBone, and no console, so it gives no prompt." (e2e/docquotes.py)
 NO_CONSOLE = "not typed: the test loads the ready design, which has no console on the serial port, so no prompt to read"
 
 
