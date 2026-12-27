@@ -13,10 +13,12 @@ on:
   schedule:
     # Four slots an hour, away from minute 0, but a scheduled run tests only
     # when no scheduled run that tested started in the last 4 h 30 min
-    # (e2e/schedule_due.py). GitHub drops and delays schedule slots: about one
-    # in five of the two-hourly slots started (#87), so more slots narrow the
-    # gaps between runs that test; the due rule keeps the testing to about one
-    # run in 4 h 30 min. A slot that is not due costs two jobs of a few seconds.
+    # (e2e/schedule_due.py), and tests only the sites no scheduled run tested in that
+    # time: each site has its own clock (#121). GitHub drops and delays schedule
+    # slots: about one in five of the two-hourly slots started (#87), so more slots
+    # narrow the gaps between runs that test; the due rule keeps the testing to about
+    # one test of each site in 4 h 30 min. A slot that is not due costs two jobs of a
+    # few seconds.
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
     inputs:
@@ -88,8 +90,9 @@ jobs:
   plan:
     # Which sites to test. This cannot be a job-level `if` on the matrix job:
     # the `matrix` context is not available when job-level `if` is evaluated.
-    # Also whether this run tests at all (a scheduled run within 4 h 30 min of the
-    # last tested one does not), and the six-hourly slot it serves.
+    # Also whether this run tests at all, and which sites (a scheduled run tests a
+    # site only 4 h 30 min after the last scheduled run that tested it, #121), and
+    # the six-hourly slot it serves.
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -111,13 +114,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m e2e.schedule_due >> "$GITHUB_OUTPUT"
       - id: pick
+        # A dispatch for one site tests that site. Otherwise the sites are
+        # e2e.schedule_due's: on a schedule only the due ones (#121), on a
+        # dispatch for both, every site.
         env:
           WANTED: ${{ inputs.site || 'both' }}
+          DUE_SITES: ${{ steps.due.outputs.sites }}
         run: |
           case "$WANTED" in
             welland) echo 'sites=["welland"]' >> "$GITHUB_OUTPUT" ;;
             ps1)     echo 'sites=["ps1"]'     >> "$GITHUB_OUTPUT" ;;
-            *)       echo 'sites=["welland","ps1"]' >> "$GITHUB_OUTPUT" ;;
+            *)       echo "sites=$DUE_SITES" >> "$GITHUB_OUTPUT" ;;
           esac
       - id: hold
         name: Is a deploy in progress at a site
@@ -138,13 +145,13 @@ jobs:
         run: python3 -m e2e.deploy_hold >> "$GITHUB_OUTPUT"
 
   not-due:
-    # A run that is not due (a scheduled run within 4 h 30 min of the last tested
-    # one, or any run whose every site a deploy holds, #66) tests nothing, and
+    # A run that is not due (a scheduled run within 4 h 30 min of the last test of
+    # every site, or any run whose every site a deploy holds, #66) tests nothing, and
     # ends as success, unless a site's hold could not be read: then that site's
     # unreadable job fails, and the run with it (#68). Otherwise, as success:
     # every machine reader passes over it (the site's status page reads only a
-    # shared job that succeeded or failed, e2e.schedule_due counts a skipped
-    # unit job as not tested, e2e.run_alarm skips a run that tested no site and
+    # shared job that succeeded or failed, e2e.schedule_due counts a site whose
+    # shared job was skipped as not tested, e2e.run_alarm skips a run that tested no site and
     # did not fail). For a person, this job says so in the job list and the
     # summary, with the plan job's reason (#55). This job never cancels the run:
     # a cancelled scheduled run may send mail, and that cannot be ruled out. The
