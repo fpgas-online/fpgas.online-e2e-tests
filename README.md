@@ -60,8 +60,8 @@ activity in the repository. Each site's `/management/` page then reads
     gh workflow enable e2e.yml --repo fpgas-online/fpgas.online-e2e-tests
     gh workflow enable daily-full.yml --repo fpgas-online/fpgas.online-e2e-tests
 
-The workflow asks to run four times an hour and tests when no scheduled run
-tested in the last 4 hours 30 minutes; GitHub starts it less often (see
+The workflow asks to run four times an hour and tests each site when no scheduled run
+tested that site in the last 4 hours 30 minutes; GitHub starts it less often (see
 [The browser test and its alarm](docs/browser-test.md), which has the
 measurement), so tests can be many hours
 apart. Each runs on one randomly chosen board per site, and
@@ -224,7 +224,7 @@ other or keep its issue open. A hand-dispatched run counts like a scheduled
 one: a run on one chosen board that passes closes that site's issue. A run
 that broke before testing (failed unit tests, a failed plan job, a workflow
 that did not start) counts as a failure at every site. A scheduled run that
-skips its tests (within 4 h 30 min of the last tested one) counts as a start,
+skips its tests (within 4 h 30 min of the last scheduled test of each site) counts as a start,
 not as a pass. A site the plan finds held by a deploy (below) gives no result: its
 issue is neither opened nor closed. A site whose hold could not be read is a failure at that site only, and its issue
 says that the site was not tested because its hold could not be read, not that it failed its test (#68). An open issue gets at most one comment a day per reason, and

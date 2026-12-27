@@ -69,9 +69,12 @@ observed", which the site's status page can tell apart from a board fault
 
 ## How often it runs
 
-The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests only if no scheduled
-run that tested started in the last 4 hours 30 minutes; a run dispatched by hand always tests, and does not count for
-that rule. One scheduled run goes at a time, so two slots that start together cannot both test. A slot that starts while
+The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests a site only if no
+scheduled run that tested that site started in the last 4 hours 30 minutes; a run dispatched by hand always tests, and
+does not count for that rule. Each site has its own clock: a site counts as tested when its own job ran, whether it
+passed or failed. A site that a deploy held, or whose job was cancelled while it waited, was not tested, so the next
+scheduled run tests it, and the other site's test does not reset it. A site that fails every time is still tested once
+in 4 hours 30 minutes, no more (fpgas.online-e2e-tests issue 121). One scheduled run goes at a time, so two slots that start together cannot both test. A slot that starts while
 another scheduled run is under way waits. GitHub keeps one waiting run and cancels an older one, which shows as
 cancelled in the run list and tested nothing. A run that does not test still ends as success in the run list. Its job
 "When not due: nothing tested" runs, and its summary says why. A scheduled run's name says that it tests only when due
@@ -84,7 +87,8 @@ start soon after the window ends likelier (fpgas.online-e2e-tests issue 87).
 A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops a
 held site, and its job `When a deploy holds a site: not tested (<site>)` says why, where `<site>` is the site's name. A
 hold that cannot be read is never "not held": that site is not tested, and its own job `When a site's deploy hold cannot
-be read: not tested (<site>)` fails, while the other site is tested. The alarm counts it at that site only, and its
+be read: not tested (<site>)` fails, while the other site is tested. That failure is the site's result, as a failed
+test is, so the hold is read again at the next due run, not at every slot. The alarm counts it at that site only, and its
 issue says the hold could not be read
 ([fpgas.online-e2e-tests issue 68](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/68)). A site without
 the hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with the hold's text; when
