@@ -109,6 +109,31 @@ def test_a_held_or_cancelled_site_stays_due_and_the_other_sites_test_does_not_re
         assert decide_sites(t + timedelta(hours=2), last)[0] == ["welland"]  # 5 h after welland's last test
 
 
+def test_a_site_whose_hold_could_not_be_read_has_its_result_and_is_not_read_again_at_every_slot():
+    """Its unreadable job failed for it: that is its result, as a test's failure is (review of PR 138)."""
+    unreadable = [
+        {"name": "unit", "conclusion": "success"},
+        {"name": "shared (welland)", "conclusion": "success"},
+        {"name": schedule_due.UNREADABLE_JOB.format(site="ps1"), "conclusion": "failure"},
+    ]
+    assert schedule_due.tested_sites(unreadable) == {"welland", "ps1"}
+    skipped = [{"name": schedule_due.UNREADABLE_JOB.format(site="ps1"), "conclusion": "skipped"}]
+    assert schedule_due.tested_sites(skipped) == set()
+
+
+def test_the_unreadable_jobs_name_is_the_alarms():
+    assert schedule_due.UNREADABLE_JOB == run_alarm.UNREADABLE_JOB
+
+
+def test_condition_1_a_site_whose_hold_can_never_be_read_is_asked_once_per_4_h_30():
+    def outcome(t, site):
+        return "unreadable" if site == "ps1" else "success"
+
+    tests = _simulate(outcome, _slots(seed=68))
+    assert all(b - a >= MIN_GAP for a, b in zip(tests["ps1"], tests["ps1"][1:]))
+    assert len(tests["ps1"]) == 22
+
+
 def test_reading_stops_once_every_site_is_found():
     read = []
 
@@ -172,7 +197,7 @@ def test_a_list_longer_than_the_bound_stops_the_run_before_reading_any_jobs(monk
     runs = [{"id": i, "start": "2026-12-27T11:00:00Z", "jobs": _jobs()} for i in range(MAX_RUNS_READ + 1)]
     asked = []
     monkeypatch.setattr(schedule_due, "_gh", _fake_gh(runs, asked))
-    with pytest.raises(SystemExit, match=f"more than the cron makes \\({MAX_RUNS_READ}\\)"):
+    with pytest.raises(SystemExit, match=f"more than the cron's slots \\({MAX_RUNS_READ}\\)"):
         last_tested_starts("o/r", 0, datetime(2026, 12, 27, 12, tzinfo=UTC))
     assert len(asked) == 2
 
@@ -212,9 +237,11 @@ def test_more_runs_than_one_page_stops_the_run(monkeypatch):
 def _simulate(outcome, slots, per_site=True):
     """Run the due rule over scheduled starts, feeding each run's jobs back as the next runs' history.
 
-    `outcome(t, site)` says what a due site's job did: success, failure, cancelled, or held (no job). `per_site`
-    False is the rule before #121: a run tests every site when its unit job ran in any earlier run of the window.
-    Returns the times each site's job ran (passed or failed), counted apart from the rule."""
+    `outcome(t, site)` says what a due site's job did: success, failure, cancelled, held (no job), or unreadable
+    (its hold could not be read: no shared job, and its unreadable job fails). `per_site` False is the rule before
+    #121: a run tests every site when its unit job ran in any earlier run of the window. Returns the times each site
+    was contacted, counted apart from the rule: its job passed or failed (it used the board), or its hold was read and
+    could not be (a request to the site, and a failed run)."""
     history: list[tuple[datetime, list[dict]]] = []
     tests: dict[str, list[datetime]] = {"welland": [], "ps1": []}
     for t in slots:
@@ -226,12 +253,17 @@ def _simulate(outcome, slots, per_site=True):
                 (s for s, j in window if any(x["name"] == "unit" and x["conclusion"] == "success" for x in j)), None
             )
             due = list(tests) if decide(t, last)[0] else []
-        ran = {site: outcome(t, site) for site in due}
-        ran = {site: c for site, c in ran.items() if c != "held"}
+        said = {site: outcome(t, site) for site in due}
+        ran = {site: c for site, c in said.items() if c in ("success", "failure", "cancelled")}
         jobs = _jobs(**ran) if due else _jobs()
-        # counted from what ran, not by the rule under test: a job that passed or failed used the board
-        for site, conclusion in ran.items():
-            if conclusion in ("success", "failure"):
+        jobs += [
+            {"name": schedule_due.UNREADABLE_JOB.format(site=site), "conclusion": "failure"}
+            for site, c in said.items()
+            if c == "unreadable"
+        ]
+        # counted from what happened, not by the rule under test
+        for site, c in said.items():
+            if c in ("success", "failure", "unreadable"):
                 tests[site].append(t)
         history.append((t, jobs))
     return tests
@@ -260,7 +292,7 @@ def test_condition_1_a_site_failing_at_every_start_is_tested_once_per_4_h_30_no_
 def test_condition_1_under_any_sequence_of_outcomes_no_site_is_tested_twice_within_4_h_30():
     for seed in range(200):
         rng = random.Random(seed)
-        choices = ["success", "failure", "cancelled", "held"]
+        choices = ["success", "failure", "cancelled", "held", "unreadable"]
 
         def outcome(t, site, rng=rng):
             return rng.choice(choices)

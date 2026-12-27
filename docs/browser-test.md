@@ -85,7 +85,8 @@ start soon after the window ends likelier (fpgas.online-e2e-tests issue 87).
 A site where a deploy is in progress is not tested: the plan job reads the site's `/fleet/deploy-hold.json` and drops a
 held site, and its job `When a deploy holds a site: not tested (<site>)` says why, where `<site>` is the site's name. A
 hold that cannot be read is never "not held": that site is not tested, and its own job `When a site's deploy hold cannot
-be read: not tested (<site>)` fails, while the other site is tested. The alarm counts it at that site only, and its
+be read: not tested (<site>)` fails, while the other site is tested. That failure is the site's result, as a failed
+test is, so the hold is read again at the next due run, not at every slot. The alarm counts it at that site only, and its
 issue says the hold could not be read
 ([fpgas.online-e2e-tests issue 68](https://github.com/fpgas-online/fpgas.online-e2e-tests/issues/68)). A site without
 the hold (404, ps1 today) is tested. A test that fails after a deploy has begun is a skip with the hold's text; when
