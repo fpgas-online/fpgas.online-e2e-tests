@@ -20,6 +20,8 @@ GPIOCHIP0 = VENDORED.blocks["docs/boards/acorn/inc/gpiochip0.inc"]
 
 READY = "/usr/share/fpgas-online/acorn-pcie/images/acorn-cle-215p-sqrl_acorn.bit"
 NOT_BUILT = "not typed: the test does not build a design; it uploads a prebuilt `.bit` (step 1) and loads that"
+# The page: "The ready design has a bridge there, UARTBone, and no console, so it gives no prompt."
+NO_CONSOLE = "not typed: the test loads the ready design, which has no console on the serial port, so no prompt to read"
 
 
 class Block(NamedTuple):
@@ -34,21 +36,6 @@ class Block(NamedTuple):
 # fails until the block is placed here.
 PAGE = [
     Block(
-        "To make a design: the packages and the openXC7 snap",
-        [
-            "sudo apt-get update",
-            "sudo apt-get install -y yosys gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf",
-            "wget -q https://github.com/openXC7/openXC7-snap/releases/download/0.8.2/openxc7_0.8.2_amd64.snap",
-            "sudo snap install --classic --dangerous ./openxc7_0.8.2_amd64.snap",
-            "sudo snap alias openxc7.nextpnr-xilinx nextpnr-xilinx",
-            "sudo snap alias openxc7.fasm2frames fasm2frames",
-            "sudo snap alias openxc7.xc7frames2bit xc7frames2bit",
-            "sudo snap alias openxc7.bbasm bbasm",
-        ],
-        False,
-        NOT_BUILT,
-    ),
-    Block(
         "To make a design: the clone",
         [
             "git clone https://github.com/fpgas-online/fpgas.online-test-designs.git",
@@ -57,12 +44,17 @@ PAGE = [
         False,
         NOT_BUILT,
     ),
-    Block("To make a design: the tools", ["uv sync --extra build"], False, NOT_BUILT),
+    Block(
+        "To make a design: the tools",
+        ["python3 scripts/install_toolchains.py openxc7 riscv", "uv sync --extra build"],
+        False,
+        NOT_BUILT,
+    ),
     Block(
         "To make a design: the build",
         [
-            'GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --variant cle-215+'
-            " --toolchain openxc7 --build",
+            'GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --no-ident-version'
+            " --variant cle-215+ --toolchain openxc7 --build",
         ],
         False,
         NOT_BUILT,
@@ -79,6 +71,13 @@ PAGE = [
     ),
     Block("step 6: the JTAG pins back to inputs", [acorn.RELEASE_PINS], True),
     Block("step 7: wait, rescan, list", [acorn.WAIT, acorn.RESCAN, acorn.LIST], True),
+    Block("The UART design's serial port: is the port free", ["fuser -v /dev/ttyAMA0"], False, NO_CONSOLE),
+    Block(
+        "The UART design's serial port: open it",
+        ["picocom -b 115200 --escape g /dev/ttyAMA0"],
+        False,
+        NO_CONSOLE,
+    ),
 ]
 
 
