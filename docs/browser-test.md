@@ -67,9 +67,12 @@ observed", which the site's status page can tell apart from a board fault
 
 ## How often it runs
 
-The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests only if no scheduled
-run that tested started in the last 4 hours 30 minutes; a run dispatched by hand always tests, and does not count for
-that rule. One scheduled run goes at a time, so two slots that start together cannot both test. A slot that starts while
+The schedule asks for a run four times an hour, at minutes 7, 22, 37 and 52. A scheduled run tests a site only if no
+scheduled run that tested that site started in the last 4 hours 30 minutes; a run dispatched by hand always tests, and
+does not count for that rule. Each site has its own clock: a site counts as tested when its own job ran, whether it
+passed or failed. A site that a deploy held, or whose job was cancelled while it waited, was not tested, so the next
+scheduled run tests it, and the other site's test does not reset it. A site that fails every time is still tested once
+in 4 hours 30 minutes, no more (fpgas.online-e2e-tests issue 121). One scheduled run goes at a time, so two slots that start together cannot both test. A slot that starts while
 another scheduled run is under way waits. GitHub keeps one waiting run and cancels an older one, which shows as
 cancelled in the run list and tested nothing. A run that does not test still ends as success in the run list. Its job
 "When not due: nothing tested" runs, and its summary says why. A scheduled run's name says that it tests only when due

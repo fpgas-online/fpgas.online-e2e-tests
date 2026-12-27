@@ -224,7 +224,7 @@ other or keep its issue open. A hand-dispatched run counts like a scheduled
 one: a run on one chosen board that passes closes that site's issue. A run
 that broke before testing (failed unit tests, a failed plan job, a workflow
 that did not start) counts as a failure at every site. A scheduled run that
-skips its tests (within 4 h 30 min of the last tested one) counts as a start,
+skips its tests (within 4 h 30 min of the last scheduled test of each site) counts as a start,
 not as a pass. A site the plan finds held by a deploy (below) gives no result: its
 issue is neither opened nor closed. A site whose hold could not be read is a failure at that site only, and its issue
 says that the site was not tested because its hold could not be read, not that it failed its test (#68). An open issue gets at most one comment a day per reason, and
