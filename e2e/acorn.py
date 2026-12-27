@@ -23,7 +23,7 @@ from e2e.quote import quoted
 from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
-# fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "the board
+# fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "The board
 # is named in the PCI subsystem ID: `1e24:021f` for a CLE-215+ and `1e24:0101` for a CLE-101".
 DESIGN_ID = "10ee:7021"
 CLE215P_SUBSYSTEM = "1e24:021f"
