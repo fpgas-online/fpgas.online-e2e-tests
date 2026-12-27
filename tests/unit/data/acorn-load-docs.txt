@@ -1,23 +1,15 @@
 # Console blocks of fpgas-online/fpgas.online-docs, vendored for the unit tests. Do not edit by hand.
-# commit: 1923a5ba8dfe83686168d77c490f70dcd6536e56
+# commit: 6f2c31f10a8ee65050ffe2db1e71052ba1a275da
 # Compare with the docs' origin/HEAD: uv run python scripts/docs_drift.py <docs checkout>
 # Each page is a line `== <path in the docs repo>`, then its console blocks, each ended by a line `--`.
 == docs/user/boards/acorn/load.md
-$ sudo apt-get update
-$ sudo apt-get install -y yosys gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf
-$ wget -q https://github.com/openXC7/openXC7-snap/releases/download/0.8.2/openxc7_0.8.2_amd64.snap
-$ sudo snap install --classic --dangerous ./openxc7_0.8.2_amd64.snap
-$ sudo snap alias openxc7.nextpnr-xilinx nextpnr-xilinx
-$ sudo snap alias openxc7.fasm2frames fasm2frames
-$ sudo snap alias openxc7.xc7frames2bit xc7frames2bit
-$ sudo snap alias openxc7.bbasm bbasm
---
 $ git clone https://github.com/fpgas-online/fpgas.online-test-designs.git
 $ cd fpgas.online-test-designs
 --
+$ python3 scripts/install_toolchains.py openxc7 riscv
 $ uv sync --extra build
 --
-$ GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --variant cle-215+ --toolchain openxc7 --build
+$ GIT_CEILING_DIRECTORIES="$PWD" uv run python designs/uart/gateware/uart_soc_acorn.py --no-ident-version --variant cle-215+ --toolchain openxc7 --build
 --
 $ lspci -vnn -s 0001:01:00.0 | head -2
 --
@@ -32,6 +24,10 @@ $ for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done
 $ sleep 1
 $ echo 1 | sudo tee /sys/bus/pci/rescan
 $ lspci -nn -s 0001:01:00.0
+--
+$ fuser -v /dev/ttyAMA0
+--
+$ picocom -b 115200 --escape g /dev/ttyAMA0
 --
 == docs/boards/acorn/inc/gpiochip0.inc
 $ sudo gpiodetect
