@@ -14,7 +14,8 @@ the `_jtag` the bits go through, so the line is printed after a load through the
 The recorded load of ps1 pi9's Arty, docs/audits/2026-09-14-ps1-pi9.md, ends with exactly that line.
 
 The exit status is 0 whether or not DONE went high, which is why the visitor's page (fpgas.online-docs
-docs/user/boards/acorn/load.md, "Check") says that only `done 1` counts.
+docs/user/boards/acorn/load.md, "Check") takes `done 1` as the proof, with the card's line in step 7 for a design
+with PCIe, whatever the exit status.
 
 The line is NOT printed on the PDI path of the same function (a `.pdi` file, Versal) nor by the Spartan-3 flow
 (`xc3s_flow_program`); no board this repo loads takes either.

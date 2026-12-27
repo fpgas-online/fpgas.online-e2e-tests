@@ -20,10 +20,16 @@ def _page(blocks: list[str]) -> str:
     return "".join(f"Some words.\n\n```console\n{block}\n```\n\n" for block in blocks)
 
 
-def _commit(repo: Path, blocks: dict[str, list[str]], message: str) -> str:
-    for path, page_blocks in blocks.items():
+def _prose(path: str, drop: str = "") -> str:
+    """The sentences of e2e/docquotes.py that `path` holds, as a page's prose (all but `drop`)."""
+    return "".join(f"{q.text}\n\n" for q in docs_drift.docquotes.QUOTES if q.page == path and q.text != drop)
+
+
+def _commit(repo: Path, blocks: dict[str, list[str]], message: str, drop: str = "") -> str:
+    pages = {q.page for q in docs_drift.docquotes.QUOTES} | set(blocks)
+    for path in pages:
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo / path).write_text(_page(page_blocks))
+        (repo / path).write_text(_prose(path, drop) + _page(blocks.get(path, [])))
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message)
     return _git(repo, "rev-parse", "HEAD").strip()
@@ -60,3 +66,21 @@ def test_a_ref_that_is_no_commit_stops_loudly(docs):
     repo, _ = docs
     with pytest.raises(subprocess.CalledProcessError):
         docs_drift.main([str(repo), "--ref", "no-such-ref"])
+
+
+def test_a_page_that_no_longer_says_a_quoted_sentence_fails_and_names_it(docs, capsys):
+    repo, _ = docs
+    vendored = docs_drift.docpins.read(docs_drift.VENDORED)
+    wait = "Wait one second, then rescan the bus and list the card again."
+    reworded = _commit(repo, vendored.blocks, "step 7 reworded", drop=wait)
+    assert docs_drift.main([str(repo), "--ref", reworded]) == 1
+    out = capsys.readouterr().out
+    assert f"QUOTE GONE: docs/user/boards/acorn/load.md at {reworded} no longer says {wait!r}" in out
+    assert "no drift: the console blocks" in out  # the blocks agree: the quote alone fails it
+
+
+def test_every_quote_said_is_counted(docs, capsys):
+    repo, same = docs
+    docs_drift.main([str(repo), "--ref", same])
+    total = len(docs_drift.docquotes.QUOTES)
+    assert f"quotes: {total} of {total} in e2e/docquotes.py are word for word" in capsys.readouterr().out

@@ -24,7 +24,7 @@ from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
 # fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "The board
-# is named in the PCI subsystem ID: `1e24:021f` for a CLE-215+ and `1e24:0101` for a CLE-101".
+# is named in the PCI subsystem ID: `1e24:021f` for a CLE-215+ and `1e24:0101` for a CLE-101." (e2e/docquotes.py)
 DESIGN_ID = "10ee:7021"
 CLE215P_SUBSYSTEM = "1e24:021f"
 CLE101_SUBSYSTEM = "1e24:0101"
@@ -38,10 +38,10 @@ DETACH = f"echo 1 | sudo tee /sys/bus/pci/devices/{SLOT}/remove"  # load.md step
 # load.md step 6: openFPGALoader leaves three of the four JTAG pins driven (test-designs issue 120), so they are put
 # back to inputs after the load, before the card is looked for again.
 RELEASE_PINS = "for p in 8 9 10 11; do sudo pinctrl set $p ip pd; done"
-WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus"
+WAIT = "sleep 1"  # load.md step 7: "Wait one second, then rescan the bus and list the card again." (e2e/docquotes.py)
 RESCAN = "echo 1 | sudo tee /sys/bus/pci/rescan"  # load.md step 7
-# load.md step 7's listing. It is also the detach gate's: step 3 says only "so that `lspci` no longer lists it", and
-# this is the page's own command that lists that one slot.
+# load.md step 7's listing. It is also the detach gate's: step 3 gives no command of its own to show that the card is
+# gone, and this is the page's own command that lists that one slot.
 LIST = f"lspci -nn -s {SLOT}"
 # NOT in the docs: the detach gate's positive check. An absence alone is not enough, because the terminal's readings
 # can lose a line (tests/unit/test_acorn_gate.py), so the gate needs a token that is printed only when the card's
@@ -55,14 +55,21 @@ PINS = "10:9:11:8"
 
 
 def link_command(chip: int) -> str:
-    """gpiochip0.inc's link, "for `gpiochip15`: put your chip's number in place of 15"."""
+    """gpiochip0.inc's link: "The line below is for `gpiochip15`: put your chip's number in place of 15."
+
+    (e2e/docquotes.py)
+    """
     if chip <= 0:
         raise ValueError(f"gpiochip0 is never linked to gpiochip{chip}: that is itself, or no chip")
     return f"sudo ln -sfn /dev/gpiochip{chip} /dev/gpiochip0"
 
 
 def load_command(path: str) -> str:
-    """load.md step 5, with the uploaded file "in place of `design.bit`"."""
+    """load.md step 5, with the uploaded file in the place it gives (e2e/docquotes.py).
+
+    "Load the design into SRAM: your file with the first command, its name in place of `design.bit`, or the ready one
+    with the second."
+    """
     return f"openFPGALoader --cable libgpiod --pins {PINS} {path}"
 
 
@@ -71,7 +78,9 @@ _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.bit")
 
 
 def uploaded_path(name: str) -> str:
-    """Where the page's upload button puts a file (load.md step 1: "puts it in `/home/pi/Uploads/`").
+    """Where the page's upload button puts a file (load.md step 1; e2e/docquotes.py).
+
+    "Upload the file with the page's upload button, which puts it in `/home/pi/Uploads/` on the host."
 
     Spelled from the home directory because the shared shell need not be in it. Raises ValueError for a name that
     could make the path, or a command built from it, reach any other file.
@@ -472,10 +481,10 @@ def _after_a_failed_load(terminal, evidence: EvidenceLog) -> str:
     """After a load that failed but returned to the prompt: one rescan and listing, recorded, and what they showed.
 
     The likeliest failures (the GPIO chip, a missing file, JTAG not answering) leave the FPGA on its flash image, and
-    load.md's check says a rescan with no PCIe design is harmless ("A design without PCIe, such as the UART design,
-    shows no line there"), so the card is given its chance to be left as found. Never after a timeout (the loader may
-    still hold the line) nor on a busy line: WebTerminal.run refuses that, and the refusal is reported here rather
-    than raised over the load's failure.
+    load.md's "Check" says that a design without PCIe shows no line after the rescan, so a rescan does no harm, and
+    the card is given its chance to be left as found. Never after a timeout (the loader may still hold the line) nor
+    on a busy line: WebTerminal.run refuses that, and the refusal is reported here rather than raised over the load's
+    failure.
     """
     try:
         terminal.run(WAIT)  # load.md step 7, as after a load that worked
