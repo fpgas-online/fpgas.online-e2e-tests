@@ -85,7 +85,7 @@ UNKNOWN_SAID = (
 )
 
 
-def _unknown(monkeypatch, transcript=UNKNOWN_SAID, shown="tmux:[] shell:-bash\n", raises=None):
+def _unknown(monkeypatch, transcript=UNKNOWN_SAID, shown="tmux:[] bash:[yes] login:yes\n", raises=None):
     handed = []
 
     def fake_login(command, commands, known_hosts, timeout, term):
@@ -109,7 +109,7 @@ def _unknown(monkeypatch, transcript=UNKNOWN_SAID, shown="tmux:[] shell:-bash\n"
 
 def test_an_unknown_terminal_logs_in_says_why_and_gets_a_plain_bash(monkeypatch):
     log, handed = _unknown(monkeypatch)
-    assert handed == [("ssh -4 -p 24422 pi@welland.fpgas.online", ['echo "tmux:[$TMUX] shell:$0"'], "xterm-kitty")]
+    assert handed == [("ssh -4 -p 24422 pi@welland.fpgas.online", [journeys.PLAIN_SHELL_CHECK], "xterm-kitty")]
     assert log.failures == []
 
 
@@ -119,8 +119,20 @@ def test_without_setup_pi_s_line_the_claim_fails(monkeypatch):
 
 
 def test_a_login_that_met_tmux_is_not_a_plain_shell(monkeypatch):
-    tmux = "tmux:[/tmp/tmux-1000/default,1,0] shell:-zsh\n"
+    tmux = "tmux:[/tmp/tmux-1000/default,1,0] bash:[yes] login:\n"
     log, _ = _unknown(monkeypatch, transcript=UNKNOWN_SAID + "\x1b[?1049h", shown=tmux)
+    assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
+
+
+def test_a_bash_that_is_no_login_shell_is_not_the_fallback(monkeypatch):
+    log, _ = _unknown(monkeypatch, shown="tmux:[] bash:[yes] login:\n")
+    assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
+
+
+def test_a_login_that_lands_in_someone_s_tmux_window_is_a_failed_plain_shell_claim(monkeypatch):
+    from e2e.terminal import TerminalNotOwn
+
+    log, _ = _unknown(monkeypatch, raises=TerminalNotOwn("over ssh, the login joined a window that is not its own"))
     assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
 
 

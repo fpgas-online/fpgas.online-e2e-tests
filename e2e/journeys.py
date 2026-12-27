@@ -38,7 +38,7 @@ from e2e.sshclient import (
     log_in_with_the_printed_command,
     said_unknown_terminal,
 )
-from e2e.terminal import TMUX_STARTED
+from e2e.terminal import TMUX_STARTED, TerminalNotOwn
 
 # /proc/uptime is exactly two floats on one line: seconds up, seconds idle.
 # Anchored, because an unanchored number picks up the clock in the prompt
@@ -388,9 +388,11 @@ def _logs_in_to_the_board(
     )
 
 
-# Run in the plain shell a login with an unknown terminal gets: empty $TMUX and a login bash ("-bash") (#122).
-PLAIN_SHELL_CHECK = 'echo "tmux:[$TMUX] shell:$0"'
-PLAIN_SHELL = "tmux:[] shell:-bash"
+# Run in the plain shell a login with an unknown terminal gets (#122): $TMUX empty, a bash, and a login shell.
+# Asked of bash itself, not read from $0: setup-pi's `exec bash -l` from zsh leaves $0 "bash", without the dash sshd
+# gives a login shell (review of PR 139, checked in a pty).
+PLAIN_SHELL_CHECK = 'echo "tmux:[$TMUX] bash:[${BASH_VERSION:+yes}] login:$(shopt -q login_shell && echo yes)"'
+PLAIN_SHELL = "tmux:[] bash:[yes] login:yes"
 
 
 def unknown_terminal_gets_a_plain_shell(
@@ -405,6 +407,9 @@ def unknown_terminal_gets_a_plain_shell(
         login = log_in_with_the_printed_command(
             command, [PLAIN_SHELL_CHECK], known_hosts, timeout=timeout, term=UNKNOWN_TERM
         )
+    except TerminalNotOwn as exc:  # tmux started, and its window is not this login's: no plain shell
+        evidence.ground_truth("the login is a plain bash, outside the shared tmux session", False, detail=str(exc))
+        return
     except (SshFailed, ValueError) as exc:
         evidence.ground_truth(f"`{command}` logs in with TERM={UNKNOWN_TERM}", False, detail=str(exc))
         return
