@@ -53,8 +53,7 @@ def test_no_pinctrl_rp1_stops_before_the_card_is_touched():
 
 
 def test_done_0_is_a_failure_after_one_rescan_that_brings_the_card_back_as_found():
-    """The FPGA kept its flash image, so a rescan brings back the card it had (load.md's Check: a design without PCIe
-    shows no line, and none is expected), and the card is left as found."""
+    """The FPGA kept its flash image, so a rescan brings back the card it had, and the card is left as found."""
     terminal = FakeTerminal(replies={LOADER: NOT_CONFIGURED})
     evidence, _, said = drive_failing(terminal)
     assert "done 0" in said
