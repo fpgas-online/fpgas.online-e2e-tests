@@ -21,3 +21,11 @@ PAGE_STATE_SITES = {"welland"}
 # Sites whose board page puts its camera-lost box over the picture while none comes (site issue 333;
 # e2e.camera.NO_PICTURE): a Reset there must show it.
 NO_PICTURE_SITES = {"welland"}
+# Sites whose Pis run a setup-pi with the fallback for a terminal the Pi does not know (setup-pi e95413d, 12 Dec 2026:
+# setup-pi's line, then a plain bash): the ssh test logs in there with e2e.sshclient.UNKNOWN_TERM (e2e-tests issue 122,
+# proposal 4). welland's live root carries setup-pi 0.0.post132 (the coordinator's deploy record). That is setup-pi
+# 88eae1d by reasoning, not by measurement: setup-pi PR 45, four commits and its merge, published as 0.0.post137, so
+# post132 is the commit before them, 88eae1d, which fo-welland also reported as the last successful publish before
+# 27 Dec 2026. e95413d is an ancestor of 88eae1d. ps1's setup-pi version is not known to us, so the test is not asked
+# there: add ps1 here when it is known to contain e95413d.
+UNKNOWN_TERMINAL_FALLBACK_SITES = {"welland"}

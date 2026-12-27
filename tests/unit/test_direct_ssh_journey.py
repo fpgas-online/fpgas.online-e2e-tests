@@ -75,3 +75,90 @@ def test_the_command_is_read_from_its_block_not_with_the_copy_buttons_label(monk
     log, handed = _run(monkeypatch, rendered, blocks=blocks)
     assert handed == ["ssh -p 24422 pi@welland.fpgas.online"]
     assert log.failures == []
+
+
+# -- a terminal the Pi does not know (#122, proposal 4) --
+
+UNKNOWN_SAID = (
+    "tmux found!\r\nThis machine does not know the terminal 'xterm-kitty', so you are not in the shared tmux "
+    "session.\r\nTo join it, log in with: TERM=xterm-256color ssh ...\r\n03:29:00 pi@pi7:~ $ "
+)
+
+
+def _unknown(monkeypatch, transcript=UNKNOWN_SAID, shown="tmux:[] bash:[yes] login:yes\n", raises=None):
+    handed = []
+
+    def fake_login(command, commands, known_hosts, timeout, term):
+        handed.append((command, commands, term))
+        if raises:
+            raise raises
+        return SimpleNamespace(
+            banner="example1\n", transcript=transcript, first_lines=("tmux found!",),
+            outputs={journeys.PLAIN_SHELL_CHECK: shown},
+        )
+
+    monkeypatch.setattr(journeys, "log_in_with_the_printed_command", fake_login)
+    session = SimpleNamespace(board=Board("pi-sw2-p44", 44, "Arty"), page=_Page(PAGE_DASH4))
+    log = EvidenceLog()
+    try:
+        journeys.unknown_terminal_gets_a_plain_shell(session, log, known_hosts=None)
+    except AssertionError:  # a ground-truth claim that fails raises at once, after recording it
+        pass
+    return log, handed
+
+
+def test_an_unknown_terminal_logs_in_says_why_and_gets_a_plain_bash(monkeypatch):
+    log, handed = _unknown(monkeypatch)
+    assert handed == [("ssh -4 -p 24422 pi@welland.fpgas.online", [journeys.PLAIN_SHELL_CHECK], "xterm-kitty")]
+    assert log.failures == []
+
+
+def test_without_setup_pi_s_line_the_claim_fails(monkeypatch):
+    log, _ = _unknown(monkeypatch, transcript="tmux found!\r\n03:29:00 pi@pi7:~ $ ")
+    assert [e.description for e in log.failures] == ["setup-pi says the board does not know the terminal 'xterm-kitty'"]
+
+
+def test_a_login_that_met_tmux_is_not_a_plain_shell(monkeypatch):
+    tmux = "tmux:[/tmp/tmux-1000/default,1,0] bash:[yes] login:\n"
+    log, _ = _unknown(monkeypatch, transcript=UNKNOWN_SAID + "\x1b[?1049h", shown=tmux)
+    assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
+
+
+def test_a_bash_that_is_no_login_shell_is_not_the_fallback(monkeypatch):
+    log, _ = _unknown(monkeypatch, shown="tmux:[] bash:[yes] login:\n")
+    assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
+
+
+def test_a_login_that_lands_in_someone_s_tmux_window_is_a_failed_plain_shell_claim(monkeypatch):
+    from e2e.terminal import TerminalNotOwn
+
+    log, _ = _unknown(monkeypatch, raises=TerminalNotOwn("over ssh, the login joined a window that is not its own"))
+    assert [e.description for e in log.failures] == ["the login is a plain bash, outside the shared tmux session"]
+
+
+def test_a_failed_login_is_one_failed_claim(monkeypatch):
+    from e2e.sshclient import SshFailed
+
+    log, _ = _unknown(monkeypatch, raises=SshFailed("no shell prompt"))
+    assert [e.description for e in log.failures] == [
+        "`ssh -4 -p 24422 pi@welland.fpgas.online` logs in with TERM=xterm-kitty"]
+
+
+def test_the_unknown_terminal_login_is_asked_only_where_setup_pi_s_fallback_is_known():
+    from e2e.sites import UNKNOWN_TERMINAL_FALLBACK_SITES
+
+    assert UNKNOWN_TERMINAL_FALLBACK_SITES == {"welland"}
+
+
+def test_at_a_site_whose_setup_pi_is_not_known_it_skips_before_opening_a_board():
+    import pytest
+
+    from tests.shared.test_direct_ssh import (
+        test_a_terminal_the_board_does_not_know_gets_a_plain_shell_and_says_why as t,
+    )
+
+    def board_page(*_args, **_kwargs):
+        raise AssertionError("a board was opened")
+
+    with pytest.raises(pytest.skip.Exception, match="not asked: ps1's setup-pi version is not known to us"):
+        t(SimpleNamespace(name="ps1"), board_page, EvidenceLog(), None)

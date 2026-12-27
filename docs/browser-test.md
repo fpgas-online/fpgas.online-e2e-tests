@@ -30,7 +30,10 @@ On the picked board the scheduled run does six things at welland, and the first 
   So the login gets a window of its own in the shared tmux session, as a visitor's does. Until fpgas.online-e2e-tests
   PR 123 (26 Dec 2026), it sent no terminal type and got a plain shell (issue 122 there). The run's log shows the lines
   the Pi printed before tmux started. It also shows the version of setup-pi on the board, which the same login reads
-  with `dpkg-query`.
+  with `dpkg-query`. At welland it then logs in once more with `TERM=xterm-kitty`, kitty's terminal type, which the Pi
+  has no description of; at ps1 that login is skipped, as ps1's setup-pi version is not known. setup-pi must print
+  "This machine does not know the terminal 'xterm-kitty', so you are not in the shared tmux session." and give the
+  login a plain bash outside tmux, the fallback for such a terminal.
 - At welland, it reads the line under the board page's title. That line must be the one the site writes for an offered board whose
   boot check passed: "Passed its boot check …, and has been running since." The line could instead say the board is
   restarting, is offline, or is not offered, that the site could not read the board's state, or that its boot check has
