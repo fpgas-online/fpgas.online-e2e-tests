@@ -50,6 +50,16 @@ PTY_SIZE = (40, 120)
 # the shared session the page describes. With it, the login gets its own window in that session, which a visitor
 # may share: it types only there, known by setup-pi's join hint, and closes it when it leaves.
 VISITOR_TERM = "xterm-256color"
+# A terminal type the Pi has no description of (#122, proposal 4): kitty's own. The Pi root's terminfo is
+# ncurses-base, ncurses-bin and ncurses-term 6.4-4; its file list has usr/share/terminfo/k/kitty but no xterm-kitty
+# under usr/share/terminfo, usr/lib/terminfo or etc/terminfo, and no home holds a .terminfo (the nfsroot-manifest
+# artifact of fpgas.online-infra's CI build of main badea2d, run 52072975259, 27 Dec 2026). setup-pi's .zprofile
+# names kitty among the terminals the Pi does not know.
+UNKNOWN_TERM = "xterm-kitty"
+# What setup-pi prints then, before it gives the login a plain bash instead of tmux: fpgas.online-setup-pi
+# onpi/tmux/zprofile, `echo "This machine does not know the terminal '$TERM', so you are not in the shared tmux
+# session." >&2`, then `exec bash -l`.
+UNKNOWN_TERMINAL_SAID = "This machine does not know the terminal '{term}', so you are not in the shared tmux session."
 # What the login logs of what the Pi printed after the password, before tmux took the screen (#122): setup-pi's
 # own lines, so a reader sees why the login got tmux or a plain shell. Bounded; a line that names an address is left
 # out ("Last login: ... from", setup-pi's SSH_CONNECTION=, any IPv4 or IPv6 address): the runner's or the Pi's.
@@ -125,6 +135,12 @@ def screen_of(transcript: str) -> TextScreen:
     mirror = ScreenMirror(cols=PTY_SIZE[1], rows=PTY_SIZE[0])
     mirror.received(transcript)
     return mirror.text()
+
+
+def said_unknown_terminal(transcript: str, term: str) -> bool:
+    """Whether the login printed setup-pi's line for a terminal the Pi does not know, naming `term`."""
+    words = " ".join(ocr.strip_ansi(transcript).replace("\r", " ").split())
+    return UNKNOWN_TERMINAL_SAID.format(term=term) in words
 
 
 def first_lines(text: str) -> tuple[str, ...]:
@@ -277,6 +293,7 @@ def log_in_with_the_printed_command(
     known_hosts: Path,
     timeout: float = 30.0,
     prompt: str = DEFAULT_PROMPT,
+    term: str = VISITOR_TERM,
 ) -> SshLogin:
     """Run the page's ssh command, log in with the banner's password, run `commands`.
 
@@ -284,12 +301,12 @@ def log_in_with_the_printed_command(
     look like a visitor's: VISITOR_OPTIONS (no keys), `known_hosts` as a
     file for this run, so every run meets the host for the first time and
     has to answer the "continue connecting?" question, as a new user does,
-    and VISITOR_TERM, the terminal type an ordinary terminal sends (#122).
+    and VISITOR_TERM, the terminal type an ordinary terminal sends (#122), unless `term` names another.
     """
     argv = printed_command_argv(command)
     argv[1:1] = VISITOR_OPTIONS + ["-o", f"UserKnownHostsFile={known_hosts}"]
     known_hosts.parent.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "TERM": VISITOR_TERM}
+    env = {**os.environ, "TERM": term}
     child = pexpect.spawn(argv[0], argv[1:], encoding="utf-8", timeout=timeout, dimensions=PTY_SIZE, env=env)
     transcript = ""
     try:

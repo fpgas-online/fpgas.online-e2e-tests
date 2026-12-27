@@ -31,11 +31,14 @@ from e2e.sites import NO_PICTURE_SITES, PAGE_STATE_SITES, SITES
 from e2e.sshbanner import parse_instructions
 from e2e.sshclient import (
     SETUP_PI_VERSION,
+    UNKNOWN_TERM,
     SshFailed,
     SshNoBannerPassword,
     SshUnreachable,
     log_in_with_the_printed_command,
+    said_unknown_terminal,
 )
+from e2e.terminal import TMUX_STARTED
 
 # /proc/uptime is exactly two floats on one line: seconds up, seconds idle.
 # Anchored, because an unanchored number picks up the clock in the prompt
@@ -382,6 +385,43 @@ def _logs_in_to_the_board(
         "ssh reached the board the page said it would",
         board.hostname in remote.split(),
         detail=f"page said {quoted(board.hostname)}, `hostname` over ssh printed {quoted(remote)}",
+    )
+
+
+# Run in the plain shell a login with an unknown terminal gets: empty $TMUX and a login bash ("-bash") (#122).
+PLAIN_SHELL_CHECK = 'echo "tmux:[$TMUX] shell:$0"'
+PLAIN_SHELL = "tmux:[] shell:-bash"
+
+
+def unknown_terminal_gets_a_plain_shell(
+    session: BoardSession, evidence: EvidenceLog, known_hosts: Path, timeout: float = 30.0
+) -> None:
+    """The page's ssh command from a terminal the Pi does not know: setup-pi says so and gives a plain bash (#122).
+
+    The docs promise this fallback (setup-pi's .zprofile): tmux cannot draw on such a terminal, so the login would
+    end at once; it gets a bash outside the shared session instead, and a line that says why and how to join."""
+    command = parse_instructions(session.page.inner_text("body"), command_blocks(session.page)).ssh_command
+    try:
+        login = log_in_with_the_printed_command(
+            command, [PLAIN_SHELL_CHECK], known_hosts, timeout=timeout, term=UNKNOWN_TERM
+        )
+    except (SshFailed, ValueError) as exc:
+        evidence.ground_truth(f"`{command}` logs in with TERM={UNKNOWN_TERM}", False, detail=str(exc))
+        return
+    evidence.ground_truth(
+        f"`{command}` logs in with TERM={UNKNOWN_TERM}", True, detail=f"the banner read {quoted(login.banner)}"
+    )
+    evidence.ground_truth(
+        f"setup-pi says the board does not know the terminal {quoted(UNKNOWN_TERM)}",
+        said_unknown_terminal(login.transcript, UNKNOWN_TERM),
+        detail=f"after the password the Pi printed {quoted(' | '.join(login.first_lines))}",
+    )
+    shown = login.outputs.get(PLAIN_SHELL_CHECK, "").strip()
+    tmux = any(sign in login.transcript for sign in TMUX_STARTED)
+    evidence.ground_truth(
+        "the login is a plain bash, outside the shared tmux session",
+        shown == PLAIN_SHELL and not tmux,
+        detail=f"`{PLAIN_SHELL_CHECK}` printed {quoted(shown)}; tmux's start {'was' if tmux else 'was not'} seen",
     )
 
 

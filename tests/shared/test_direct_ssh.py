@@ -28,3 +28,13 @@ def test_the_same_command_logs_in_over_ipv6(site, board_page, evidence, known_ho
     on_an_idle_board(
         board_page, evidence, lambda session: journeys.direct_ssh_works_over_ipv6(session, evidence, known_hosts)
     )
+
+
+@pytest.mark.live
+def test_a_terminal_the_board_does_not_know_gets_a_plain_shell_and_says_why(board_page, evidence, known_hosts):
+    """kitty's TERM, which the Pi has no description of: setup-pi says so and gives a bash outside tmux (#122)."""
+    on_an_idle_board(
+        board_page,
+        evidence,
+        lambda session: journeys.unknown_terminal_gets_a_plain_shell(session, evidence, known_hosts),
+    )

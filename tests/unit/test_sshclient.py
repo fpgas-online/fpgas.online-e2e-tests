@@ -503,3 +503,40 @@ def test_a_bar_tmux_repaints_after_the_answer_is_not_glued_to_it(monkeypatch, tm
         "ssh -p 10722 pi@ps1.fpgas.online", ["hostname"], tmp_path / "known_hosts", timeout=5
     )
     assert result.outputs["hostname"] == "pi7"
+
+
+# -- a terminal the Pi does not know (#122, proposal 4) --
+
+
+def test_the_login_sends_the_terminal_type_it_is_given(monkeypatch, tmp_path):
+    seen = {}
+    # a plain bash, as setup-pi gives such a terminal: the guarded exit ends it, and the connection with it
+    child = _FakeChild("03:29:00 pi@pi7:~ $ ", alive=False)
+
+    def spawn(*args, **kwargs):
+        seen.update(kwargs)
+        return child
+
+    monkeypatch.setattr(sshclient.pexpect, "spawn", spawn)
+    login = sshclient.log_in_with_the_printed_command(
+        "ssh -p 10722 pi@ps1.fpgas.online", [], tmp_path / "known_hosts", timeout=5, term=sshclient.UNKNOWN_TERM
+    )
+    assert login.left.closed
+    assert seen["env"]["TERM"] == sshclient.UNKNOWN_TERM == "xterm-kitty"
+
+
+def test_setup_pi_s_line_for_an_unknown_terminal_is_read_as_words():
+    said = (
+        "tmux 3.3a\r\ntmux found!\r\n"
+        "This machine does not know the terminal 'xterm-kitty', so you are not\r\n in the shared tmux session.\r\n"
+    )
+    assert sshclient.said_unknown_terminal(said, "xterm-kitty")
+    assert not sshclient.said_unknown_terminal(said, "foot")  # it must name the terminal the login sent
+    assert not sshclient.said_unknown_terminal("tmux found!\r\n03:29:00 pi@pi7:~ $ ", "xterm-kitty")
+
+
+def test_the_unknown_terminal_line_is_setup_pi_s_own():
+    """fpgas.online-setup-pi onpi/tmux/zprofile, with $TERM in place: copied, not reworded."""
+    assert sshclient.UNKNOWN_TERMINAL_SAID.format(term="$TERM") == (
+        "This machine does not know the terminal '$TERM', so you are not in the shared tmux session."
+    )
