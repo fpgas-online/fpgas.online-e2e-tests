@@ -399,8 +399,8 @@ These tests run against the **live production** service. Without
 `--disruptive` their side effects are the small ones listed under "What runs
 on the schedule"; with it, a board gets power-cycled and an FPGA gets
 reprogrammed, so it is used by hand, and once a day by the daily full run, which names its board
-(`daily-full.yml`). A run given no `--boards` picks one board at random per site; a `--disruptive` run is always
-given its boards.
+(`daily-full.yml`). A `tests/shared` run given no `--boards` picks one board at random per site (the audit visits every
+board); a `--disruptive` run is always given its boards.
 
 ## Licence
 
