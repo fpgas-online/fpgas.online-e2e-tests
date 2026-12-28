@@ -1,5 +1,11 @@
 # Terminal fixtures
 
+## idle-block-cursor-a-2026-10-04.png and idle-block-cursor-b-2026-10-04.png
+
+Crops of the web terminal from a live run of 4 Oct 2026, each with xterm's cursor at an idle prompt: one the focused
+terminal's filled block, the other the unfocused terminal's hollow outline. `tests/unit/test_cursor.py` checks that
+the cursor is found in them and blanked before OCR reads a command's output.
+
 ## tmux-message-on-the-bar-row-2026-12-23.bin
 
 Every byte a tmux client was sent, recorded on 23 Dec 2026 for issue 59. It was recorded on a developer machine with a private tmux server, not on a board. It shows how tmux paints a message where its bar is while a command is typed.

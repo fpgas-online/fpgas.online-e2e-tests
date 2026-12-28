@@ -1,13 +1,13 @@
 # Page state fixtures
 
-Two real records of a Reset at welland, as a visitor's browser saw them. The unit tests of `e2e/pagestate.py` and `e2e/registrywatch.py` read them (issue 91). Both are copied unchanged from the coordinator's records. Each line is one JSON event, with the time in UTC to the millisecond. Each event names the page it came from:
+Two recordings of the page's state made during real Resets at welland, on 23 and 24 Dec 2026 as the file names say, as a visitor's browser saw them. The unit tests of `e2e/pagestate.py` and `e2e/registrywatch.py` read them (issue 91). Both are unchanged apart from the mask below. Each line is one JSON event, with the time in UTC to the millisecond. Each event names the page it came from:
 
 - **A** pressed Reset;
 - **B** had the same board page open throughout;
 - **C** is a fresh load of the board's address, made while the power was off;
-- **registry** is the board's row in `/fleet/registry.json`, read once a second, with each change recorded.
+- **registry** is the board's row in `/fleet/registry.json`, with each change recorded.
 
-Before the files were written, addresses, MACs and query strings were masked as `<ipv4>`, `<ipv6>`, `<mac>` and `?<query>`. The mask also cut the Reset dialog's text at its `?`.
+Before the files were written, addresses, MACs and query strings were masked as `<ipv4>`, `<ipv6>`, `<mac>` and `?<query>`. In reset-309 the mask also put `<query>` after the `?` of the Reset dialog's text; the text is otherwise whole.
 
 ## reset-309-2026-12-24.jsonl
 

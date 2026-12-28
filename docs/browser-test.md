@@ -20,7 +20,8 @@ board with a camera is picked before one without.
 On the picked board the scheduled run does six things at welland, and the first four at ps1:
 
 - It opens the board's page and waits for the camera: a live picture, shown by the burned-in clock advancing. If the
-  player is stuck, it presses the page's "Restart the video" button first.
+  player is stuck, it presses the player's Play button if the player shows one, and then, if there is still no
+  picture, the page's "Restart the video" button (`e2e/camera.py`).
 - It measures the camera and the web terminal: each must be at least 300 px high in a 1280 by 900 window.
 - It types `hostname` and `uptime -p` into the web terminal. The first answer must name the board the page says it is,
   on a line of its own. Each answer is read three ways: the bytes the terminal's WebSocket carried, a copy through the
@@ -158,7 +159,8 @@ A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issu
 | `daily full run: failed` | the newest daily run that tested a board failed, or a fault stopped it before the suite ran | a daily run passes |
 | `daily full run: not tested for 48 hours` | no daily run in 48 hours either tested a board or failed through a fault before it could (a failed plan, an unreadable hold, a startup failure), whatever the cause: no run started, a hold, every board busy | a daily run tests a board, or fails through such a fault before the suite, which `daily full run: failed` then reports |
 
-Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
+A run tested a site when its job `shared (<site>)`, or a dispatched audit's job `audit (<site>)`, ran there
+(`SITE_JOBS` in `e2e/run_alarm.py`). Each site is judged by its own job in the newest run that tested it, so one site failing neither hides nor keeps open
 the other's issue. A run that broke before testing, with failed unit tests or a failed plan job, counts as a failure
 at every site. A run that tested a site and passed closes that site's issue, whether it was scheduled or started by
 hand. A site the plan found held by a deploy gives no result: its issue is neither opened nor closed.
@@ -217,8 +219,8 @@ That is the threshold of the three 24-hour alarms in the table above. Of the gap
   tests nothing there; the job's step says "SIMULATED", and the alarm does not count it as a real hold.
   `simulate_unreadable_hold_at` likewise treats one site's hold as unreadable without reading it: that site's job
   fails, marked "SIMULATED", the other site is tested, and the alarm counts the simulated site as no result.
-- After a site deploy at welland the coordinator dispatches one run of the `daily full run` workflow by hand;
-  nothing starts it automatically, because this repository does not know of deploys.
+- Nothing starts the `daily full run` workflow after a site deploy: this repository does not know of deploys. It
+  runs on its schedule, and can be dispatched by hand.
 - On a machine with Chrome and a display: `xvfb-run -a uv run pytest tests/shared --site welland`. The README has
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:
@@ -244,15 +246,15 @@ deploy holds welland, and by nothing else.
   - that every state line read is in one of the site's wordings;
   - that the power stayed off 9 to 20 s by the gateway's times;
   - that the state line gives the same cut and on times as the gateway, to the second;
-  - that the camera stops sending, so the power really went: the clock stays at one value, no more than 2 s after
-    the cut, for five readings running, whichever player shows it, with its pixels still; or the page's camera-lost
-    box covers it and no player decodes a frame for five readings, the last clock before it no more than 2 s after
-    the cut. A frozen frame misread past that, every reading alike, is not seen as a stop, so the check fails;
   - at welland, when the low-latency view had a picture before the press, that the page puts its camera-lost box over
     the picture within 7 s after the end of the cut's second, saying the last picture came within 2 s of the cut, and
     the gateway's cut time when it gives one (fpgas.online-site issue 333). At a Reset the gateway's power-off line
     draws it at once (within about 0.4 s of the cut in runs 51671988792 and 51675285474); 7 s covers a page that only
     sees the frames stop, which took 5.1 to 5.4 s in simulated losses in real Chrome on 24 Dec 2026, UTC;
+  - that the camera stops sending, so the power really went: the clock stays at one value, no more than 2 s after
+    the cut, for five readings running, whichever player shows it, with its pixels still; or the page's camera-lost
+    box covers it and no player decodes a frame for five readings, the last clock before it no more than 2 s after
+    the cut. A frozen frame misread past that, every reading alike, is not seen as a stop, so the check fails;
   - that the picture comes back: a clock after the cut that advances on one player, not merely the box going away;
   - that the picture never shows, in two readings running, a clock more than 15 s older than one it had already shown
     and confirmed by the next reading, from the gateway's on line until it is back: old video replayed as live (38 s
