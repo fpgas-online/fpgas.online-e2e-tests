@@ -83,11 +83,11 @@ reaches the camera by the page's own "Restart the video" and Play buttons if
 the player is stuck (nothing on the Pi); types `hostname` and `uptime -p`
 into the shared tmux session, which land in that shell's history and on the
 screen of anyone watching; and makes an ssh login with the banner's
-password, typing `hostname` and the `dpkg-query` that reads setup-pi's version, in a tmux window
-of its own in the same shared session. At welland it then logs in once more with `TERM=xterm-kitty`, a terminal
+password, typing `hostname` and the `dpkg-query` that reads setup-pi's version, in what should be a tmux
+window of its own in the same shared session (it is checked first, below). At welland it then logs in once more with `TERM=xterm-kitty`, a terminal
 the Pi has no description of, which setup-pi answers with a plain bash outside tmux (`UNKNOWN_TERMINAL_FALLBACK_SITES`
-in `e2e/sites.py`). At a site with IPv6 (`IPV6_SITES` in `e2e/site.py`), from a machine
-with IPv6, it makes a second such login with `-6`. Elsewhere that test is
+in `e2e/sites.py`). At a site with IPv6 (`IPV6_SITES` in `e2e/sites.py`), from a machine
+with IPv6, it makes one more such login with `-6`. Elsewhere that test is
 skipped before a board is opened, and says which of the two is missing. A site
 that loses its IPv6 address fails it. GitHub's hosted runners had no IPv6 when
 this was written (December 2026), so the scheduled runs skip the login: run it
@@ -97,10 +97,10 @@ It does not click "Check PoE", Reset, or the upload form.
 The suite does not assume it has the terminal to itself. Typing appends to
 whatever is on the shell's line and Enter runs it, so before typing, in the
 web terminal and after the ssh login, the suite reads the screen. The Pis'
-`zprofile` (fpgas.online-setup-pi, `onpi/tmux`) makes each login a new
+`zprofile` (fpgas.online-setup-pi, `onpi/tmux`) is written to make each login a new
 window in a shared tmux session group, which gives our login a fresh
-prompt; every run checks that before it types, and prints which window the login is in (the first point
-below). The guard against a visitor on the line costs nothing, so it stays. What it does, in plain terms:
+prompt; every run checks that it did before it types, prints which window the login is in, and fails if the
+window is not the login's own (the first point below, seen at ps1, #74). The guard against a visitor on the line costs nothing, so it stays. What it does, in plain terms:
 
 - **A window the login did not make: nothing is typed at all, and the test
   fails.** Only positive evidence makes a window the login's own: setup-pi's
@@ -182,9 +182,10 @@ below). The guard against a visitor on the line costs nothing, so it stays. What
   that is not the terminal's own, over at least half the width, with nothing
   after it. It is not always the last row, nor the whole width: until the
   page's resize reaches tmux, its bar is a row or more above the bottom.
-  The output of a command the test typed is still read three ways, which
-  must agree: the WebSocket's frames, the clipboard after a copy, and OCR of
-  a screenshot with the cursor blanked out first (`e2e/terminal.py`).
+  The output of a command the test typed is still read three ways: the
+  WebSocket's frames, the clipboard after a copy, and OCR of a screenshot
+  with the cursor blanked out first. The first two must show it, and the
+  screenshot must show it or read like the first (`e2e/terminal.py`).
 
 What still fails by design, and why. The rule is "when in doubt, fail": a skip
 hides a broken board and a failure gets looked at. So these fail and do not
@@ -237,7 +238,8 @@ less often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
 were over 6 hours, 18 over 12 and 2 over 24. The alarm is for a schedule
 that has died, not for one that is late.
 
-The same workflow also runs the docs check (`scripts/docs_drift.py`, issue 124): its job `docs-drift` fails, with
+The same workflow also runs the docs check (`scripts/docs_drift.py`, issue 124), as the unit workflow (`unit.yml`)
+does on every pull request and push to main: its job `docs-drift` fails, with
 the diff, when the visitor's Acorn load page has moved on from the copy the recipe is pinned to
 (`tests/unit/data/acorn-load-docs.txt`), or when a page no longer says a sentence the code quotes
 (`e2e/docquotes.py`). Re-vendor with `scripts/docs_drift.py --write` and bring the recipe to agree; a quote that
@@ -397,8 +399,8 @@ These tests run against the **live production** service. Without
 `--disruptive` their side effects are the small ones listed under "What runs
 on the schedule"; with it, a board gets power-cycled and an FPGA gets
 reprogrammed, so it is used by hand, and once a day by the daily full run, which names its board
-(`daily-full.yml`). One board is picked at
-random per run.
+(`daily-full.yml`). A run given no `--boards` picks one board at random per site; a `--disruptive` run is always
+given its boards.
 
 ## Licence
 
