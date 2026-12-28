@@ -10,9 +10,10 @@ to any visitor.
 
 ## Running
 
-Requires an OCR engine, Google Chrome, the ssh client, and a display:
+Requires an OCR engine, Google Chrome, the ssh client, a display, and tmux (two unit test files check the
+screen reader against it, and skip without it):
 
-    sudo apt install tesseract-ocr tesseract-ocr-eng fonts-dejavu-core xvfb openssh-client
+    sudo apt install tesseract-ocr tesseract-ocr-eng fonts-dejavu-core xvfb openssh-client tmux
     uv run playwright install chrome ffmpeg
 
 `ffmpeg` is what `--video` recording uses; without it every test errors during
@@ -36,7 +37,7 @@ Then:
     xvfb-run -a uv run pytest tests/shared --site welland      # against production
     xvfb-run -a uv run pytest tests/shared --site ps1
     xvfb-run -a uv run pytest tests/shared --site welland --seed 1234 --on-dead retry
-    uv run pytest tests/shared --site welland --disruptive -k power_cycle   # on a desktop: watch it
+    uv run pytest tests/shared --site welland --disruptive --boards LABEL -k power_cycle   # on a desktop: watch it
 
 `--site` takes `welland` or `ps1`. Each run prints the random seed it used, so
 a failure can be replayed against the same board with `--seed`.
@@ -71,20 +72,21 @@ on the first idle board of `e2e/daily_boards.toml` and never on a busy one; the 
 in `tests/conftest.py`), with the reason "needs --disruptive", listed in the
 pytest summary as skipped, never as passed. Two tests carry the marker: the
 bitstream upload (reprograms the FPGA) and the power cycle (Reset: PoE off,
-the Pi reboots, the video is gone for minutes, and on some boards the camera
-focus is lost until someone restores it). The scheduled run and a plain manual
+the Pi reboots, and the video is gone for minutes). The scheduled run and a plain manual
 dispatch pass no `--disruptive`; tick the `disruptive` box on the "Run
 workflow" form to pass it to the `shared` job. The audit has its own
 `audit_disruptive` box.
 
 What a scheduled run still does to the chosen board: it loads the index page
 and the board's page and opens the page's web terminal and camera (reads);
-reaches the camera by the page's own "reset video player" and Play buttons if
+reaches the camera by the page's own "Restart the video" and Play buttons if
 the player is stuck (nothing on the Pi); types `hostname` and `uptime -p`
 into the shared tmux session, which land in that shell's history and on the
-screen of anyone watching; and makes one ssh login with the banner's
-password, typing `hostname`, which is a second client on the same tmux
-session. At a site with IPv6 (`IPV6_SITES` in `e2e/site.py`), from a machine
+screen of anyone watching; and makes an ssh login with the banner's
+password, typing `hostname` and the `dpkg-query` that reads setup-pi's version, in a tmux window
+of its own in the same shared session. At welland it then logs in once more with `TERM=xterm-kitty`, a terminal
+the Pi has no description of, which setup-pi answers with a plain bash outside tmux (`UNKNOWN_TERMINAL_FALLBACK_SITES`
+in `e2e/sites.py`). At a site with IPv6 (`IPV6_SITES` in `e2e/site.py`), from a machine
 with IPv6, it makes a second such login with `-6`. Elsewhere that test is
 skipped before a board is opened, and says which of the two is missing. A site
 that loses its IPv6 address fails it. GitHub's hosted runners had no IPv6 when
@@ -94,12 +96,11 @@ It does not click "Check PoE", Reset, or the upload form.
 
 The suite does not assume it has the terminal to itself. Typing appends to
 whatever is on the shell's line and Enter runs it, so before typing, in the
-web terminal and after the ssh login, the suite reads the screen. Whether a
-visitor can be on our line at all is not shown by this repo: the Pis'
-`zprofile` (fpgas.online-setup-pi, `onpi/tmux`) says each login is a new
-window in a shared tmux session group, which would give our login a fresh
-prompt, but the suite has not observed which of the two happens. The guard
-costs nothing, so it stays. What it does, in plain terms:
+web terminal and after the ssh login, the suite reads the screen. The Pis'
+`zprofile` (fpgas.online-setup-pi, `onpi/tmux`) makes each login a new
+window in a shared tmux session group, which gives our login a fresh
+prompt; every run checks that before it types, and prints which window the login is in (the first point
+below). The guard against a visitor on the line costs nothing, so it stays. What it does, in plain terms:
 
 - **A window the login did not make: nothing is typed at all, and the test
   fails.** Only positive evidence makes a window the login's own: setup-pi's
@@ -115,8 +116,7 @@ costs nothing, so it stays. What it does, in plain terms:
   of the test's is left behind, so this is not reported as one.
 - **A visitor is using the terminal: nothing is typed, and the next idle
   board of the same kind is tested instead.** Only this counts as a visitor:
-  the shell's last prompt line has anything after it other than the cursor
-  block (a lone `|`, `_`, `[` or `l` counts as text), with at most
+  text before or after the cursor on the shell's prompt row, with at most
   unremarkable output under it, which is what a half-typed or running command
   looks like. The test moves on whether the visitor is there when the board is
   chosen or arrives during the test (`tests.busy.on_an_idle_board`). "The same
@@ -125,7 +125,7 @@ costs nothing, so it stays. What it does, in plain terms:
   dead (a dead one is a failure, as ever); the skip reason names each busy
   board and quotes the screen it was judged from, and `-ra` lists it. A
   visitor arriving during the test moves it only in the tests that run their
-  journey through `on_an_idle_board` (the board-page test and the two ssh
+  journey through `on_an_idle_board` (the board-page test and the three ssh
   login tests); the upload and power-cycle tests stand in only when the
   board is chosen. A run given its boards (`--boards`) never moves to another
   board: a busy named board is a skip naming it. In the audit the cell reads
@@ -156,7 +156,7 @@ costs nothing, so it stays. What it does, in plain terms:
 - **A closed connection fails, whatever the screen shows.** When the web
   terminal's WebSocket has closed, the picture is what was left on a dead
   terminal, and text on its prompt line is not a visitor typing: the test
-  fails, quoting the screen. Only the newest connection counts; "reset ssh"
+  fails, quoting the screen. Only the newest connection counts; "Reconnect the terminal"
   and navigating back forget the old one.
 - **A terminal on the page with no connection seen fails, and says why.** The
   suite reads the terminal through its WebSocket on `/wssh/ws`. If the
@@ -169,20 +169,22 @@ costs nothing, so it stays. What it does, in plain terms:
   hide a board whose picture is dead.
 - **A skip never hides a failure**: if the test had already recorded evidence
   that did not hold, it fails instead of skipping.
-- The cursor is never read by OCR. It is found in the screenshot (xterm's
-  filled block, or the hollow outline when the terminal is unfocused) and
-  painted out first; a cursor that blinks is looked for again. Ink in the cell
-  just left of it is a typed character even if OCR dropped it, so that line is
-  busy. If typed text touches the cursor so that no separate block is found,
-  text that reads the same in every look, on the last prompt row with nothing
-  under it that reads as a fault, is a visitor (the test moves on, as above);
-  text that changes between looks is a failure.
-- The tmux status line is ignored. It is the last row and must have the whole
-  shape (session number, at least one `<digit>:<name>` window, host, clock);
-  a clock at the end of a line is not enough, and a row that reads as a fault
-  is never taken for it. OCR dropping brackets or flags, or reading digits as
-  lookalikes (`O`, `l`, `S`, `B`, `Z`), is tolerated. If the row is mangled
-  beyond that the result is a failure, not a skip.
+- **The screen is read as text, not from a picture** (`e2e/screen.py`). The
+  bytes the board sends over the terminal's WebSocket are played into a
+  terminal emulator (pyte) at the size the page asks for, so the suite has the
+  same rows and cursor position as the page's terminal, exactly. The line is
+  free only when the cursor is on a prompt row, after the prompt, with nothing
+  typed on that row and nothing under it but blank rows and tmux's status
+  line; nothing is forgiven, as nothing is guessed (`read_text_screen` in
+  `e2e/terminal.py`).
+- **tmux's status line is left out of that reading.** It is the lowest row
+  that holds anything, painted from the first column in one background colour
+  that is not the terminal's own, over at least half the width, with nothing
+  after it. It is not always the last row, nor the whole width: until the
+  page's resize reaches tmux, its bar is a row or more above the bottom.
+  The output of a command the test typed is still read three ways, which
+  must agree: the WebSocket's frames, the clipboard after a copy, and OCR of
+  a screenshot with the cursor blanked out first (`e2e/terminal.py`).
 
 What still fails by design, and why. The rule is "when in doubt, fail": a skip
 hides a broken board and a failure gets looked at. So these fail and do not
@@ -199,8 +201,7 @@ fails at its step "Nothing observed"). Read the screen quoted in the skip
 reason (it is in the job log and the `-ra` summary): it is either a real
 long-running command, or a prompt this suite misreads.
 
-The read can be fooled in both directions by OCR; the design accepts a
-spurious skip or failure but not a typed command. A visitor who starts typing
+The design accepts a spurious skip or failure but not a typed command. A visitor who starts typing
 in the few milliseconds between the look and the keystrokes is not detected.
 
 ## Alarm issues
@@ -236,6 +237,12 @@ less often: of the 99 gaps between scheduled runs from 5 Nov to 16 Dec 2026, 82
 were over 6 hours, 18 over 12 and 2 over 24. The alarm is for a schedule
 that has died, not for one that is late.
 
+The same workflow also runs the docs check (`scripts/docs_drift.py`, issue 124): its job `docs-drift` fails, with
+the diff, when the visitor's Acorn load page has moved on from the copy the recipe is pinned to
+(`tests/unit/data/acorn-load-docs.txt`), or when a page no longer says a sentence the code quotes
+(`e2e/docquotes.py`). Re-vendor with `scripts/docs_drift.py --write` and bring the recipe to agree; a quote that
+is gone is reworded or dropped by hand.
+
 To see what it would do without changing any issue:
 
     GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run
@@ -265,27 +272,27 @@ cannot be read, the failure stands. That hold was not seen by the plan, so it is
 test ends so, the job fails at its step "Nothing observed", and the site's alarm issue says "not a board fault". A
 dispatch with `ignore_deploy_hold` tests a held site anyway and keeps its failures, for a canary run during a deploy
 (`--deploy-hold ignore` on the command line). A dispatch with `simulate_hold_at` set to a site holds that site without
-reading its hold: nothing is tested there, its held job's step begins "SIMULATED hold, no deploy is in progress", and
+reading its hold: nothing is tested there, its held job's step begins `<site>: SIMULATED hold, no deploy is in progress`, and
 the untested alarm does not count it. It shows the held path on GitHub without a deploy and without touching a board.
 The run is named `e2e (SIMULATED deploy hold at <site>)`. The plan refuses it on a scheduled run, with
 `ignore_deploy_hold`, and for a site the run does not test. `simulate_unreadable_hold_at` does the same for a hold that
-cannot be read: that site's unreadable job fails, its step begins "SIMULATED unreadable deploy hold", the run is named
+cannot be read: that site's unreadable job fails, its step begins `<site>: SIMULATED unreadable deploy hold`, the run is named
 `e2e (SIMULATED unreadable deploy hold at <site>)`, the other site is tested, and the alarm counts the simulated site
 as no result. The two simulations cannot be asked for together.
 
 ## Auditing a whole site
 
     xvfb-run -a uv run pytest tests/audit --site ps1 -s               # changes nothing on the boards
-    xvfb-run -a uv run pytest tests/audit --site ps1 -s --disruptive  # also uploads and power-cycles
+    xvfb-run -a uv run pytest tests/audit --site ps1 -s --disruptive --boards LABEL  # also uploads and power-cycles
 
 Where a test picks one board and stops at the first thing wrong, the audit
 visits every board the index lists and runs the same journeys on each,
 producing one row per board:
 
     ### ps1: 9 boards, audited 2026-09-14T04:10:22Z   (illustrative hostnames)
-    board  page  camera             size  terminal  poe status  ssh   upload  power cycle
-    HOST2  ok    FAIL               ok    FAIL      ok (on)     FAIL  FAIL    FAIL
-    HOST7  ok    ok (reset needed)  ok    ok        ok (on)     ok    FAIL    ok
+    board  page  camera             terminal  poe status  ssh   upload  power cycle
+    HOST2  ok    FAIL               FAIL      ok (on)     FAIL  FAIL    FAIL
+    HOST7  ok    ok (reset needed)  ok        ok (on)     ok    FAIL    ok
     ...
 
     why:
@@ -301,12 +308,13 @@ power cycle (which reprograms the FPGA, cuts PoE and drops the video for
 minutes) run only with `--disruptive`; without it those two cells read
 "skipped" and the reason ("needs --disruptive") is listed under the table.
 `--quick` is still accepted and changes nothing: leaving them out is the
-default now. The audit is not on the six-hourly schedule: run it from the
+default now. The audit is not on the schedule (its job runs only when dispatched): run it from the
 Actions page with the "audit" box ticked (and "audit_disruptive" as well to
 include the upload and power cycle), or by hand. `--boards
 LABEL,LABEL` (the labels on the hardware) narrows it; see "Which boards a run
-may touch". A board whose FPGA type has no bitstream in this repo (every Acorn)
-shows "skipped" in the upload column.
+may touch". A board with no way to load a design from here shows "skipped" in the upload column: one whose FPGA type has
+no bitstream in this repo, unless it is an Acorn CLE-215+, which the Acorn recipe loads (`e2e/journeys.py`
+`can_upload`).
 
 ## Which boards a run may touch
 
@@ -388,7 +396,8 @@ its alarm issues mean, and [docs/ROADMAP.md](docs/ROADMAP.md) for the plan.
 These tests run against the **live production** service. Without
 `--disruptive` their side effects are the small ones listed under "What runs
 on the schedule"; with it, a board gets power-cycled and an FPGA gets
-reprogrammed, so use it by hand and not on a schedule. One board is picked at
+reprogrammed, so it is used by hand, and once a day by the daily full run, which names its board
+(`daily-full.yml`). One board is picked at
 random per run.
 
 ## Licence
