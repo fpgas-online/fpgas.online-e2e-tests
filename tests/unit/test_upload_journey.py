@@ -191,12 +191,12 @@ def test_each_upload_posts_through_the_one_place_that_notes_its_window(name):
 
 def test_posted_notes_the_window_from_just_before_the_post_to_the_answer(monkeypatch):
     ticks, order = iter([10.0, 14.0]), []
-    monkeypatch.setattr(journeys.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(journeys.time, "monotonic", lambda: order.append("clock") or next(ticks))
     monkeypatch.setattr(journeys, "submit_upload", lambda page: order.append("posted") or "Uploaded")
     monkeypatch.setattr(presscheck, "note_own_change", lambda host, start, end: order.append((host, start, end)))
     session = Session(ACORN, Terminal([]), Page([]))
     assert journeys._posted(session, session.page) == "Uploaded"
-    assert order == ["posted", (ACORN.hostname, 10.0, 14.0)]
+    assert order == ["clock", "posted", "clock", (ACORN.hostname, 10.0, 14.0)]  # the start read before the POST
 
 
 def test_no_answer_notes_no_window(monkeypatch):
