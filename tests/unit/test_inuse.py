@@ -139,6 +139,54 @@ def test_carriage_returns_and_trailing_blank_lines_do_not_hide_the_verdict():
 PAGE = '<html><body><h2>SSH</h2><pre><code>ssh -p 24422 pi@welland.fpgas.online</code></pre><p>x</p></body></html>'
 
 
+# -- the help window left out (fpgas.online-mcp issue 36, PR 53) ---------------------------------------------
+
+# The line as the tool's own test has the script print it (fpgas.online-mcp a31470b tests/test_inuse_script.py).
+LEFT_OUT = "left out of ssh terminals, the help window (setup-pi): pts/1 (tmux(1868).%0)"
+IDLE_WITH_PANE_LEFT_OUT = IDLE_OUTPUT.replace("ssh terminals (who -u):\n", f"ssh terminals (who -u):\n{LEFT_OUT}\n")
+
+
+def test_the_left_out_line_is_in_the_vendored_script_as_this_check_reads_it():
+    assert "printf 'left out of ssh terminals, the help window (setup-pi):%s\\n'" in inuse.SCRIPT_FILE.read_text()
+
+
+def test_the_left_out_line_matches_no_pattern_that_decides():
+    assert not any(p.match(LEFT_OUT) for p in inuse._UNKNOWN_MARKERS)
+    assert not inuse._ACTIVE.match(LEFT_OUT) and not inuse._VERDICT.match(LEFT_OUT)
+
+
+def test_a_pane_left_out_leaves_an_idle_board_idle_with_no_deciding_kind():
+    assert inuse.parse(IDLE_WITH_PANE_LEFT_OUT) == (inuse.IDLE, ())
+
+
+def test_a_pane_left_out_beside_a_real_terminal_leaves_only_the_terminal_deciding():
+    text = output("ssh terminals (who -u):", LEFT_OUT, "active: ssh terminal, 0 s ago", verdict="in use")
+    assert inuse.parse(text) == (inuse.IN_USE, ("ssh terminal, 0 s ago",))
+
+
+@pytest.mark.parametrize(("line", "note"), [
+    (LEFT_OUT, "left out of ssh terminals: setup-pi's help window, 1 pane"),
+    (LEFT_OUT + " pts/4 (tmux(1868).%3)", "left out of ssh terminals: setup-pi's help window, 2 panes"),
+    ("left out of ssh terminals, something new: pts/1", "a left-out line this check does not read"),
+])
+def test_the_note_counts_the_panes_and_passes_on_no_tty(line, note):
+    assert inuse.notes(output("ssh terminals (who -u):", line, verdict="idle")) == (note,)
+    assert inuse.parse(output("ssh terminals (who -u):", line, verdict="idle")) == (inuse.IDLE, ())
+
+
+def test_no_left_out_line_no_note():
+    assert inuse.notes(IDLE_OUTPUT) == ()
+
+
+def test_check_shows_the_note_beside_the_verdict_and_it_decides_nothing():
+    verdict = inuse.check("https://x", "pi-test", fetch=lambda url: PAGE, run=lambda c, s: IDLE_WITH_PANE_LEFT_OUT,
+                          clock=clock)
+    assert verdict.idle and verdict.why == ()
+    assert verdict.said() == ("idle (checked 2026-12-29 12:00:00 UTC) "
+                              "[left out of ssh terminals: setup-pi's help window, 1 pane]")
+    assert "pts/" not in verdict.said() and "tmux(" not in verdict.said()
+
+
 def test_the_page_command_is_read_from_the_html():
     assert inuse.page_command(PAGE) == "ssh -p 24422 pi@welland.fpgas.online"
 

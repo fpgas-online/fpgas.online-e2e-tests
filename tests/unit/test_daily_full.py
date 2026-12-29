@@ -467,6 +467,18 @@ def test_the_bound_is_a_time_not_a_count_when_each_check_takes_time(tmp_path):
     assert lines[-1].endswith("still read in use after 10 checks over 370 s (last: ssh terminal, 0 s ago)")
 
 
+def test_the_summary_says_when_the_help_window_was_left_out_after_the_reset(tmp_path):
+    """The first real evidence that the tool leaves the pane out on a Pi's tmux: the line beside the idle verdict."""
+    left_out = inuse.Verdict(inuse.IDLE, (), "2026-12-29 12:00:04 UTC",
+                             ("left out of ssh terminals: setup-pi's help window, 1 pane",))
+    check, asked = verdicts({OLIVE: [IDLE, left_out]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check, clock=Clock())
+    assert (rc, out) == (0, {"tested": "true", "board": OLIVE}) and len(asked) == 2
+    assert f"{OLIVE}: in use before the load after the Reset? (check 1) idle (checked 2026-12-29 12:00:04 UTC) " \
+           "[left out of ssh terminals: setup-pi's help window, 1 pane]" in lines
+
+
 def test_each_recheck_is_printed_as_it_happens(tmp_path, capsys):
     check, _ = verdicts({OLIVE: [IDLE, SSH_TERMINAL, IDLE]})
     run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])

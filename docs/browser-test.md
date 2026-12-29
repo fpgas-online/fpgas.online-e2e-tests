@@ -138,6 +138,10 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   `not tested: every board of the list in use`. The suite's own check of the terminal still applies after that. A
   board that is absent from welland's registry stops the run: absent is not idle. The script cannot see someone who
   only watches the page or the camera.
+  Since the tool's fpgas.online-mcp PR 53 the script leaves setup-pi's help window out of the ssh terminals: the
+  pane a login makes after a boot, which tmux records as a terminal. It then prints a line saying so. That line
+  decides nothing; the summary shows it beside the verdict, in brackets, with only the count of panes:
+  `[left out of ssh terminals: setup-pi's help window, 1 pane]`.
 - **Times of the check and the presses.** The check runs before the suite starts, some minutes before the Reset and
   the load. Until that gap is closed (fpgas.online-e2e-tests issue 146), the summary gives the time of each check and
   of each press: the Reset and the start of the load.

@@ -47,7 +47,7 @@ from e2e.sshclient import (
 )
 
 SOURCE_REPO = "fpgas-online/fpgas.online-mcp"
-SOURCE_COMMIT = "32de5edcae8e8b60f9ccce3bbea144873941b430"
+SOURCE_COMMIT = "a31470b1465432df50bf2f1f087e7b203d654f78"
 SOURCE_PATH = "src/fpgas_online_mcp/data/in_use.sh"
 SCRIPT_FILE = Path(__file__).with_name("data") / "in_use.sh"
 # The one place the script sets its window: the tool's default, 300 s (its config.DEFAULT_LAST_ACTIVITY_S).
@@ -86,6 +86,11 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
+# The one information line of the script (fpgas.online-mcp issue 36, PR 53): the ssh terminals it left out because tmux
+# lists them as setup-pi's help window. It decides nothing, in the tool or here; it is shown beside the verdict so a
+# run's summary says whether the pane was left out on that Pi. Only the count of panes is passed on: never a tty.
+_LEFT_OUT = re.compile(r"^left out of ssh terminals, the help window \(setup-pi\):((?: pts/\S+ \S+)+)$")
+_LEFT_OUT_START = "left out of ssh terminals"
 
 
 def _unknown_said(line: str) -> str:
@@ -97,6 +102,7 @@ class Verdict:
     state: str  # IDLE, IN_USE or UNKNOWN
     why: tuple[str, ...]  # what decided it, with nothing of a visitor's in it
     at: str  # when the check ended, UTC, to the second
+    notes: tuple[str, ...] = ()  # information that decided nothing, said in this check's own words
 
     @property
     def idle(self) -> bool:
@@ -104,7 +110,8 @@ class Verdict:
 
     def said(self) -> str:
         shown = "unknown, so treated as in use" if self.state == UNKNOWN else self.state
-        return f"{shown} (checked {self.at})" + (f": {'; '.join(self.why)}" if self.why else "")
+        said = f"{shown} (checked {self.at})" + (f": {'; '.join(self.why)}" if self.why else "")
+        return said + "".join(f" [{note}]" for note in self.notes)
 
 
 def now_utc() -> str:
@@ -145,6 +152,20 @@ def parse(text: str) -> tuple[str, tuple[str, ...]]:
     if verdict[1] == IDLE:
         return IDLE, ()
     return UNKNOWN, ("the in-use script gave an unreadable verdict",)
+
+
+def notes(text: str) -> tuple[str, ...]:
+    """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals."""
+    found = []
+    for line in (line.rstrip("\r") for line in text.splitlines()):
+        if not line.startswith(_LEFT_OUT_START):
+            continue
+        if m := _LEFT_OUT.match(line):
+            n = m[1].count(" pts/")
+            found.append(f"left out of ssh terminals: setup-pi's help window, {n} pane{'s' if n != 1 else ''}")
+        else:
+            found.append("a left-out line this check does not read")
+    return tuple(found)
 
 
 def page_command(page_html: str) -> str:
@@ -210,4 +231,4 @@ def check(
     except Exception as exc:  # noqa: BLE001
         return Verdict(UNKNOWN, (f"the in-use script could not be run over ssh ({type(exc).__name__})",), clock())
     state, why = parse(output)
-    return Verdict(state, why, clock())
+    return Verdict(state, why, clock(), notes(output))
