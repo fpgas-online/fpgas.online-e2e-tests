@@ -207,7 +207,8 @@ in the few milliseconds between the look and the keystrokes is not detected.
 
 ## Alarm issues
 
-A second workflow, `alarm.yml`, runs every hour on its own cron and keeps
+A second workflow, `alarm.yml`, runs every hour on its own cron, and also when a
+run of `e2e.yml` or `daily-full.yml` on `main` completes (#87), and keeps
 these issues in this repository true (`e2e/run_alarm.py`, #33, #66):
 
 | Issue title | Open while | Closed when |

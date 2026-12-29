@@ -16,9 +16,29 @@ name: alarm
 # docs-drift rides on these runs (issue 124): the same check as the unit workflow's, so a docs change
 # is seen when no pull request is open here, at no extra scheduled start.
 
+# It also runs as soon as a run of a workflow it watches completes (workflow_run, below), so that a failure is
+# raised within minutes, not at the next of its own hourly slots that GitHub starts: those come up to 10 h 34 min
+# apart (issue 87). The hourly schedule stays: it is what catches a run that never started ("no scheduled browser
+# test has started", "daily full run: not tested for 48 hours"), as with `types: [completed]` workflow_run fires
+# only when a run completes: a slot GitHub drops makes no run and no event. GitHub's events page says "A workflow
+# run is triggered regardless of the conclusion of the previous workflow"; it does not say whether a run that failed
+# at startup (startup_failure) counts as completed, so that is not known here: the hourly slot covers it either way.
+# GitHub's events page: "This event will only trigger a workflow run if the workflow file exists on the default
+# branch", and the run's GITHUB_SHA is the "Last commit on default branch", so this file as it is on main is the one
+# that runs, never a pull request's copy. `branches:` names "what branches the triggering workflow must run on":
+# only runs of main, as only they count (BRANCH in e2e/run_alarm.py). The names under `workflows:` are the `name:`
+# lines of the files e2e/run_alarm.py reads (WORKFLOW and DAILY_WORKFLOW); tests/unit/test_run_alarm.py holds them
+# to that, so a rename cannot unhook it silently.
+
 on:
   schedule:
     - cron: "41 * * * *"
+  workflow_run:
+    workflows:
+      - "e2e"
+      - "daily full run"
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +47,14 @@ permissions:
   issues: write
 
 concurrency:
-  # Two runs at once could each open the same issue.
+  # Two runs at once could each open the same issue or post the same comment: a completion and an hourly slot can
+  # come together. One group for every trigger, and a running alarm is never cancelled: GitHub's concurrency page
+  # says "there can be at most one running job or workflow in a concurrency group at any time", and a run queued
+  # while another is in progress "will be `pending`". Of pending runs, by default (no `queue:` set, as here), it
+  # says "At most one job or workflow run can be
+  # `pending` in the concurrency group. When a new job or workflow run is queued, any existing `pending` job or
+  # workflow run in the same group is canceled and replaced." So a third run that comes meanwhile replaces the
+  # waiting one, which shows as cancelled; nothing is lost by that, as every run reads the whole state afresh.
   group: alarm
   cancel-in-progress: false
 
@@ -50,6 +77,9 @@ jobs:
     # that quote by hand. The docs repository is public: read with this workflow's own token, nothing more.
     # It also holds e2e/data/in_use.sh to the agents' tool's script (issue 145), at its pinned commit and on the tool's
     # default branch: see scripts/inuse_drift.py. That repository is public too.
+    # Not on workflow_run: what it compares (the docs page and the tool's script) changes independently of the e2e and
+    # daily runs that trigger it, so running after each of them would find nothing the hourly slots do not.
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

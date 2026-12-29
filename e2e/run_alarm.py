@@ -4,7 +4,8 @@ The browser test was silent twice in one week and nobody knew: four days of
 failed runs, then 18 hours (15 Dec 11:10Z to 16 Dec 05:33Z) in which GitHub
 started none of the two-hourly `schedule` slots (#33). This module runs from its own workflow
 (`.github/workflows/alarm.yml`) on its own cron, so it does not depend on the
-`schedule` of `e2e.yml` that it watches. Each hour it reads the runs of
+`schedule` of `e2e.yml` that it watches, and also when a run it watches completes
+(workflow_run, issue 87). Each time it reads the runs of
 `e2e.yml` from the Actions API and keeps these issues true:
 
 * "<site>: the browser test failed", one per site: open while the newest run
