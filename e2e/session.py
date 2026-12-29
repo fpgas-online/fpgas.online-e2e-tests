@@ -74,6 +74,8 @@ class BoardSession:
     # must not be disrupted, or "" (see e2e.protection.DisruptionGuard). None
     # means no identity check was attached, which refuses the action.
     refusal_check: Callable[[], str] | None = None
+    # (nonce, uploads_ignore_s) -> the in-use verdict of this board now (e2e.presscheck); set for a disruptive test
+    inuse_check: Callable[[str | None, float | None], object] | None = None
     recording: Recording = dataclasses.field(default_factory=Recording)
     # The status socket's opens, closes and heartbeats since the page first loaded (e2e.pagestate, issue 91).
     frames: SocketFrames = dataclasses.field(default_factory=SocketFrames)

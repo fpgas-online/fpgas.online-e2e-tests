@@ -2,7 +2,7 @@
 
 import pytest
 
-from e2e import acorn, journeys, releasefixtures
+from e2e import acorn, journeys, presscheck, releasefixtures
 from e2e.board import Board
 from e2e.evidence import EvidenceLog
 from tests.unit.test_acorn_decisions import CLE101
@@ -75,6 +75,16 @@ class Session:
     def __init__(self, board, terminal, page, refusal=""):
         self.board, self.terminal, self.page, self.camera = board, terminal, page, Camera()
         self.refusal_check = lambda: refusal
+        self.inuse_check = lambda nonce, ignore: None  # never asked: the press check is stubbed below
+
+
+@pytest.fixture(autouse=True)
+def press_check(monkeypatch):
+    """The in-use check before each press (e2e.presscheck, tested in test_presscheck), here only a line in the log:
+    these tests are about the journeys' own steps, and where each asks."""
+    monkeypatch.setattr(presscheck, "check_before_press",
+                        lambda session, press: session.terminal.log.append(("in-use check", press)))
+    monkeypatch.setattr(presscheck, "_upload_started", {})
 
 
 def _landed(remote, size):
@@ -107,6 +117,7 @@ def test_an_arty_is_uploaded_and_loaded_exactly_as_before():
     evidence = EvidenceLog()
     journeys.upload_programs_the_board(session, evidence)
     assert log == [
+        ("in-use check", "the upload"),
         ("upload", str(bitstream)),
         ("click", "#upform input[type=submit]"),
         f"ls -l {journeys.REMOTE}",
@@ -123,6 +134,11 @@ def test_an_acorn_cle_215p_goes_through_its_recipe_with_the_release_fixture(acor
     evidence = EvidenceLog()
     journeys.upload_programs_the_board(Session(ACORN, terminal, Page(log)), evidence)
     assert log.index(acorn.IDENTIFY) < log.index(("upload", str(acorn_file))) < log.index(acorn.DETACH)
+    checks = [i for i, c in enumerate(log) if isinstance(c, tuple) and c[0] == "in-use check"]
+    assert [log[i][1] for i in checks] == ["the load", "the detach"]
+    assert checks[0] < log.index(acorn.IDENTIFY)  # asked before anything is typed
+    assert checks[1] == log.index(acorn.DETACH) - 1  # immediately before the detach: nothing typed between
+    assert presscheck.uploads_ignore_s(ACORN.hostname) is not None  # the upload's time was noted
     assert log.index(f"stat -c %s {ACORN_REMOTE}") < log.index(acorn.DETACH)
     assert f"ls -l {ACORN_REMOTE}" not in log  # its one line would be cut as the echo of this long path
     assert log.index(acorn.LIST) < log.index(LOADER) < log.index(acorn.RESCAN)
@@ -142,7 +158,7 @@ def test_an_acorn_that_is_not_a_converted_cle_215p_is_not_eligible_and_nothing_i
     terminal = Terminal(log, replies={acorn.IDENTIFY: CLE101})
     with pytest.raises(acorn.CardNotEligible, match="CLE-101"):
         journeys.upload_programs_the_board(Session(ACORN, terminal, Page(log)), EvidenceLog())
-    assert log == [acorn.IDENTIFY]
+    assert log == [("in-use check", "the load"), acorn.IDENTIFY]
 
 
 def test_a_protected_acorn_is_refused_before_anything_is_typed(acorn_file):
@@ -161,3 +177,13 @@ def test_only_a_cle_215p_label_has_an_acorn_fixture():
     assert journeys.acorn_fixture_for(ARTY) is None
     assert journeys.can_upload(ACORN) and journeys.can_upload(ARTY)
     assert not journeys.can_upload(Board("a", 1, "Acorn CLE-101"))
+
+
+@pytest.mark.parametrize("name", ["upload_programs_the_board", "acorn_upload_programs_the_board"])
+def test_the_uploads_time_is_noted_immediately_before_the_run_uploads(name):
+    """The tool's upload rule then ignores only what is younger than the run's own upload (e2e.presscheck)."""
+    import inspect
+
+    lines = [line.strip() for line in inspect.getsource(getattr(journeys, name)).splitlines()]
+    at = lines.index('page.set_input_files("#upform input[type=file]", str(bitstream))')
+    assert lines[at - 1].startswith("presscheck.note_upload(session.board.hostname)")

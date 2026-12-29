@@ -106,14 +106,15 @@ class FakeTerminal:
 
 class Recorder:
     def __init__(self, refuse_on=()):
-        self.uploads, self.asked, self.waits = 0, 0, []
+        self.uploads, self.asked, self.waits, self.presses = 0, 0, [], []
         self.refuse_on = set(refuse_on)
 
     def upload(self):
         self.uploads += 1
 
-    def may_disrupt(self):
+    def may_disrupt(self, press):
         self.asked += 1
+        self.presses.append(press)
         if self.asked in self.refuse_on:
             raise DisruptionRefused("refused: x is the protected device acorn-holly")
 

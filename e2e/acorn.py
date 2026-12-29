@@ -310,12 +310,12 @@ def load_through_the_terminal(
 
     In order:
       1. the card must be a converted CLE-215+ (`identify`), or CardNotEligible is raised and nothing is changed;
-         `may_disrupt()` is asked first, before anything is typed;
+         `may_disrupt("the load")` is asked first, before anything is typed;
       2. `upload()`, which uploads the file through the page and returns only once the file was shown written just
-         now; `may_disrupt()` (raises when the board must not be disrupted) is asked before anything is typed;
+         now; `may_disrupt(press)` (raises when the board must not be disrupted) is asked before anything is typed;
       3. gpiochip0 made the header's GPIO chip, as the include says, or stop. This comes before the detach, not after
          it as on the page: it does not touch the card, and a stop here then leaves the card on the bus;
-      4. `may_disrupt()` again, the detach, and the GATE (`detach_gate`), or the loader is never typed;
+      4. `may_disrupt("the detach")`, then the detach, and the GATE (`detach_gate`), or the loader is never typed;
       5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`);
       6. once the loader returned to the prompt, loaded or not, the JTAG pins put back to inputs (`RELEASE_PINS`),
          its exit status read; after a failed load, the wait, one rescan and listing, recorded, then the failure;
@@ -326,7 +326,7 @@ def load_through_the_terminal(
     waits between listings.
     """
     cleanup = cleanup_command(name)  # validated before anything is typed
-    may_disrupt()
+    may_disrupt("the load")
     seen = terminal.run(IDENTIFY)
     eligible, detail = identify(seen.text)
     if not eligible:
@@ -383,7 +383,7 @@ def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
 
 
 def _detach_load_rescan(terminal, evidence: EvidenceLog, path: str, may_disrupt, wait) -> None:
-    may_disrupt()  # immediately before the one step that changes the card
+    may_disrupt("the detach")  # immediately before the one step that changes the card
     presslog.note("the Acorn load began (the card's detach)")
     try:
         terminal.run(DETACH)

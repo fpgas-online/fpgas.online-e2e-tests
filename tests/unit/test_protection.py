@@ -254,29 +254,47 @@ def test_boards_not_given_is_no_restriction_but_boards_naming_nothing_is_an_erro
 
 
 class _Acting:
-    """A session whose page records whether anything was clicked or uploaded."""
+    """A session with an identity check and an in-use check (here a marker: the press check is stubbed)."""
 
-    def __init__(self, check):
-        self.refusal_check = check
+    def __init__(self, check, inuse_check=lambda nonce, ignore: None):
+        self.refusal_check, self.inuse_check = check, inuse_check
 
 
-def test_require_may_disrupt_passes_only_when_the_check_answers_nothing():
-    journeys.require_may_disrupt(_Acting(lambda: ""))
+@pytest.fixture
+def asked(monkeypatch):
+    """The presses the in-use check was asked before (e2e.presscheck, tested in test_presscheck)."""
+    presses = []
+    monkeypatch.setattr(journeys.presscheck, "check_before_press", lambda session, press: presses.append(press))
+    return presses
+
+
+def test_require_may_disrupt_passes_only_when_the_check_answers_nothing(asked):
+    journeys.require_may_disrupt(_Acting(lambda: ""), "the Reset")
+    assert asked == ["the Reset"]
     with pytest.raises(journeys.DisruptionRefused, match="refused: .*acorn-holly"):
-        journeys.require_may_disrupt(_Acting(lambda: "x is the protected device acorn-holly"))
+        journeys.require_may_disrupt(_Acting(lambda: "x is the protected device acorn-holly"), "the Reset")
+    assert asked == ["the Reset"]  # the in-use check is not asked of a board that may not be touched
 
 
-def test_a_session_with_no_identity_check_is_refused():
+def test_a_session_with_no_identity_check_is_refused(asked):
     with pytest.raises(journeys.DisruptionRefused, match="no identity check"):
-        journeys.require_may_disrupt(_Acting(None))
+        journeys.require_may_disrupt(_Acting(None), "the Reset")
+    assert asked == []
 
 
-def test_the_check_is_asked_again_each_time():
+def test_a_session_with_no_inuse_check_is_refused(asked):
+    with pytest.raises(journeys.DisruptionRefused, match="no in-use check"):
+        journeys.require_may_disrupt(_Acting(lambda: "", inuse_check=None), "the Reset")
+    assert asked == []
+
+
+def test_the_check_is_asked_again_each_time(asked):
     answers = iter(["", "moved onto a protected device"])
     session = _Acting(lambda: next(answers))
-    journeys.require_may_disrupt(session)
+    journeys.require_may_disrupt(session, "the load")
     with pytest.raises(journeys.DisruptionRefused):
-        journeys.require_may_disrupt(session)
+        journeys.require_may_disrupt(session, "the detach")
+    assert asked == ["the load"]
 
 
 @pytest.mark.parametrize(
@@ -291,7 +309,7 @@ def test_each_disruptive_journey_asks_immediately_before_its_action(name, action
     import inspect
 
     source = inspect.getsource(getattr(journeys, name))
-    assert source.index("require_may_disrupt(session)") < source.index(action)
+    assert source.index("require_may_disrupt(session, ") < source.index(action)
 
 
 def test_the_registry_is_read_from_the_sites_public_fleet_page():
@@ -456,10 +474,13 @@ def test_plain(board_page):
     board_page()
 
 @pytest.mark.disruptive
-def test_disruptive(board_page):
+def test_disruptive(board_page, monkeypatch):
     from e2e import journeys
 
-    journeys.require_may_disrupt(board_page())  # the fixture attached the identity check to the session
+    session = board_page()
+    assert session.inuse_check is not None  # the fixture attached the in-use check too (e2e.presscheck)
+    monkeypatch.setattr(journeys.presscheck, "check_before_press", lambda session, press: None)
+    journeys.require_may_disrupt(session, "the Reset")  # the fixture attached the identity check to the session
 """
 
 
