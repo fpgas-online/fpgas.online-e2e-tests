@@ -68,6 +68,9 @@ jobs:
     # that quote by hand. The docs repository is public: read with this workflow's own token, nothing more.
     # It also holds e2e/data/in_use.sh to the agents' tool's script (issue 145), at its pinned commit and on the tool's
     # default branch: see scripts/inuse_drift.py. That repository is public too.
+    # Not on workflow_run: what it compares (the docs page and the tool's script) changes independently of the e2e and
+    # daily runs that trigger it, so running after each of them would find nothing the hourly slots do not.
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

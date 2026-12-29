@@ -330,6 +330,9 @@ def test_the_alarm_starts_when_a_run_it_reads_completes_and_the_names_are_those_
     # The hourly schedule stays, for runs that never start; one group, never cancelled, for every trigger.
     assert '- cron: "41 * * * *"' in text
     assert "group: alarm" in text and "cancel-in-progress: false" in text
+    # docs-drift compares what changes apart from those runs: it keeps to the schedule and dispatches.
+    drift = text.split("\n  docs-drift:\n", 1)[1]
+    assert "\n    if: github.event_name != 'workflow_run'\n" in drift
 
 
 def test_the_name_reader_reads_what_it_is_given():
