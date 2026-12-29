@@ -206,13 +206,20 @@ def test_the_nonce_lines_are_in_the_vendored_script_as_this_check_knows_them():
     assert "printf 'yours: nothing left out (%s)\\n'" in text
 
 
-@pytest.mark.parametrize("line", [YOURS_LEFT_OUT, YOURS_NOTHING,
-                                  "yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})"])
-def test_the_nonce_lines_match_no_pattern_this_check_reads(line):
+@pytest.mark.parametrize(("line", "note"), [
+    (YOURS_LEFT_OUT, "left out as ours: the run's web terminal"),
+    (YOURS_NOTHING, "yours: nothing left out (its session has 2 clients)"),
+    ("yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})",
+     "yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})"),
+])
+def test_the_nonce_lines_decide_nothing_and_are_noted_without_a_tty(line, note):
+    """They match no pattern that decides; `left out as yours` is said in fixed words (it names our ttys), and the why
+    of `nothing left out` word for word, as the script prints only fixed phrases and counts there (issue 146)."""
     assert not any(p.match(line) for p in inuse._UNKNOWN_MARKERS)
     assert not inuse._ACTIVE.match(line) and not inuse._VERDICT.match(line) and not inuse._LEFT_OUT.match(line)
     assert inuse.parse(output(line, verdict="idle")) == (inuse.IDLE, ())
-    assert inuse.notes(output(line, verdict="idle")) == ()
+    assert inuse.notes(output(line, verdict="idle")) == (note,)
+    assert "pts/" not in note and "/dev/" not in note
 
 
 def test_ps_failing_now_prints_before_the_tmux_clients_and_is_still_unknown():
@@ -230,16 +237,101 @@ def test_the_parse_does_not_depend_on_the_order_of_the_lines_before_the_verdict(
     active line beside it, in use wins wherever each stands, as in the tool."""
     body = ["you: 192.0.2.9 port 40000", "tmux clients:", PS_FAILED, YOURS_NOTHING, LEFT_OUT,
             "ssh terminals (who -u):", "commands running for other logins:"]
-    note = ("left out of ssh terminals: setup-pi's help window, 1 pane",)
+    help_note = "left out of ssh terminals: setup-pi's help window, 1 pane"
     unknown, in_use = set(), set()
     for order in itertools.permutations(body):
         text = "\n".join(order) + "\nverdict: idle\n"
-        unknown.add((inuse.parse(text), inuse.notes(text)))
+        unknown.add((inuse.parse(text), frozenset(inuse.notes(text))))
     for order in itertools.permutations([*body[:3], "active: tmux client, 40 s ago", *body[4:]]):
         text = "\n".join(order) + "\nverdict: in use\n"
-        in_use.add((inuse.parse(text), inuse.notes(text)))
-    assert unknown == {((inuse.UNKNOWN, ("could not check commands of other logins",)), note)}
-    assert in_use == {((inuse.IN_USE, ("tmux client, 40 s ago",)), note)}
+        in_use.add((inuse.parse(text), frozenset(inuse.notes(text))))
+    assert unknown == {((inuse.UNKNOWN, ("could not check commands of other logins",)),
+                        frozenset({help_note, "yours: nothing left out (its session has 2 clients)"}))}
+    assert in_use == {((inuse.IN_USE, ("tmux client, 40 s ago",)), frozenset({help_note}))}
+
+
+# -- issue 146 part 2: the nonce, and the tool's upload rule ---------------------------------------------------
+
+
+def test_a_fresh_nonce_each_time_of_the_scripts_form():
+    nonces = {inuse.new_nonce() for _ in range(50)}
+    assert len(nonces) == 50 and all(inuse.NONCE.fullmatch(n) and len(n) == inuse.NONCE_LENGTH for n in nonces)
+
+
+def test_the_nonce_replaces_the_one_self_line_and_nothing_else():
+    plain, given = inuse.remote_script(), inuse.remote_script(nonce="A" * 16)
+    assert plain.count("\nself=''\n") == 1 and "\nself='AAAAAAAAAAAAAAAA'\n" in given
+    changed = [(a, b) for a, b in zip(plain.splitlines(), given.splitlines(), strict=True) if a != b]
+    assert changed == [("self=''", "self='AAAAAAAAAAAAAAAA'")]
+
+
+@pytest.mark.parametrize("bad", ["", "A" * 15, "A" * 65, "abc'def0123456789", "abcdefghijklmnop q",
+                                 "ünïcödé_0123456789", "abcdefghijklmnop\n", "$(reboot)xxxxxxxxxx"])
+def test_a_nonce_of_any_other_form_is_refused_before_it_reaches_the_shell_text(bad):
+    with pytest.raises(ValueError, match="16 to 64"):
+        inuse.remote_script(nonce=bad)
+
+
+@pytest.mark.parametrize("times", [0, 2])
+def test_a_script_without_the_self_line_exactly_once_is_refused(times):
+    text = inuse.SCRIPT_FILE.read_text().replace("\nself=''\n", "\n" + "self=''\n" * times)
+    with pytest.raises(RuntimeError, match="self=''"):
+        inuse.remote_script(text)
+    with pytest.raises(RuntimeError, match="self=''"):
+        inuse.remote_script(text, nonce="A" * 16)
+
+
+def test_the_vendored_script_holds_the_self_line_exactly_once():
+    assert inuse.remote_script().splitlines().count("self=''") == 1
+
+
+UPLOAD_212 = "active: ~/Uploads change, 212 s ago"
+
+
+@pytest.mark.parametrize(("ignore", "want"), [
+    (None, (inuse.IN_USE, ("~/Uploads change, 212 s ago",))),  # before our own upload: nothing ignored
+    (212.0, (inuse.IN_USE, ("~/Uploads change, 212 s ago",))),  # as old as our upload: not younger, not ignored
+    (212.9, (inuse.IDLE, ())),  # younger than the time since our upload began: ours, by the tool's rule
+])
+def test_the_upload_rule_is_the_tools(ignore, want):
+    text = output("newest change in ~/Uploads: 212 s ago", UPLOAD_212, verdict="in use")
+    assert inuse.parse(text, ignore) == want
+    ignored = ("ignored the claim holder's own ~/Uploads change, 212 s ago",) if want[0] == inuse.IDLE else ()
+    assert inuse.notes(text, ignore) == ignored
+
+
+def test_an_ignored_upload_beside_other_activity_leaves_the_board_in_use():
+    text = output(UPLOAD_212, "active: tmux client, 3 s ago", verdict="in use")
+    assert inuse.parse(text, 600.0) == (inuse.IN_USE, ("tmux client, 3 s ago",))
+
+
+def test_an_ignored_upload_does_not_hide_an_unknown():
+    text = output("could not check: commands of other logins (ps failed)", UPLOAD_212, verdict="unknown")
+    assert inuse.parse(text, 600.0)[0] == inuse.UNKNOWN
+
+
+def test_the_tool_lines_are_the_rules_here():
+    """scripts/inuse_drift.py holds TOOL_LINES to the tool's inuse.py; this holds the rules here to TOOL_LINES."""
+    lines = inuse.TOOL_LINES
+    for marker in inuse._UNKNOWN_MARKERS:
+        assert f'    re.compile(r"{marker.pattern}"),' in lines
+    assert f'_UPLOADS_ACTIVE = re.compile(r"{inuse._UPLOADS_ACTIVE.pattern}")' in lines
+    assert any(inuse._IGNORED_UPLOAD.replace("{}", "{up[1]}") in line for line in lines)
+    assert any(f'SELF_TOKEN = re.compile(r"{inuse.NONCE.pattern}")' in line for line in lines)
+    assert any(line.startswith('SCRIPT_SELF = "\\nself=\'\'\\n"') for line in lines)
+    assert inuse.SELF_LINE == "\nself=''\n"
+
+
+def test_check_sends_the_nonce_and_applies_the_upload_rule():
+    ran = []
+    out = output("left out as yours: tmux client /dev/pts/2 (session default-7), ssh terminal pts/2, its pane pts/3",
+                 UPLOAD_212, verdict="in use")
+    verdict = inuse.check("https://x", "pi-test", fetch=lambda url: PAGE,
+                          run=lambda c, script: ran.append(script) or out, clock=clock,
+                          nonce="B" * 20, uploads_ignore_s=300.0)
+    assert "\nself='BBBBBBBBBBBBBBBBBBBB'\n" in ran[0]
+    assert verdict.said() == ("idle (checked 2026-12-29 12:00:00 UTC) [left out as ours: the run's web terminal] "
+                              "[ignored the claim holder's own ~/Uploads change, 212 s ago]")
 
 
 def test_the_page_command_is_read_from_the_html():

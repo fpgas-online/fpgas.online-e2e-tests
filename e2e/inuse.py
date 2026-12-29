@@ -28,6 +28,8 @@ from __future__ import annotations
 import html
 import os
 import re
+import secrets
+import string
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -86,13 +88,49 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
-# An information line of the script (fpgas.online-mcp issue 36, PR 53; the other two come only with a nonce, which
-# this check never gives): the ssh terminals it left out because tmux
-# lists them as setup-pi's help window. It decides nothing, in the tool or here; it is shown beside the verdict so a
-# run's summary says whether the pane was left out on that Pi. Only the count of panes is passed on: never a tty.
+# The tool's one rule that its Python adds to the script's output (its parse_script_output): an `active:` ~/Uploads
+# change younger than `uploads_ignore_s` seconds is not activity, and is noted; with nothing else active the board is
+# idle. The tool passes the time since its claim began; the daily run passes the time since it began its own upload
+# (issue 146), so nothing older is ignored. The same pattern, comparison and words as the tool's: TOOL_LINES holds
+# them, and scripts/inuse_drift.py fails when the tool's inuse.py at the pin or on its default branch lacks one.
+_UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\d+) s ago$")
+_IGNORED_UPLOAD = "ignored the claim holder's own ~/Uploads change, {} s ago"
+# The nonce a caller types on its own terminal's pane (`tmux set-option -p @fo_self <nonce>`) so that the script leaves
+# that terminal out (fpgas.online-mcp issue 52, PR 54): the script's one line `self=''` becomes `self='<nonce>'`, only
+# for a nonce of this form, which the script checks again itself (it cannot make a quote safe).
+SELF_LINE = "\nself=''\n"
+NONCE = re.compile(r"[A-Za-z0-9]{16,64}")
+NONCE_LENGTH = 32
+# The tool's own source lines (src/fpgas_online_mcp/inuse.py) that the rules here copy, whole lines as the tool has
+# them: its unknown markers, its upload rule and its nonce form. scripts/inuse_drift.py reads them there.
+TOOL_PATH = "src/fpgas_online_mcp/inuse.py"
+TOOL_LINES = (
+    '    re.compile(r"^missing tool on host: "),',
+    '    re.compile(r"^tmux: unexpected: "),',
+    '    re.compile(r"^could not check: "),',
+    '    re.compile(r"^\\s+pts/\\S+ \\S+ idle >= \\? s$"),',
+    '    re.compile(r"^\\s+could not find your own login"),',
+    '_UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\\d+) s ago$")',
+    "        if up and uploads_ignore_s is not None and int(up[1]) < uploads_ignore_s:",
+    '            notes.append(f"ignored the claim holder\'s own ~/Uploads change, {up[1]} s ago")',
+    '    if script_verdict == "idle" or notes:',
+    'SCRIPT_SELF = "\\nself=\'\'\\n"  # the one place a caller\'s nonce goes (issue 52), between the quotes',
+    'SELF_TOKEN = re.compile(r"[A-Za-z0-9]{16,64}")  # the script checks the same form itself',
+)
+# The script's information lines, which decide nothing, in the tool or here; each is shown beside the verdict.
+# The help-window panes it left out of ssh terminals (fpgas.online-mcp issue 36, PR 53): only the count of panes is
+# passed on, never a tty.
 _LEFT_OUT = re.compile(r"^left out of ssh terminals, the help window \(setup-pi\):((?: pts/\S+ \S+)+)$")
 _LEFT_OUT_PANE = re.compile(r" pts/\S+ \S+")  # one pane: its terminal and its who host, as the script pairs them
 _LEFT_OUT_START = "left out of ssh terminals"
+# With a nonce (issue 52, PR 54): `left out as yours: ...` names our own client, terminal and pane, so it is said in
+# fixed words, never a tty; `yours: nothing left out (<why>)` is passed on word for word, as every <why> the script
+# prints is a fixed phrase or a count, so a refusal caused by the run's own leftover is told only in the script's words.
+_YOURS_LEFT_OUT = re.compile(r"^left out as yours: tmux client /dev/pts/\d+ \(session [A-Za-z0-9_-]+\), "
+                             r"ssh terminal pts/\d+, its pane pts/\d+$")
+_YOURS_NOTHING = re.compile(r"^yours: nothing left out \(([^()]*(?:\([^()]*\)[^()]*)*)\)$")
+LEFT_OUT_AS_OURS = "left out as ours: the run's web terminal"
+_UNREAD_LEFT_OUT = "a left-out line this check does not read"
 
 
 def _unknown_said(line: str) -> str:
@@ -120,30 +158,54 @@ def now_utc() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def remote_script(text: str | None = None) -> str:
-    """The heredoc body of the vendored file, as the tool sends it (its `remote_script`), with the tool's window."""
+def new_nonce() -> str:
+    """A fresh nonce for one check, of the form the script accepts."""
+    return "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(NONCE_LENGTH))
+
+
+def remote_script(text: str | None = None, nonce: str | None = None) -> str:
+    """The heredoc body of the vendored file, as the tool sends it (its `remote_script`), with the tool's window; with
+    `nonce`, its one `self=''` line set to it, as the tool's `self_token` does. ValueError for a nonce of any other
+    form: it goes into shell text. RuntimeError unless the window and the `self=''` line are each there exactly once."""
     text = SCRIPT_FILE.read_text() if text is None else text
     start = text.index("<<'EOF'\n") + len("<<'EOF'\n")
     body = text[start : text.rindex("\nEOF") + 1]
     if body.count(WINDOW) != 1:
         raise RuntimeError(f"{SCRIPT_FILE}: the script must set {WINDOW!r} exactly once")
+    if body.splitlines().count(SELF_LINE.strip()) != 1:  # whole lines: two adjacent ones share a newline
+        raise RuntimeError(f"{SCRIPT_FILE}: the script must hold the line {SELF_LINE.strip()!r} exactly once")
+    if nonce is not None:
+        if not isinstance(nonce, str) or not NONCE.fullmatch(nonce):
+            raise ValueError("the nonce must be 16 to 64 ASCII letters and digits")
+        body = body.replace(SELF_LINE, f"\nself='{nonce}'\n")
     return body
+
+
+def _ignored(kind: str, uploads_ignore_s: float | None) -> str | None:
+    """The tool's note when this `active:` text is an ~/Uploads change younger than `uploads_ignore_s`, else None."""
+    up = _UPLOADS_ACTIVE.match(kind)
+    if up and uploads_ignore_s is not None and int(up[1]) < uploads_ignore_s:
+        return _IGNORED_UPLOAD.format(up[1])
+    return None
 
 
 def _active_kind(line: str) -> str:
     return line if any(p.match(line) for p in _ACTIVE_KINDS) else "an activity line this check does not know"
 
 
-def parse(text: str) -> tuple[str, tuple[str, ...]]:
-    """(state, why) from the script's output, by the tool's rules: in use if any `active:` line; else unknown if the
-    script said so or a line made it unknown; else idle only when the script said idle."""
+def parse(text: str, uploads_ignore_s: float | None = None) -> tuple[str, tuple[str, ...]]:
+    """(state, why) from the script's output, by the tool's rules: in use if any `active:` line (but an ~/Uploads
+    change younger than `uploads_ignore_s`, the tool's rule); else unknown if the script said so or a line made it
+    unknown; else idle when the script said idle, or when an upload was ignored, as in the tool."""
     lines = [line.rstrip("\r") for line in text.splitlines()]
     while lines and not lines[-1].strip():
         lines.pop()
     verdict = _VERDICT.match(lines[-1].strip()) if lines else None
     if verdict is None:
         return UNKNOWN, ("the in-use script printed no verdict line",)
-    active = [_active_kind(m[1]) for line in lines if (m := _ACTIVE.match(line.strip()))]
+    kinds = [m[1] for line in lines if (m := _ACTIVE.match(line.strip()))]
+    ignored = [k for k in kinds if _ignored(k, uploads_ignore_s)]
+    active = [_active_kind(k) for k in kinds if k not in ignored]
     unknown = [_unknown_said(line) for line in lines if any(p.match(line) for p in _UNKNOWN_MARKERS)]
     if verdict[1].startswith("unknown"):
         return UNKNOWN, tuple(unknown) or ("the in-use script could not check everything",)
@@ -151,22 +213,34 @@ def parse(text: str) -> tuple[str, tuple[str, ...]]:
         return IN_USE, tuple(active)
     if unknown:
         return UNKNOWN, tuple(unknown)
-    if verdict[1] == IDLE:
+    if verdict[1] == IDLE or ignored:
         return IDLE, ()
     return UNKNOWN, ("the in-use script gave an unreadable verdict",)
 
 
-def notes(text: str) -> tuple[str, ...]:
-    """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals."""
+def notes(text: str, uploads_ignore_s: float | None = None) -> tuple[str, ...]:
+    """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals,
+    whether it left the run's own terminal out (and if not, the script's why, word for word), and an upload ignored."""
     found = []
     for line in (line.rstrip("\r") for line in text.splitlines()):
+        if m := _ACTIVE.match(line.strip()):
+            if note := _ignored(m[1], uploads_ignore_s):
+                found.append(note)
+            continue
+        if line.startswith("left out as yours"):
+            found.append(LEFT_OUT_AS_OURS if _YOURS_LEFT_OUT.match(line) else _UNREAD_LEFT_OUT)
+            continue
+        if line.startswith("yours: nothing left out"):
+            m = _YOURS_NOTHING.match(line)
+            found.append(f"yours: nothing left out ({m[1]})" if m else _UNREAD_LEFT_OUT)
+            continue
         if not line.startswith(_LEFT_OUT_START):
             continue
         if m := _LEFT_OUT.match(line):
             n = len(_LEFT_OUT_PANE.findall(m[1]))
             found.append(f"left out of ssh terminals: setup-pi's help window, {n} pane{'s' if n != 1 else ''}")
         else:
-            found.append("a left-out line this check does not read")
+            found.append(_UNREAD_LEFT_OUT)
     return tuple(found)
 
 
@@ -218,19 +292,24 @@ def check(
     fetch: Callable[[str], str],
     run: Callable[[str, str], str] | None = None,
     clock: Callable[[], str] = now_utc,
+    nonce: str | None = None,
+    uploads_ignore_s: float | None = None,
 ) -> Verdict:
     """The in-use verdict of the board at `hostname`: read its page, run the script over its ssh, judge the output.
+    `nonce`: the one the caller typed on its own terminal's pane, so the script leaves that terminal out.
+    `uploads_ignore_s`: the tool's rule, an ~/Uploads change younger than this is not activity.
 
     Anything that goes wrong is a verdict of unknown, said by kind: never idle.
     """
+    script = remote_script(nonce=nonce)  # a nonce of the wrong form raises here: a bug of the caller, not a verdict
     try:
         command = page_command(fetch(f"{site_url}/fpgas/{hostname}.html"))
     except Exception as exc:  # noqa: BLE001 - whatever stops the check is the reason it is unknown
         return Verdict(UNKNOWN, (f"the board page's ssh command could not be read ({type(exc).__name__})",), clock())
     run = run_script if run is None else run
     try:
-        output = run(command, remote_script())
+        output = run(command, script)
     except Exception as exc:  # noqa: BLE001
         return Verdict(UNKNOWN, (f"the in-use script could not be run over ssh ({type(exc).__name__})",), clock())
-    state, why = parse(output)
-    return Verdict(state, why, clock(), notes(output))
+    state, why = parse(output, uploads_ignore_s)
+    return Verdict(state, why, clock(), notes(output, uploads_ignore_s))
