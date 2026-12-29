@@ -19,9 +19,14 @@ name: alarm
 # It also runs as soon as a run of a workflow it watches completes (workflow_run, below), so that a failure is
 # raised within minutes, not at the next of its own hourly slots that GitHub starts: those come up to 10 h 34 min
 # apart (issue 87). The hourly schedule stays: it is what catches a run that never started ("no scheduled browser
-# test has started", "daily full run: not tested for 48 hours"), as workflow_run fires only for a run that started
-# and completed. workflow_run uses this file as it is on the default branch, never a pull request's copy, and only
-# runs of main are listed, as only they count. The names under `workflows:` are the `name:` lines of the files
+# test has started", "daily full run: not tested for 48 hours"), as workflow_run fires when a run is requested or
+# completes. GitHub's events page says "A workflow run is triggered regardless of the conclusion of the previous
+# workflow"; it does not say whether a run that failed at startup (startup_failure) counts as completed, so that is
+# not known here: the hourly slot covers it either way. GitHub's events page: "This event will only trigger a
+# workflow run if the workflow file exists on the default branch", and the run's GITHUB_SHA is the "Last commit on
+# default branch", so this file as it is on main is the one that runs, never a pull request's copy. `branches:`
+# names "what branches the triggering workflow must run on": only runs of main, as only they count (BRANCH in
+# e2e/run_alarm.py). The names under `workflows:` are the `name:` lines of the files
 # e2e/run_alarm.py reads (WORKFLOW and DAILY_WORKFLOW); tests/unit/test_run_alarm.py holds them to that, so a
 # rename cannot unhook it silently.
 
@@ -43,9 +48,12 @@ permissions:
 
 concurrency:
   # Two runs at once could each open the same issue or post the same comment: a completion and an hourly slot can
-  # come together. One group for every trigger, never cancelled: a run waits for the one in progress, and runs one
-  # after the other. GitHub keeps at most one waiting run per group, so a third that comes meanwhile replaces the
-  # waiting one; nothing is lost by that, as every run reads the whole state afresh.
+  # come together. One group for every trigger, and a running alarm is never cancelled: GitHub's concurrency page
+  # says "there can be at most one running job or workflow in a concurrency group at any time", and a run queued
+  # while another is in progress "will be `pending`". Of pending runs it says "At most one job or workflow run can be
+  # `pending` in the concurrency group. When a new job or workflow run is queued, any existing `pending` job or
+  # workflow run in the same group is canceled and replaced." So a third run that comes meanwhile replaces the
+  # waiting one, which shows as cancelled; nothing is lost by that, as every run reads the whole state afresh.
   group: alarm
   cancel-in-progress: false
 
