@@ -412,6 +412,49 @@ def test_a_board_the_registry_cannot_place_fails_the_day_as_before(tmp_path):
     assert "this board decides, as a failure" in lines[-1]
 
 
+def test_a_check_that_raises_is_unknown_and_the_next_board_is_tried(tmp_path):
+    def check(label):
+        if label == OLIVE:
+            raise ValueError("registry text was not JSON")
+        return IDLE
+
+    run, calls = in_turn(tmp_path, [(0, ALL_PASS)])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run, in_use=check)
+    assert (rc, out, calls) == (0, {"tested": "true", "board": WILLOW}, [(WILLOW, daily_full.SUITE)])
+    assert any(line.startswith(f"{OLIVE}: in use? unknown") and "(ValueError)" in line for line in lines)
+
+
+def test_a_board_not_placed_again_after_the_reset_keeps_the_lines_and_is_not_tested(tmp_path):
+    asked = []
+
+    def check(label):
+        asked.append(label)
+        if len(asked) == 2:
+            raise daily_full.board_names.BoardNameError("matches only a machine the registry marks missing")
+        return IDLE
+
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check)
+    assert (rc, out) == (0, {"tested": "false", "board": OLIVE})
+    assert any(daily_full.RESET_FIRST in line for line in lines)
+    assert "could not be placed again" in lines[-1]
+
+
+def test_a_check_that_raises_after_the_reset_is_unknown_and_no_load_is_made(tmp_path):
+    asked = []
+
+    def check(label):
+        asked.append(label)
+        if len(asked) == 2:
+            raise OSError("ssh: connection reset")
+        return IDLE
+
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check)
+    assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
+    assert lines[-1].endswith("(the in-use check failed (OSError))")
+
+
 def test_the_presses_a_run_noted_are_in_the_summary(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 

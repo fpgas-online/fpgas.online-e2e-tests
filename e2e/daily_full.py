@@ -145,6 +145,17 @@ def check_in_use(label: str) -> inuse.Verdict:
     return inuse.check(site.base_url, hostname, http_get)
 
 
+def _ask(in_use, label: str) -> inuse.Verdict:
+    """`in_use(label)`; any error but a label the registry cannot place is a verdict of unknown, never idle, and never
+    a crash that would lose the summary's lines so far (the times of the presses among them)."""
+    try:
+        return in_use(label)
+    except board_names.BoardNameError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - whatever stops the check is the reason it is unknown
+        return inuse.Verdict(inuse.UNKNOWN, (f"the in-use check failed ({type(exc).__name__})",), inuse.now_utc())
+
+
 def _presses(label: str, out: Path) -> list[str]:
     """The summary's lines for the presses a run noted in `out` (e2e.presslog), if any."""
     path = out / PRESSES
@@ -174,7 +185,7 @@ def decide(
     lines, in_use_boards = [], []
     for label in labels:
         try:
-            verdict = in_use(label)
+            verdict = _ask(in_use, label)
         except board_names.BoardNameError as exc:
             lines.append(f"{label}: {exc}: this board decides, as a failure")
             return 1, {"tested": "true", "board": label}, lines
@@ -201,7 +212,12 @@ def decide(
             lines.append(f"{label}: {RESET_FIRST}: the load found {results['test_bitstream_upload'][1]!r} before "
                          "it began and the Reset after it passed, so the load runs now, on the card the Reset brought "
                          "back")
-            again_verdict = in_use(label)
+            try:
+                again_verdict = _ask(in_use, label)
+            except board_names.BoardNameError as exc:
+                lines.append(f"{label}: not tested: the Reset ran, and the load after it was not made, as the board "
+                             f"could not be placed again: {exc}")
+                return 0, {"tested": "false", "board": label}, lines
             lines.append(f"{label}: in use before the load after the Reset? {again_verdict.said()}")
             if not again_verdict.idle:
                 lines.append(f"{label}: not tested: the Reset ran, and the load after it was not made, as someone "
