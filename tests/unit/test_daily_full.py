@@ -447,6 +447,35 @@ def test_after_the_bound_the_day_is_not_tested_with_the_last_deciding_kind(tmp_p
                               "(last: ssh terminal, 0 s ago)")
 
 
+def test_the_bound_is_a_time_not_a_count_when_each_check_takes_time(tmp_path):
+    """Real checks take seconds: with 10 s each, every check still starts within RECHECK_FOR_S of the first, and the
+    summary's count and span are the true ones (a bound by count would run 13 checks, about 520 s)."""
+    clock = Clock()
+    starts = []
+
+    def check(label):
+        starts.append(clock.t)
+        verdict = IDLE if len(starts) == 1 else SSH_TERMINAL
+        clock.t += 10
+        return verdict
+
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check, clock=clock)
+    rechecks = starts[1:]
+    assert all(t - rechecks[0] <= daily_full.RECHECK_FOR_S for t in rechecks)
+    assert len(rechecks) == 10 and rechecks[-1] - rechecks[0] == 360
+    assert lines[-1].endswith("still read in use after 10 checks over 370 s (last: ssh terminal, 0 s ago)")
+
+
+def test_each_recheck_is_printed_as_it_happens(tmp_path, capsys):
+    check, _ = verdicts({OLIVE: [IDLE, SSH_TERMINAL, IDLE]})
+    run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])
+    decide([OLIVE], run=run, in_use=check)
+    printed = capsys.readouterr().out
+    assert f"[daily] {OLIVE}: in use before the load after the Reset? (check 1)" in printed
+    assert f"[daily] {OLIVE}: in use before the load after the Reset? (check 2)" in printed
+
+
 @pytest.mark.parametrize("kind", [IN_USE, UNKNOWN, SSH_TERMINAL])
 def test_every_kind_of_in_use_is_treated_the_same_after_the_reset(tmp_path, kind):
     """No line is taken for ours: a tmux client, an unknown and an ssh terminal all hold the load the same way."""

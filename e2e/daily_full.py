@@ -71,7 +71,9 @@ BUSY = "in use by a visitor"
 HELD = hold_plugin.PREFIX
 # The re-check before the load after a Reset (issue 146, part 1). 360 s: the first login after boot, which is the
 # Reset test's own, makes tmux's help window, whose utmp entry reads as an ssh terminal for 5 minutes
-# (fpgas.online-mcp issue 36), and `who -u` gives idle times in whole minutes: those 5 minutes and a minute's margin.
+# (fpgas.online-mcp issue 36), and the pane is made before the suite ends, so it reads idle within 300 s (plus the
+# few seconds of the tty's time steps) of the first check; the rest of the bound is margin for the checks' own time
+# (every check starts within RECHECK_FOR_S of the first, so with checks of about 10 s the last starts about 320 s in).
 # 30 s: half of who's one-minute granularity; checking more often reads nothing new. Each check is an ssh login with
 # no terminal (e2e.inuse), which makes no utmp entry and no tmux pane, so it cannot keep the board in use itself.
 RECHECK_EVERY_S = 30
@@ -198,6 +200,7 @@ def _recheck(in_use, label: str, lines: list[str], wait, now) -> tuple[inuse.Ver
         verdict = _ask(in_use, label)
         checks += 1
         lines.append(f"{label}: in use before the load after the Reset? (check {checks}) {verdict.said()}")
+        print(f"[daily] {lines[-1]}", flush=True)  # now, too: these minutes would otherwise print nothing
         waited = now() - started
         if verdict.idle or waited + RECHECK_EVERY_S > RECHECK_FOR_S:
             return verdict, checks, waited
