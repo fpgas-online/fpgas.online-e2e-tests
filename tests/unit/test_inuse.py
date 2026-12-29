@@ -2,6 +2,7 @@
 visitor's login. No board is reached: the ssh client is a fake program (tests/unit/conftest refuses a real
 one)."""
 
+import itertools
 import shlex
 import sys
 from pathlib import Path
@@ -143,7 +144,8 @@ PAGE = '<html><body><h2>SSH</h2><pre><code>ssh -p 24422 pi@welland.fpgas.online<
 
 # The line as the tool's own test has the script print it (fpgas.online-mcp a31470b tests/test_inuse_script.py).
 LEFT_OUT = "left out of ssh terminals, the help window (setup-pi): pts/1 (tmux(1868).%0)"
-IDLE_WITH_PANE_LEFT_OUT = IDLE_OUTPUT.replace("ssh terminals (who -u):\n", f"ssh terminals (who -u):\n{LEFT_OUT}\n")
+# The script prints it just before its `ssh terminals (who -u):` heading.
+IDLE_WITH_PANE_LEFT_OUT = IDLE_OUTPUT.replace("ssh terminals (who -u):\n", f"{LEFT_OUT}\nssh terminals (who -u):\n")
 
 
 def test_the_left_out_line_is_in_the_vendored_script_as_this_check_reads_it():
@@ -167,6 +169,9 @@ def test_a_pane_left_out_beside_a_real_terminal_leaves_only_the_terminal_decidin
 @pytest.mark.parametrize(("line", "note"), [
     (LEFT_OUT, "left out of ssh terminals: setup-pi's help window, 1 pane"),
     (LEFT_OUT + " pts/4 (tmux(1868).%3)", "left out of ssh terminals: setup-pi's help window, 2 panes"),
+    # a who line that ended at its terminal: the script pairs the terminal with itself; still one pane
+    ("left out of ssh terminals, the help window (setup-pi): pts/1 pts/1",
+     "left out of ssh terminals: setup-pi's help window, 1 pane"),
     ("left out of ssh terminals, something new: pts/1", "a left-out line this check does not read"),
 ])
 def test_the_note_counts_the_panes_and_passes_on_no_tty(line, note):
@@ -185,6 +190,56 @@ def test_check_shows_the_note_beside_the_verdict_and_it_decides_nothing():
     assert verdict.said() == ("idle (checked 2026-12-29 12:00:00 UTC) "
                               "[left out of ssh terminals: setup-pi's help window, 1 pane]")
     assert "pts/" not in verdict.said() and "tmux(" not in verdict.said()
+
+
+# -- fpgas.online-mcp 28b460a (PR 54, issue 52): a caller's own web terminal, given a nonce ----------------------
+
+# The two lines only a caller's nonce makes (this run gives none), in the forms the script prints.
+YOURS_LEFT_OUT = "left out as yours: tmux client /dev/pts/2 (session pi-1), ssh terminal pts/2, its pane pts/3"
+YOURS_NOTHING = "yours: nothing left out (its session has 2 clients)"
+PS_FAILED = "could not check: commands of other logins (ps failed)"
+
+
+def test_the_nonce_lines_are_in_the_vendored_script_as_this_check_knows_them():
+    text = inuse.SCRIPT_FILE.read_text()
+    assert "printf 'left out as yours: tmux client /dev/%s (session %s), ssh terminal %s, its pane %s\\n'" in text
+    assert "printf 'yours: nothing left out (%s)\\n'" in text
+
+
+@pytest.mark.parametrize("line", [YOURS_LEFT_OUT, YOURS_NOTHING,
+                                  "yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})"])
+def test_the_nonce_lines_match_no_pattern_this_check_reads(line):
+    assert not any(p.match(line) for p in inuse._UNKNOWN_MARKERS)
+    assert not inuse._ACTIVE.match(line) and not inuse._VERDICT.match(line) and not inuse._LEFT_OUT.match(line)
+    assert inuse.parse(output(line, verdict="idle")) == (inuse.IDLE, ())
+    assert inuse.notes(output(line, verdict="idle")) == ()
+
+
+def test_ps_failing_now_prints_before_the_tmux_clients_and_is_still_unknown():
+    """Since 28b460a the script reads the processes before tmux, so this line comes after the connections block."""
+    # where the script now prints it: after the connections block, before tmux's own lines
+    text = IDLE_OUTPUT.replace("tmux: no clients", f"{PS_FAILED}\ntmux: no clients")
+    assert text.index(PS_FAILED) < text.index("tmux: no clients") < text.index("tmux clients:")
+    for verdict in ("verdict: unknown", "verdict: idle"):  # the marker decides even under an idle verdict
+        assert inuse.parse(text.replace("verdict: idle", verdict)) == (
+            inuse.UNKNOWN, ("could not check commands of other logins",))
+
+
+def test_the_parse_does_not_depend_on_the_order_of_the_lines_before_the_verdict():
+    """The moved ps line is unknown wherever it stands, under an idle verdict with nothing active beside it; and with an
+    active line beside it, in use wins wherever each stands, as in the tool."""
+    body = ["you: 192.0.2.9 port 40000", "tmux clients:", PS_FAILED, YOURS_NOTHING, LEFT_OUT,
+            "ssh terminals (who -u):", "commands running for other logins:"]
+    note = ("left out of ssh terminals: setup-pi's help window, 1 pane",)
+    unknown, in_use = set(), set()
+    for order in itertools.permutations(body):
+        text = "\n".join(order) + "\nverdict: idle\n"
+        unknown.add((inuse.parse(text), inuse.notes(text)))
+    for order in itertools.permutations([*body[:3], "active: tmux client, 40 s ago", *body[4:]]):
+        text = "\n".join(order) + "\nverdict: in use\n"
+        in_use.add((inuse.parse(text), inuse.notes(text)))
+    assert unknown == {((inuse.UNKNOWN, ("could not check commands of other logins",)), note)}
+    assert in_use == {((inuse.IN_USE, ("tmux client, 40 s ago",)), note)}
 
 
 def test_the_page_command_is_read_from_the_html():

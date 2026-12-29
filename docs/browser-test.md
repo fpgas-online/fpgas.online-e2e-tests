@@ -142,6 +142,8 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   pane a login makes after a boot, which tmux records as a terminal. It then prints a line saying so. That line
   decides nothing; the summary shows it beside the verdict, in brackets, with only the count of panes:
   `[left out of ssh terminals: setup-pi's help window, 1 pane]`.
+  Since fpgas.online-mcp PR 54 the script can also leave a caller's own web terminal out, proven by a nonce the
+  caller types there; the daily run gives it none, so nothing of its own is left out.
 - **Times of the check and the presses.** The check runs before the suite starts, some minutes before the Reset and
   the load. Until that gap is closed (fpgas.online-e2e-tests issue 146), the summary gives the time of each check and
   of each press: the Reset and the start of the load.

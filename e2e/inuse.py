@@ -47,7 +47,7 @@ from e2e.sshclient import (
 )
 
 SOURCE_REPO = "fpgas-online/fpgas.online-mcp"
-SOURCE_COMMIT = "a31470b1465432df50bf2f1f087e7b203d654f78"
+SOURCE_COMMIT = "28b460a8ae700e8ce9c19a07908d22a1c95fbb54"
 SOURCE_PATH = "src/fpgas_online_mcp/data/in_use.sh"
 SCRIPT_FILE = Path(__file__).with_name("data") / "in_use.sh"
 # The one place the script sets its window: the tool's default, 300 s (its config.DEFAULT_LAST_ACTIVITY_S).
@@ -86,10 +86,12 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
-# The one information line of the script (fpgas.online-mcp issue 36, PR 53): the ssh terminals it left out because tmux
+# An information line of the script (fpgas.online-mcp issue 36, PR 53; the other two come only with a nonce, which
+# this check never gives): the ssh terminals it left out because tmux
 # lists them as setup-pi's help window. It decides nothing, in the tool or here; it is shown beside the verdict so a
 # run's summary says whether the pane was left out on that Pi. Only the count of panes is passed on: never a tty.
 _LEFT_OUT = re.compile(r"^left out of ssh terminals, the help window \(setup-pi\):((?: pts/\S+ \S+)+)$")
+_LEFT_OUT_PANE = re.compile(r" pts/\S+ \S+")  # one pane: its terminal and its who host, as the script pairs them
 _LEFT_OUT_START = "left out of ssh terminals"
 
 
@@ -161,7 +163,7 @@ def notes(text: str) -> tuple[str, ...]:
         if not line.startswith(_LEFT_OUT_START):
             continue
         if m := _LEFT_OUT.match(line):
-            n = m[1].count(" pts/")
+            n = len(_LEFT_OUT_PANE.findall(m[1]))
             found.append(f"left out of ssh terminals: setup-pi's help window, {n} pane{'s' if n != 1 else ''}")
         else:
             found.append("a left-out line this check does not read")
