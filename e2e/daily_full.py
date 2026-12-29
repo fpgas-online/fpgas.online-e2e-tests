@@ -171,9 +171,12 @@ def _ask(in_use, label: str) -> inuse.Verdict:
 
 
 def _presses(label: str, out: Path) -> list[str]:
-    """The summary's lines for the presses a run noted in `out` (e2e.presslog), if any."""
+    """The summary's lines for the presses a run noted in `out` (e2e.presslog), and the in-use check before each."""
     path = out / PRESSES
-    return [f"{label}: pressed: {line}" for line in path.read_text().splitlines() if line] if path.exists() else []
+    if not path.exists():
+        return []
+    return [f"{label}: {line}" if line.startswith(presslog.CHECK) else f"{label}: pressed: {line}"
+            for line in path.read_text().splitlines() if line]
 
 
 def card_absent_at_start(results: dict[str, tuple[str, str]], rc: int) -> bool:
