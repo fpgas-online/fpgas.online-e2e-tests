@@ -306,6 +306,37 @@ def test_the_alarm_workflow_runs_on_its_own_cron_with_the_permissions_it_needs()
     assert "group: alarm" in text
 
 
+def _workflow_name(path: Path) -> str:
+    names = [line.split(":", 1)[1].strip().strip('"') for line in path.read_text().splitlines()
+             if line.startswith("name:")]
+    assert len(names) == 1, f"{path.name} has {len(names)} top-level name: lines"
+    return names[0]
+
+
+def _workflow_run_names(text: str) -> list[str]:
+    """The names listed under `workflow_run:` `workflows:` in a workflow file's text."""
+    block = text.split("\n  workflow_run:\n", 1)[1].split("\n    types:", 1)[0]
+    lines = block.split("    workflows:\n", 1)[1].splitlines()
+    return [line.strip()[2:].strip('"') for line in lines if line.strip().startswith("- ")]
+
+
+def test_the_alarm_starts_when_a_run_it_reads_completes_and_the_names_are_those_files_names():
+    """workflow_run matches by a workflow's name:, not its file: a rename would unhook it silently (issue 87)."""
+    text = (ROOT / ".github/workflows/alarm.yml").read_text()
+    watched = [ROOT / ".github/workflows" / f for f in (run_alarm.WORKFLOW, run_alarm.DAILY_WORKFLOW)]
+    assert all(p.exists() for p in watched)
+    assert sorted(_workflow_run_names(text)) == sorted(_workflow_name(p) for p in watched)
+    assert "types: [completed]" in text and "branches: [main]" in text
+    # The hourly schedule stays, for runs that never start; one group, never cancelled, for every trigger.
+    assert '- cron: "41 * * * *"' in text
+    assert "group: alarm" in text and "cancel-in-progress: false" in text
+
+
+def test_the_name_reader_reads_what_it_is_given():
+    text = 'on:\n  workflow_run:\n    workflows:\n      - "a b"\n      - c\n    types: [completed]\n'
+    assert _workflow_run_names(text) == ["a b", "c"]
+
+
 def test_the_alarm_watches_the_sites_e2e_yml_tests():
     text = (ROOT / ".github/workflows/e2e.yml").read_text()
     for site in SITES:

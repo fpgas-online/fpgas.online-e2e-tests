@@ -16,9 +16,24 @@ name: alarm
 # docs-drift rides on these runs (issue 124): the same check as the unit workflow's, so a docs change
 # is seen when no pull request is open here, at no extra scheduled start.
 
+# It also runs as soon as a run of a workflow it watches completes (workflow_run, below), so that a failure is
+# raised within minutes, not at the next of its own hourly slots that GitHub starts: those come up to 10 h 34 min
+# apart (issue 87). The hourly schedule stays: it is what catches a run that never started ("no scheduled browser
+# test has started", "daily full run: not tested for 48 hours"), as workflow_run fires only for a run that started
+# and completed. workflow_run uses this file as it is on the default branch, never a pull request's copy, and only
+# runs of main are listed, as only they count. The names under `workflows:` are the `name:` lines of the files
+# e2e/run_alarm.py reads (WORKFLOW and DAILY_WORKFLOW); tests/unit/test_run_alarm.py holds them to that, so a
+# rename cannot unhook it silently.
+
 on:
   schedule:
     - cron: "41 * * * *"
+  workflow_run:
+    workflows:
+      - "e2e"
+      - "daily full run"
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +42,10 @@ permissions:
   issues: write
 
 concurrency:
-  # Two runs at once could each open the same issue.
+  # Two runs at once could each open the same issue or post the same comment: a completion and an hourly slot can
+  # come together. One group for every trigger, never cancelled: a run waits for the one in progress, and runs one
+  # after the other. GitHub keeps at most one waiting run per group, so a third that comes meanwhile replaces the
+  # waiting one; nothing is lost by that, as every run reads the whole state afresh.
   group: alarm
   cancel-in-progress: false
 
