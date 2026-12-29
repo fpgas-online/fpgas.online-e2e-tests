@@ -132,6 +132,12 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   only when both the Reset and the load ran and passed there. If either skipped because a visitor came or a deploy
   began, or every board had a visitor, the job's step `The Reset and the load did not both run: not tested` says so.
   A skip for any other reason fails the day.
+- **A card off the bus at the start.** A visitor's own design loaded on an Acorn takes the card off the PCIe bus
+  until the next Reset, and the load's check before it then finds no card and skips. The suite runs the load
+  before the Reset, so when that skip is all that kept the day from passing, and the Reset passed, the load is run
+  once more on the same board, on the card the Reset brought back; the Reset is not repeated. The summary says
+  `card absent at start: Reset first`, and the second load's result is the day's (fpgas.online-e2e-tests issue
+  143).
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
 - **Apart from the scheduled `e2e` run.** It is its own workflow, so its failure never turns an `e2e` run red, and the

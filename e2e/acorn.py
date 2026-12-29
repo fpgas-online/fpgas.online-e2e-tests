@@ -23,6 +23,8 @@ from e2e.quote import quoted
 from e2e.terminal import TerminalBusy, TerminalLost
 
 SLOT = "0001:01:00.0"
+# How identify() begins its answer when lspci lists no card at all; e2e.daily_full reads it (issue 143).
+NO_CARD = "no card on the bus at"
 # fpgas.online-docs docs/boards/acorn/overview/design.md: the fpgas.online Acorn design is `10ee:7021`, and "The board
 # is named in the PCI subsystem ID: `1e24:021f` for a CLE-215+ and `1e24:0101` for a CLE-101." (e2e/docquotes.py)
 DESIGN_ID = "10ee:7021"
@@ -134,7 +136,7 @@ def identify(output: str) -> tuple[bool, str]:
     a card on another image, which a load would not leave as found; no card; or output this does not recognise.
     """
     if not _lines(output):
-        return False, f"no card on the bus at {SLOT}: lspci printed nothing"
+        return False, f"{NO_CARD} {SLOT}: lspci printed nothing"
     device = _slot_id(output)
     subsystem = next(
         (ids[-1] for line in _lspci_lines(output) if line.startswith("Subsystem:") and (ids := _ID.findall(line))), None
