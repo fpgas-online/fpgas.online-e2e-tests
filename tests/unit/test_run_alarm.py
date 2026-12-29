@@ -266,12 +266,12 @@ def fake_gh(monkeypatch):
 
 
 def test_the_issue_is_found_by_exact_title_open_first_else_the_newest_closed(fake_gh):
-    gh = run_alarm.GitHub("o/r")
-    assert gh.issue("welland: the browser test failed")["number"] == 1
-    assert gh.issue("a pull request") is None
-    assert gh.issue("ps1: the browser test failed")["number"] == 9
-    assert gh.issue("the browser test failed") is None
-    assert fake_gh[0][0] == ("--paginate", "repos/o/r/issues?state=all&per_page=100")
+    issues = run_alarm.GitHub("o/r").issues()
+    assert run_alarm.find_issue(issues, "welland: the browser test failed")["number"] == 1
+    assert run_alarm.find_issue(issues, "a pull request") is None
+    assert run_alarm.find_issue(issues, "ps1: the browser test failed")["number"] == 9
+    assert run_alarm.find_issue(issues, "the browser test failed") is None
+    assert [a for a, _ in fake_gh] == [("--paginate", "repos/o/r/issues?state=all&per_page=100")]
 
 
 def test_apply_creates_comments_and_closes(fake_gh):
@@ -288,9 +288,8 @@ def test_apply_creates_comments_and_closes(fake_gh):
 
 def test_two_open_issues_with_one_title_fail_loud(fake_gh, monkeypatch):
     twins = [{"number": n, "title": "t", "state": "open", "body": ""} for n in (1, 2)]
-    monkeypatch.setattr(run_alarm, "_gh", lambda *a, payload=None: twins)
     with pytest.raises(SystemExit, match="2 open issues"):
-        run_alarm.GitHub("o/r").issue("t")
+        run_alarm.find_issue(twins, "t")
 
 
 # --- the workflow ---
@@ -373,6 +372,7 @@ def _fake_api(monkeypatch, writes, queries=None):
             return {"jobs": by_id[int(path.split("/runs/")[1].split("/")[0])]["jobs"]}
         if path.endswith("/comments?per_page=100"):
             return []
+        queries.append(path)
         return []  # no open issues
 
     monkeypatch.setattr(run_alarm, "_gh", gh)
@@ -390,11 +390,31 @@ def test_a_dry_run_writes_nothing(monkeypatch, capsys):
     assert "ps1: the browser test failed: FIRING; would: create (issue none)" in capsys.readouterr().out
 
 
+def test_the_issue_list_is_read_once_a_run_for_all_seven_alarms(monkeypatch, capsys):
+    """Issue 150: it was read once for each alarm, 14 of the run's 24 requests."""
+    writes, queries = [], []
+    _fake_api(monkeypatch, writes, queries)
+    run_alarm.main(["--dry-run"])
+    report = [line for line in capsys.readouterr().out.splitlines() if line.startswith("- ")]
+    assert len(report) == 7 and queries.count("repos/o/r/issues?state=all&per_page=100") == 1
+
+
+def test_the_seven_alarms_have_seven_titles():
+    """The list is read once, before any write: that holds only while no two alarms share an issue."""
+    now = datetime(2026, 12, 16, 18, 42, tzinfo=UTC)
+    titles = [run_alarm.site_alarm(site, None).title for site in SITES]
+    titles += [run_alarm.untested_alarm(site, [], lambda run_id: [], now).title for site in SITES]
+    titles += [run_alarm.stale_alarm(None, now).title, run_alarm.daily_failed_alarm([], lambda run_id: []).title,
+               run_alarm.daily_untested_alarm([], lambda run_id: [], now, None).title]
+    assert len(titles) == 7 and len(set(titles)) == 7
+
+
 def test_only_runs_of_main_are_read(monkeypatch):
     writes, queries = [], []
     _fake_api(monkeypatch, writes, queries)
     run_alarm.main(["--dry-run"])
-    assert queries and all("branch=main" in q for q in queries)
+    runs = [q for q in queries if "/actions/workflows/" in q]
+    assert runs and all("branch=main" in q for q in runs)
 
 
 def test_a_real_run_opens_only_the_ps1_issue(monkeypatch):

@@ -479,6 +479,21 @@ def last_key(texts: list[str]) -> str | None:
     return None
 
 
+def find_issue(issues: list[dict], title: str) -> dict | None:
+    """The open issue with exactly this title, else the newest closed one, else None.
+
+    The list is read once, before any alarm is kept: each alarm's title is its own (test_run_alarm), so no write
+    of one alarm changes what another finds in it.
+    """
+    found = [i for i in issues if "pull_request" not in i and i["title"] == title]
+    opened = [i for i in found if i["state"] == "open"]
+    if len(opened) > 1:
+        raise SystemExit(f"{len(opened)} open issues are titled {title!r}: close all but one")
+    if opened:
+        return opened[0]
+    return max(found, key=lambda i: i["number"]) if found else None
+
+
 def _gh(*args: str, payload: dict | None = None) -> object:
     out = subprocess.run(
         ["gh", "api", *args, *(["--input", "-"] if payload is not None else [])],
@@ -509,16 +524,9 @@ class GitHub:
     def jobs(self, run_id: int) -> list[dict]:
         return _gh(f"repos/{self.repo}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
 
-    def issue(self, title: str) -> dict | None:
-        """The open issue with exactly this title, else the newest closed one, else None."""
-        issues = _gh("--paginate", f"repos/{self.repo}/issues?state=all&per_page=100")
-        found = [i for i in issues if "pull_request" not in i and i["title"] == title]
-        opened = [i for i in found if i["state"] == "open"]
-        if len(opened) > 1:
-            raise SystemExit(f"{len(opened)} open issues are titled {title!r}: close all but one")
-        if opened:
-            return opened[0]
-        return max(found, key=lambda i: i["number"]) if found else None
+    def issues(self) -> list[dict]:
+        """Every issue and pull request in the repository, open or closed: read once a run (issue 150)."""
+        return _gh("--paginate", f"repos/{self.repo}/issues?state=all&per_page=100")
 
     def texts(self, issue: dict) -> list[str]:
         comments = _gh("--paginate", f"repos/{self.repo}/issues/{issue['number']}/comments?per_page=100")
@@ -562,10 +570,11 @@ def main(argv: list[str]) -> int:
         return cache[run_id]
 
     scheduled = gh.runs(event="schedule", per_page=1)
+    issues = gh.issues()
     alarms = [site_alarm(site, site_result(site, runs, jobs_of)) for site in SITES]
     alarms.extend(untested_alarm(site, runs, jobs_of, now) for site in SITES)
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
-    lines = [_keep(gh, alarm, dry_run) for alarm in alarms]
+    lines = [_keep(gh, alarm, issues, dry_run) for alarm in alarms]
     # The daily full run's alarms after e2e.yml's are written, so that a fault reading daily-full.yml never keeps
     # e2e.yml's alarms from being true; it still fails this run, loud (issue 96).
     failed = ""
@@ -573,7 +582,7 @@ def main(argv: list[str]) -> int:
         daily_runs = gh.runs(per_page=10, workflow=DAILY_WORKFLOW)
         daily = [daily_failed_alarm(daily_runs, jobs_of),
                  daily_untested_alarm(daily_runs, jobs_of, now, gh.created(DAILY_WORKFLOW))]
-        lines += [_keep(gh, alarm, dry_run) for alarm in daily]
+        lines += [_keep(gh, alarm, issues, dry_run) for alarm in daily]
     except SystemExit as exc:
         failed = f"the daily full run's alarms could not be kept: {exc}"
         lines.append(f"- {failed}")
@@ -589,9 +598,9 @@ def main(argv: list[str]) -> int:
     return 0
 
 
-def _keep(gh: "GitHub", alarm: Alarm, dry_run: bool) -> str:
+def _keep(gh: "GitHub", alarm: Alarm, issues: list[dict], dry_run: bool) -> str:
     """Open, update or close the alarm's issue (or say what would be done): one line for the report."""
-    issue = gh.issue(alarm.title)
+    issue = find_issue(issues, alarm.title)
     key = last_key(gh.texts(issue)) if issue else None
     state = {True: "FIRING", False: "quiet", None: "no result found"}[alarm.firing]
     steps = plan(alarm, issue, key)

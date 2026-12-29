@@ -699,8 +699,8 @@ def test_a_fault_reading_the_daily_workflow_leaves_e2e_alarms_written_and_fails_
         def jobs(self, run_id):
             return []
 
-        def issue(self, title):
-            return None
+        def issues(self):
+            return []  # no issues: every alarm's issue is None
 
         def texts(self, issue):
             return []
