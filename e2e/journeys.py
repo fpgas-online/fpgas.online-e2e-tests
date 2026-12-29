@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from e2e import acorn, ipv6, loader, pagestate, presslog, releasefixtures
+from e2e import acorn, ipv6, loader, pagestate, presscheck, presslog, releasefixtures
 from e2e.camera import CameraNotShown, ClockOrder, box_verdict, player_name
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
@@ -450,17 +450,22 @@ class DisruptionRefused(AssertionError):
     """The board must not be disrupted (a protected device, or an identity that could not be established)."""
 
 
-def require_may_disrupt(session: BoardSession) -> None:
-    """Ask, just now, whether this board may be disrupted; raise DisruptionRefused, doing nothing, if not.
+def require_may_disrupt(session: BoardSession, press: str) -> None:
+    """Ask, just now, whether this board may be disrupted; raise, doing nothing, if not.
 
-    Called immediately before each disruptive action, so a device that changed
-    hostname since the run began is judged by what it is now.
+    Called immediately before each disruptive action (`press` names it, as "the Reset"), so a device that changed
+    hostname since the run began is judged by what it is now (DisruptionRefused), and a board a visitor came to since
+    the run's first check is left alone (presscheck.InUseBeforePress, issue 146). The in-use check is asked only once
+    the identity check passed: nothing is typed on a board that may not be touched.
     """
     if session.refusal_check is None:
         raise DisruptionRefused("refused: no identity check was attached to this board, so nothing disruptive is done")
     why = session.refusal_check()
     if why:
         raise DisruptionRefused(f"refused: {why}")
+    if session.inuse_check is None:
+        raise DisruptionRefused("refused: no in-use check was attached to this board, so nothing disruptive is done")
+    presscheck.check_before_press(session, press)
 
 
 def click_and_confirm(page, selector: str) -> None:
@@ -566,7 +571,7 @@ def _reset_and_boot(
     # box accumulates and the click itself makes the page re-ask for the PoE
     # state, so without this baseline the status assertion matches text the
     # click produced whether or not the port was ever switched.
-    require_may_disrupt(session)
+    require_may_disrupt(session, "the Reset")
     # The page draws its camera-lost box only over a low-latency view that had a picture (site PR 334, `lose`).
     try:
         shown_before = player_name(camera.video_selector())
@@ -902,7 +907,8 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     evidence.ground_truth("the camera is live before the upload", live, detail=detail)
     before, before_selector = camera.shot_with_selector()
 
-    require_may_disrupt(session)
+    require_may_disrupt(session, "the upload")
+    presscheck.note_upload(session.board.hostname)  # immediately before the run's own upload (presscheck)
     page.set_input_files("#upform input[type=file]", str(bitstream))
     # Read the rendered text, not the HTML source. A site running with DEBUG=True renders a failed upload as Django's
     # technical traceback, whose visible text contains both "handle_uploaded_file" and the request URL with pino= in
@@ -956,6 +962,7 @@ def acorn_upload_programs_the_board(
     def upload() -> None:
         # Returns only once the file was shown written just now (the ground truths raise otherwise): the recipe
         # deletes the file only then, so a refused upload never deletes a file of that name that is not ours.
+        presscheck.note_upload(session.board.hostname)  # immediately before the run's own upload (presscheck)
         page.set_input_files("#upform input[type=file]", str(bitstream))
         answer = submit_upload(page)
         evidence.claim(
@@ -973,6 +980,6 @@ def acorn_upload_programs_the_board(
         fixture.asset,
         upload=upload,
         # Asked before anything is typed (before the identifying lspci), and again immediately before the detach.
-        may_disrupt=lambda: require_may_disrupt(session),
+        may_disrupt=lambda press: require_may_disrupt(session, press),
         wait=lambda seconds: page.wait_for_timeout(seconds * 1000),
     )

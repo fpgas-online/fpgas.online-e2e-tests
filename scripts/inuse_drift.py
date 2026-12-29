@@ -1,11 +1,17 @@
 """Has the agents' tool's in-use script moved on from the copy the daily run vendors (issue 145)?
 
 e2e/data/in_use.sh is fpgas-online/fpgas.online-mcp's src/fpgas_online_mcp/data/in_use.sh, byte for byte, at the
-commit e2e/inuse.py names (SOURCE_COMMIT). Two checks, on a checkout of that repository with its history:
+commit e2e/inuse.py names (SOURCE_COMMIT). The rules e2e/inuse.py copies from the tool's Python (its unknown markers,
+its ~/Uploads rule, its nonce form) are whole source lines of the tool's src/fpgas_online_mcp/inuse.py, listed in
+inuse.TOOL_LINES. Checks, on a checkout of that repository with its history:
 
 * the vendored file is the pinned commit's, byte for byte: else the copy was edited here, which it must never be;
 * the file at `--ref` (default origin/HEAD, as last fetched; HEAD of a fresh checkout in CI) is the same: else the tool
-  changed its definition, and the daily run must follow, by copying the new file in and naming its commit.
+  changed its definition, and the daily run must follow, by copying the new file in and naming its commit;
+* every line of inuse.TOOL_LINES is a line of the tool's inuse.py, and its _UNKNOWN_MARKERS tuple is exactly
+  inuse.TOOL_MARKERS in order, at the pinned commit and at `--ref`: else the tool changed a rule that e2e/inuse.py
+  copies (issue 146). It cannot see the order of the tool's branches, or a listed line kept but no longer reached: the
+  byte-for-byte check of the script still fails when the script moves, and its parser is read then.
 
 By hand:
 
@@ -30,6 +36,20 @@ from e2e import inuse
 
 def _git(repo: Path, *args: str) -> bytes:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True).stdout
+
+
+def _missing_tool_lines(source: bytes) -> list[str]:
+    """The lines of inuse.TOOL_LINES that are not whole lines of this copy of the tool's inuse.py."""
+    lines = set(source.decode().splitlines())
+    return [line for line in inuse.TOOL_LINES if line not in lines]
+
+
+def _tool_markers(source: bytes) -> list[str]:
+    """The lines of the tool's _UNKNOWN_MARKERS tuple, in order (a marker added there is drift too)."""
+    lines = source.decode().splitlines()
+    start = lines.index("_UNKNOWN_MARKERS = (") + 1
+    end = lines.index(")", start)
+    return lines[start:end]
 
 
 def _diff(a: bytes, b: bytes, a_name: str, b_name: str) -> str:
@@ -60,8 +80,25 @@ def main(argv: list[str] | None = None) -> int:
         print(f"the tool's {inuse.SOURCE_PATH} at {commit} differs from the vendored copy:")
         print(_diff(vendored, current, "e2e/data/in_use.sh", f"{commit[:12]}:{inuse.SOURCE_PATH}"))
 
+    for name, ref in (("pinned", inuse.SOURCE_COMMIT), (args.ref, commit)):
+        source = _git(args.mcp, "show", f"{ref}:{inuse.TOOL_PATH}")
+        missing = _missing_tool_lines(source)
+        if missing:
+            failed = True
+            print(f"the tool's {inuse.TOOL_PATH} at {ref} ({name}) lacks {len(missing)} line(s) e2e/inuse.py copies:")
+            print("".join(f"  {line}\n" for line in missing), end="")
+        try:
+            markers = _tool_markers(source)
+        except ValueError:
+            markers = ["(no _UNKNOWN_MARKERS = ( ... ) block)"]
+        if markers != list(inuse.TOOL_MARKERS):
+            failed = True
+            print(f"the tool's _UNKNOWN_MARKERS at {ref} ({name}) are not e2e/inuse.py's, in order:")
+            print("".join(f"  {line}\n" for line in markers), end="")
+
     if not failed:
-        print("no drift: the vendored in-use script is the tool's, at the pinned commit and now")
+        print("no drift: the vendored in-use script is the tool's, and the rules e2e/inuse.py copies are its lines, "
+              "at the pinned commit and now")
     return 1 if failed else 0
 
 

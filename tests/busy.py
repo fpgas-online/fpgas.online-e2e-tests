@@ -8,12 +8,13 @@ from typing import NoReturn, TypeVar
 import pytest
 
 from e2e.evidence import EvidenceLog
+from e2e.presscheck import InUseBeforePress
 from e2e.terminal import TerminalBusy
 
 T = TypeVar("T")
 
 
-def skip_for_busy_terminal(evidence: EvidenceLog, exc: TerminalBusy) -> NoReturn:
+def skip_for_busy_terminal(evidence: EvidenceLog, exc: TerminalBusy | InUseBeforePress) -> NoReturn:
     """Skip with the reason (`-ra` lists it), but fail if evidence already recorded did not hold.
 
     A visitor on the terminal is not a fault in the board, so it is not a

@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from e2e import board_names
+from e2e import board_names, inuse, protection
 from e2e.evidence import will_fail
 from e2e.picker import OnDead, choose, kind, named, why_picked
 from e2e.quote import quoted
@@ -101,6 +101,11 @@ def board_page(
             session = open_board(browser, browser_context_args, site, board, recording)
             if disruptive_test:
                 session.refusal_check = lambda board=board: disruption_guard.refusal(board)
+                # The in-use check before each press (e2e.presscheck, issue 146), by the same definition as the run's
+                # first check: the board page's ssh command, the tool's script, the nonce and the upload rule.
+                session.inuse_check = lambda nonce, ignore, board=board: inuse.check(
+                    site.base_url, board.hostname, protection.http_get, nonce=nonce, uploads_ignore_s=ignore
+                )
             opened.append(session)
             # In the junit report, so a failure's summary names its board even when its message does not (#40).
             request.node.user_properties.append(("board", named(board)))

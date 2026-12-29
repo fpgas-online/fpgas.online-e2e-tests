@@ -105,17 +105,19 @@ class FakeTerminal:
 
 
 class Recorder:
-    def __init__(self, refuse_on=()):
-        self.uploads, self.asked, self.waits = 0, 0, []
+    def __init__(self, refuse_on=(), refusal=None):
+        self.refusal = refusal
+        self.uploads, self.asked, self.waits, self.presses = 0, 0, [], []
         self.refuse_on = set(refuse_on)
 
     def upload(self):
         self.uploads += 1
 
-    def may_disrupt(self):
+    def may_disrupt(self, press):
         self.asked += 1
+        self.presses.append(press)
         if self.asked in self.refuse_on:
-            raise DisruptionRefused("refused: x is the protected device acorn-holly")
+            raise self.refusal or DisruptionRefused("refused: x is the protected device acorn-holly")
 
     def wait(self, seconds):
         self.waits.append(seconds)
@@ -295,3 +297,17 @@ def test_every_block_the_page_map_calls_typed_is_typed_in_a_run():
                 assert spelled.get(command, command) in terminal.typed, (placed.where, command)
             else:
                 assert command not in terminal.typed, (placed.where, command)
+
+
+def test_a_board_in_use_just_before_the_detach_detaches_nothing_and_cleans_up():
+    """The in-use refusal is not an AssertionError: the cleanup and its raise must not depend on that (issue 146)."""
+    from e2e import inuse
+    from e2e.presscheck import InUseBeforePress
+
+    refusal = InUseBeforePress("the detach", inuse.Verdict(inuse.IN_USE, ("ssh terminal, 0 s ago",), "t"))
+    terminal = FakeTerminal()
+    evidence, recorder, said = drive_failing(terminal, Recorder(refuse_on={2}, refusal=refusal), error=InUseBeforePress)
+    assert recorder.presses == ["the load", "the detach"]
+    assert acorn.DETACH not in terminal.typed and LOADER not in terminal.typed
+    assert terminal.typed[-2:] == [CLEANUP, ECHO]
+    assert said == str(refusal) and evidence.failures == []

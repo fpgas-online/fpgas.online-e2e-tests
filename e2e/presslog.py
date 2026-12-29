@@ -1,8 +1,8 @@
-"""When the run pressed: the time of each disruptive press, for the daily run's report (issue 146).
+"""When the run pressed, and what the in-use check read just before: for the daily run's report (issue 146).
 
-Until the in-use check runs right before each press (issue 146), the daily run's report gives the time of its check
-and the time of each press, so that a visitor's complaint can be matched against them. `note` prints the press and,
-when E2E_PRESS_LOG names a file (e2e.daily_full sets it for each run), adds it there as a line.
+`note` prints a press with its time and, when E2E_PRESS_LOG names a file (e2e.daily_full sets it for each run), adds
+it there as a line. `record` does the same for the in-use check made just before a press (e2e.presscheck), whose line
+carries its own time and starts with CHECK, so that the report tells the two apart.
 """
 
 from __future__ import annotations
@@ -11,12 +11,24 @@ import os
 from datetime import UTC, datetime
 
 ENV = "E2E_PRESS_LOG"
+CHECK = "checked: "
 
 
-def note(what: str) -> str:
-    line = f"{what} at {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC"
+def _write(line: str) -> None:
     print(f"[press] {line}", flush=True)
     if path := os.environ.get(ENV):
         with open(path, "a") as f:
             f.write(line + "\n")
+
+
+def note(what: str) -> str:
+    line = f"{what} at {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC"
+    _write(line)
+    return line
+
+
+def record(what: str) -> str:
+    """An in-use check before a press: `what` already says when it was checked."""
+    line = CHECK + what
+    _write(line)
     return line
