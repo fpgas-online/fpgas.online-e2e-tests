@@ -17,6 +17,13 @@ over decides the day, and no board after it is run:
 * a disruptive test skipped for any other reason, or missing from the report: the day failed, as its purpose,
   the Reset and the load, was not met.
 
+A visitor's own design loaded on an Acorn takes the card off the PCIe bus until the next Reset, so the load's check
+before it finds no card, and the load is skipped (run 52429374087, issue 143). The suite runs the load before the
+Reset, so when that is the only thing that kept the day from passing (the load skipped with "no card on the bus",
+the Reset passed, nothing failed) the load is run once more on the same board, on the card the Reset brought back,
+and its result stands for the load's: "card absent at start: Reset first" is said in the summary, so that issue
+132's count can tell a board a visitor had used from a load that failed. The Reset is not repeated.
+
 usage (in the workflow, under xvfb-run, with GITHUB_OUTPUT set):
     python -m e2e.daily_full
 """
@@ -32,6 +39,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from e2e import hold_plugin, observed
+from e2e.acorn import NO_CARD
 from e2e.protection import load_protected
 
 SITE = "welland"
@@ -40,6 +48,10 @@ BOARDS_FILE = Path(__file__).with_name("daily_boards.toml")
 NOT_TESTED_STEP = "The Reset and the load did not both run: not tested"
 # The two disruptive tests (pytest.mark.disruptive in tests/shared).
 DISRUPTIVE = ("test_bitstream_upload", "test_power_cycle")
+SUITE = "tests/shared"
+# The load alone, run again after the Reset when the card was absent at the start (issue 143).
+UPLOAD_TEST = "tests/shared/test_bitstream_upload.py"
+RESET_FIRST = "card absent at start: Reset first"
 BUSY = "in use by a visitor"
 # A skip e2e.hold_plugin made of a failure while the site is held: a deploy began during the run.
 HELD = hold_plugin.PREFIX
@@ -87,18 +99,25 @@ def passed_over(results: dict[str, tuple[str, str]], rc: int) -> bool:
     return busy and rc in (0, observed.EXIT_CODE)
 
 
-def run_board(label: str, out: Path) -> tuple[int, Path]:
-    """Run the suite on one board; its exit code and its junit report."""
+def run_board(label: str, out: Path, tests: str = SUITE) -> tuple[int, Path]:
+    """Run the suite, or the tests named, on one board; its exit code and its junit report."""
     out.mkdir(parents=True, exist_ok=True)
     junit = out / "junit.xml"
     command = [
-        sys.executable, "-m", "pytest", "tests/shared", "-v", "-s",
+        sys.executable, "-m", "pytest", tests, "-v", "-s",
         "--site", SITE, "--disruptive", "--boards", label,
         "--screenshot", "only-on-failure", "--video", "retain-on-failure", "--tracing", "retain-on-failure",
         "--output", str(out), "--junitxml", str(junit),
     ]
     print(f"[daily] {label}: {' '.join(command)}", flush=True)
     return subprocess.run(command, check=False).returncode, junit
+
+
+def card_absent_at_start(results: dict[str, tuple[str, str]], rc: int) -> bool:
+    """Whether the only thing between this board and a passed day is a card that was off the bus before the load
+    (a visitor's design, most likely), with the Reset after it passed: then the load is run again (issue 143)."""
+    load, reset = results.get("test_bitstream_upload"), results.get("test_power_cycle")
+    return rc == 0 and load is not None and load[0] == "skipped" and NO_CARD in load[1] and reset == ("passed", "")
 
 
 def _slug(label: str) -> str:
@@ -121,6 +140,23 @@ def decide(labels: list[str], run=run_board, results_of=disruptive_results) -> t
         said = "; ".join(f"{t}: {o}" + (f" ({m})" if m else "") for t, (o, m) in sorted(results.items()))
         lines.append(f"{label}: exit {rc}; {said or 'no disruptive test in the report'}")
         done = {"tested": "true", "board": label}
+        if card_absent_at_start(results, rc):
+            lines.append(f"{label}: {RESET_FIRST}: the load found {results['test_bitstream_upload'][1]!r} before "
+                         "it began and the Reset after it passed, so the load runs now, on the card the Reset brought "
+                         "back")
+            rc, junit = run(label, Path("test-results") / _slug(label) / "after-reset", UPLOAD_TEST)
+            if not junit.exists():
+                lines.append(f"{label}: the load after the Reset wrote no report (exit {rc}): a failure")
+                return (rc or 1), done, lines
+            again = results_of(junit).get("test_bitstream_upload")
+            results = {t: r for t, r in results.items() if t != "test_bitstream_upload"}
+            if again is not None:
+                results["test_bitstream_upload"] = again
+            # The load alone: skipped, it is every live test of that run, which pytest ends as "nothing observed".
+            rc = 0 if rc == observed.EXIT_CODE else rc
+            outcome, message = again if again is not None else ("missing", "")
+            said = f"{outcome} ({message})" if message else outcome
+            lines.append(f"{label}: the load after the Reset: exit {rc}; {said}")
         skipped = {t: m for t, (o, m) in results.items() if o == "skipped"}
         for_a_reason = bool(skipped) and all(BUSY in m or HELD in m for m in skipped.values())
         if rc == observed.EXIT_CODE:

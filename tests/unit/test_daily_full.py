@@ -194,6 +194,124 @@ def test_a_run_that_wrote_no_report_fails_on_that_board(tmp_path):
     assert decide([OLIVE], run=lambda label, out: (0, tmp_path / "none.xml"))[0] == 1
 
 
+# -- a card off the bus before the load: the Reset first, then the load (issue 143) -----------------------------------
+
+NO_CARD = ("acorn-olive 0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8: no card on the bus at 0001:01:00.0: "
+           "lspci printed nothing")
+CARD_ABSENT = [("test_bitstream_upload", "skipped", NO_CARD), ("test_power_cycle", "passed", ""),
+               ("test_direct_ssh", "passed", "")]
+
+
+def in_turn(tmp_path, runs):
+    """A fake run_board giving each call its (exit code, cases) in turn; records (label, tests) of each call."""
+    calls = []
+
+    def run(label, out, tests=daily_full.SUITE):
+        rc, cases = runs[len(calls)]
+        calls.append((label, tests))
+        return rc, junit(tmp_path, f"call{len(calls)}", cases)
+
+    return run, calls
+
+
+def test_a_card_present_at_the_start_is_loaded_once_in_the_suite(tmp_path):
+    run, calls = in_turn(tmp_path, [(0, ALL_PASS)])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out, calls) == (0, {"tested": "true", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
+    assert not any(daily_full.RESET_FIRST in line for line in lines)
+
+
+def test_a_card_absent_at_the_start_is_loaded_after_the_reset_and_the_day_passes(tmp_path):
+    """Run 52429374087: a visitor's design had taken the card off the bus; the day's purpose is met in one run."""
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out) == (0, {"tested": "true", "board": OLIVE})
+    assert calls == [(OLIVE, daily_full.SUITE), (OLIVE, daily_full.UPLOAD_TEST)]
+    assert any(daily_full.RESET_FIRST in line for line in lines)
+    assert lines[-1] == f"{OLIVE}: the load after the Reset: exit 0; passed"
+
+
+def test_a_load_that_fails_after_the_reset_fails_the_day(tmp_path):
+    """A recurrence of issue 132 after a Reset-first is a failed load, said as such, not a skip."""
+    failed = [("test_bitstream_upload", "failed", "isc_done 0, and no card on the bus after the load")]
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (1, failed)])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out, len(calls)) == (1, {"tested": "true", "board": OLIVE}, 2)
+    assert "failed (isc_done 0" in lines[-1]
+
+
+def test_a_card_still_absent_after_the_reset_fails_the_day(tmp_path):
+    run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (daily_full.observed.EXIT_CODE,
+                                                   [("test_bitstream_upload", "skipped", NO_CARD)])])
+    rc, _, lines = decide([OLIVE], run=run)
+    assert rc == 1
+    assert "the day's purpose was not met" in lines[-1]
+    assert any("the load after the Reset" in line for line in lines)
+
+
+def test_a_visitor_who_comes_before_the_load_after_the_reset_makes_the_day_not_tested(tmp_path):
+    run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (daily_full.observed.EXIT_CODE,
+                                                   [("test_bitstream_upload", "skipped", BUSY)])])
+    rc, out, _ = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out) == (0, {"tested": "false", "board": OLIVE})
+
+
+
+def test_a_deploy_that_begins_before_the_load_after_the_reset_makes_the_day_not_tested(tmp_path):
+    held = f"{daily_full.HELD} a deploy is in progress"
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (daily_full.observed.EXIT_CODE,
+                                                       [("test_bitstream_upload", "skipped", held)])])
+    rc, out, _ = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out, len(calls)) == (0, {"tested": "false", "board": OLIVE}, 2)
+
+
+def test_a_load_after_the_reset_missing_from_its_report_fails_the_day(tmp_path):
+    run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [])])
+    rc, _, lines = decide([OLIVE], run=run)
+    assert rc == 1
+    assert lines[-2] == f"{OLIVE}: the load after the Reset: exit 0; missing"
+    assert "lacks test_bitstream_upload" in lines[-1]
+
+
+def test_a_load_after_the_reset_that_wrote_no_report_fails_the_day(tmp_path):
+    calls = []
+
+    def run(label, out, tests=daily_full.SUITE):
+        calls.append(tests)
+        if tests == daily_full.SUITE:
+            return 0, junit(tmp_path, "suite", CARD_ABSENT)
+        return 3, tmp_path / "never-written.xml"
+
+    rc, out, lines = decide([OLIVE], run=run)
+    assert (rc, out, calls) == (3, {"tested": "true", "board": OLIVE}, [daily_full.SUITE, daily_full.UPLOAD_TEST])
+    assert "the load after the Reset wrote no report (exit 3)" in lines[-1]
+
+@pytest.mark.parametrize(
+    ("rc", "cases"),
+    [
+        # the Reset failed: the day fails as it stands; no load after a Reset that did not hold
+        (1, [("test_bitstream_upload", "skipped", NO_CARD), ("test_power_cycle", "failed", "no power cut")]),
+        # another test failed: the day fails as it stands
+        (1, [("test_bitstream_upload", "skipped", NO_CARD), ("test_power_cycle", "passed", ""),
+             ("test_direct_ssh", "failed", "boom")]),
+        # skipped for another reason than no card (a CLE-101): not a board a visitor used; purpose not met
+        (0, [("test_bitstream_upload", "skipped", "a CLE-101 (10ee:7021, subsystem 1e24:021d)"),
+             ("test_power_cycle", "passed", "")]),
+    ],
+)
+def test_the_load_is_run_again_only_after_a_passed_reset_with_no_card_and_nothing_failed(tmp_path, rc, cases):
+    run, calls = in_turn(tmp_path, [(rc, cases)])
+    assert decide([OLIVE], run=run)[0] == 1
+    assert calls == [(OLIVE, daily_full.SUITE)]
+
+
+def test_the_reason_read_is_the_one_the_load_check_gives():
+    from e2e import acorn
+
+    assert acorn.identify("")[1].startswith(daily_full.NO_CARD)
+    assert daily_full.NO_CARD in NO_CARD
+
+
 # -- the workflow -----------------------------------------------------------------------------------------------------
 
 
