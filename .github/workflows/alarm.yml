@@ -48,6 +48,8 @@ jobs:
     # (issue 124)? Fails with the diff if so: re-vendor with scripts/docs_drift.py --write and bring the recipe to
     # agree. It also fails, naming it, when a page no longer says a sentence of e2e/docquotes.py QUOTES: reword or drop
     # that quote by hand. The docs repository is public: read with this workflow's own token, nothing more.
+    # It also holds e2e/data/in_use.sh to the agents' tool's script (issue 145), at its pinned commit and on the tool's
+    # default branch: see scripts/inuse_drift.py. That repository is public too.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -65,3 +67,12 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Compare the Acorn load page's console blocks with the vendored copy
         run: uv run python scripts/docs_drift.py docs-checkout --ref HEAD
+      - name: Check out the agents' tool's default branch, with its history
+        uses: actions/checkout@v4
+        with:
+          repository: fpgas-online/fpgas.online-mcp
+          path: mcp-checkout
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the vendored in-use script with the tool's
+        run: uv run python scripts/inuse_drift.py mcp-checkout --ref HEAD
