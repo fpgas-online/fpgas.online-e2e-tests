@@ -154,11 +154,14 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   - its upload, by the tool's rule for `~/Uploads` (a change younger than a number of seconds is ignored): the run
     notes the time immediately before it uploads its file, and a later check ignores only what is younger than the
     time since then. A check before the run has uploaded anything ignores nothing. A visitor's upload in the seconds
-    between the run's upload and the press cannot be told from the run's; each check's line says how many seconds
-    were ignored. `scripts/inuse_drift.py` holds this rule, and the unknown markers, to the tool's own source lines.
+    between the run's upload and the press cannot be told from the run's; each check's line gives that window.
+    `scripts/inuse_drift.py` holds this rule, the unknown markers and the verdict's patterns to the tool's own source
+    lines; when the tool's script moves, its parser is read again.
 - **What the summary says of each press.** Each check before a press is a line, just before that press's own line
   with its time:
-  `<label>: checked: <board>: before the Reset: in use? idle (checked …) [left out as ours: the run's web terminal]`.
+  `<label>: checked: <board>: before the Reset: in use? idle (checked …) [left out as ours: the run's web terminal]
+  [~/Uploads: a change younger than 212.9 s ignored, the time since the run began its upload]`; before any upload of
+  the run's, the last bracket is `[~/Uploads: nothing ignored, the run had not uploaded]`.
   When the script did not leave the run's terminal out, it says why, and that is passed on word for word, in
   brackets: `[yours: nothing left out (its session has 2 clients)]`. That is how a refusal caused by the run's own
   leftover (a window kept after a failed command, or two clients during a reconnect) is told from a visitor; the run
