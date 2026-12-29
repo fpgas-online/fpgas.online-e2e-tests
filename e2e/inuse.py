@@ -86,7 +86,8 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
-# The one information line of the script (fpgas.online-mcp issue 36, PR 53): the ssh terminals it left out because tmux
+# An information line of the script (fpgas.online-mcp issue 36, PR 53; the other two come only with a nonce, which
+# this check never gives): the ssh terminals it left out because tmux
 # lists them as setup-pi's help window. It decides nothing, in the tool or here; it is shown beside the verdict so a
 # run's summary says whether the pane was left out on that Pi. Only the count of panes is passed on: never a tty.
 _LEFT_OUT = re.compile(r"^left out of ssh terminals, the help window \(setup-pi\):((?: pts/\S+ \S+)+)$")

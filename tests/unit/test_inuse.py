@@ -217,21 +217,29 @@ def test_the_nonce_lines_match_no_pattern_this_check_reads(line):
 
 def test_ps_failing_now_prints_before_the_tmux_clients_and_is_still_unknown():
     """Since 28b460a the script reads the processes before tmux, so this line comes after the connections block."""
-    text = IDLE_OUTPUT.replace("tmux clients:\n", f"{PS_FAILED}\ntmux clients:\n")
+    # where the script now prints it: after the connections block, before tmux's own lines
+    text = IDLE_OUTPUT.replace("tmux: no clients", f"{PS_FAILED}\ntmux: no clients")
+    assert text.index(PS_FAILED) < text.index("tmux: no clients") < text.index("tmux clients:")
     for verdict in ("verdict: unknown", "verdict: idle"):  # the marker decides even under an idle verdict
         assert inuse.parse(text.replace("verdict: idle", verdict)) == (
             inuse.UNKNOWN, ("could not check commands of other logins",))
 
 
 def test_the_parse_does_not_depend_on_the_order_of_the_lines_before_the_verdict():
-    body = ["you: 192.0.2.9 port 40000", "tmux clients:", PS_FAILED, "active: tmux client, 40 s ago",
-            LEFT_OUT, "ssh terminals (who -u):", "commands running for other logins:"]
-    results = set()
+    """The moved ps line is unknown wherever it stands, under an idle verdict with nothing active beside it; and with an
+    active line beside it, in use wins wherever each stands, as in the tool."""
+    body = ["you: 192.0.2.9 port 40000", "tmux clients:", PS_FAILED, YOURS_NOTHING, LEFT_OUT,
+            "ssh terminals (who -u):", "commands running for other logins:"]
+    note = ("left out of ssh terminals: setup-pi's help window, 1 pane",)
+    unknown, in_use = set(), set()
     for order in itertools.permutations(body):
+        text = "\n".join(order) + "\nverdict: idle\n"
+        unknown.add((inuse.parse(text), inuse.notes(text)))
+    for order in itertools.permutations([*body[:3], "active: tmux client, 40 s ago", *body[4:]]):
         text = "\n".join(order) + "\nverdict: in use\n"
-        results.add((inuse.parse(text), inuse.notes(text)))
-    assert results == {((inuse.IN_USE, ("tmux client, 40 s ago",)),
-                        ("left out of ssh terminals: setup-pi's help window, 1 pane",))}
+        in_use.add((inuse.parse(text), inuse.notes(text)))
+    assert unknown == {((inuse.UNKNOWN, ("could not check commands of other logins",)), note)}
+    assert in_use == {((inuse.IN_USE, ("tmux client, 40 s ago",)), note)}
 
 
 def test_the_page_command_is_read_from_the_html():
