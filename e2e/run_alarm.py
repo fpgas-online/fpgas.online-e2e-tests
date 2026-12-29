@@ -479,6 +479,19 @@ def last_key(texts: list[str]) -> str | None:
     return None
 
 
+def alarm_titles() -> list[str]:
+    """Every alarm's title, in the order a run keeps them."""
+    return [*map(site_title, SITES), *map(untested_title, SITES), STALE_TITLE, DAILY_FAILED_TITLE,
+            DAILY_UNTESTED_TITLE]
+
+
+def check_titles(titles: list[str]) -> None:
+    """The issue list is read once a run, before any write: right only while no two alarms share a title."""
+    shared = sorted({t for t in titles if titles.count(t) > 1})
+    if shared:
+        raise SystemExit(f"alarms share a title, so one would plan from a list another changed: {shared}")
+
+
 def find_issue(issues: list[dict], title: str) -> dict | None:
     """The open issue with exactly this title, else the newest closed one, else None.
 
@@ -559,6 +572,7 @@ def main(argv: list[str]) -> int:
     dry_run = argv == ["--dry-run"]
     if argv and not dry_run:
         raise SystemExit("usage: python -m e2e.run_alarm [--dry-run]")
+    check_titles(alarm_titles())  # before any read or write
     gh = GitHub(os.environ["GITHUB_REPOSITORY"])
     now = _now()
     runs = gh.runs()
@@ -600,6 +614,8 @@ def main(argv: list[str]) -> int:
 
 def _keep(gh: "GitHub", alarm: Alarm, issues: list[dict], dry_run: bool) -> str:
     """Open, update or close the alarm's issue (or say what would be done): one line for the report."""
+    if alarm.title not in alarm_titles():
+        raise SystemExit(f"an alarm not in alarm_titles(), so not checked against the others: {alarm.title!r}")
     issue = find_issue(issues, alarm.title)
     key = last_key(gh.texts(issue)) if issue else None
     state = {True: "FIRING", False: "quiet", None: "no result found"}[alarm.firing]
