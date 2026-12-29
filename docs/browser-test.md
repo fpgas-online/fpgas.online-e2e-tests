@@ -170,7 +170,9 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
 
 ## What opens and closes an alarm
 
-A second workflow, `alarm.yml`, runs on its own hourly cron and keeps these issues true. It reads the runs of
+A second workflow, `alarm.yml`, keeps these issues true. It runs on its own hourly cron, and also as soon as a run
+of `e2e.yml` or `daily-full.yml` on `main` completes, since GitHub drops most hourly slots (fpgas.online-e2e-tests
+issue 87). The cron is what catches a run that never started. It reads the runs of
 `e2e.yml` on `main`, and for its last two rows those of `daily-full.yml`; runs of other branches never count. The
 48-hour alarm is quiet in the daily workflow's first 48 hours.
 
