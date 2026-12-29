@@ -63,7 +63,10 @@ def test_idle_presses_after_typing_a_fresh_nonce_and_checking_with_it(fresh):
     assert session.log[-1] == ("checked", nonce, None)  # the check comes after the nonce is set, and with it
     assert [k for k, *_ in session.log] == ["typed", "typed", "checked"]
     (line,) = fresh.read_text().splitlines()
-    assert line.startswith(presslog.CHECK) and line.endswith(f": before the Reset: in use? {IDLE.said()}")
+    assert line.startswith(presslog.CHECK)
+    assert line.endswith(
+        f": before the Reset: in use? {IDLE.said()} [~/Uploads: nothing ignored, the run had not uploaded]"
+    )
 
 
 def test_each_check_types_a_new_nonce():
@@ -83,7 +86,7 @@ def test_in_use_or_unknown_raises_and_says_why_in_the_scripts_words(fresh, verdi
     assert raised.value.verdict is verdict and raised.value.press == "the detach"
     assert str(raised.value) == f"in use by a visitor before the detach: {verdict.said()}"
     (line,) = fresh.read_text().splitlines()
-    assert line.endswith(f": before the detach: in use? {verdict.said()}")  # logged before it raises
+    assert f": before the detach: in use? {verdict.said()} [" in line  # logged before it raises
 
 
 def test_the_refusal_says_the_scripts_why_word_for_word_and_adds_nothing():
@@ -116,6 +119,21 @@ def test_no_upload_ignores_nothing_and_an_upload_ignores_only_since_it_began(mon
     session = Session(IDLE)
     presscheck.check_before_press(session, "the Reset")  # at 130.0
     assert session.log[-1][2] == 30.0
+
+
+def test_the_line_says_the_upload_window_it_passed(fresh, monkeypatch):
+    """Its length is the gap in which a visitor's upload is not told from the run's: said for every check."""
+    clock = iter([100.0, 312.94])
+    monkeypatch.setattr(presscheck.time, "monotonic", lambda: next(clock))
+    presscheck.note_upload(BOARD.hostname)
+    presscheck.check_before_press(Session(IDLE), "the Reset")
+    (line,) = fresh.read_text().splitlines()
+    assert line.endswith(
+        " [~/Uploads: a change younger than 212.9 s ignored, the time since the run began its upload]"
+    )
+    assert presscheck.ignoring(212.99) == (
+        "~/Uploads: a change younger than 213.0 s ignored, the time since the run began its upload"
+    )
 
 
 def test_the_busy_words_are_the_daily_runs():

@@ -208,6 +208,12 @@ def test_the_nonce_lines_are_in_the_vendored_script_as_this_check_knows_them():
 
 @pytest.mark.parametrize(("line", "note"), [
     (YOURS_LEFT_OUT, "left out as ours: the run's web terminal"),
+    ("yours: nothing left out (the check failed (awk))", "yours: nothing left out (the check failed (awk))"),
+    ("yours: nothing left out", "a left-out line this check does not read"),
+    ("yours: nothing left out (a (b) c) and more", "a left-out line this check does not read"),
+    ("yours: nothing left out (a) b (c)", "a left-out line this check does not read"),  # unbalanced: not one why
+    ("left out as yours: tmux client /dev/pts/2 (session x y), ssh terminal pts/2, its pane pts/3",
+     "a left-out line this check does not read"),
     (YOURS_NOTHING, "yours: nothing left out (its session has 2 clients)"),
     ("yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})",
      "yours: nothing left out (the nonce is not of the form [A-Za-z0-9]{16,64})"),
@@ -279,6 +285,12 @@ def test_a_script_without_the_self_line_exactly_once_is_refused(times):
         inuse.remote_script(text)
     with pytest.raises(RuntimeError, match="self=''"):
         inuse.remote_script(text, nonce="A" * 16)
+
+
+def test_a_self_line_first_in_the_body_still_takes_the_nonce():
+    """The tool's substring count finds it there; so must the substitution here, or the nonce would silently go."""
+    text = "x <<'EOF'\nself=''\n" + inuse.WINDOW + "\necho\nEOF\n"
+    assert inuse.remote_script(text, nonce="C" * 16).startswith("self='CCCCCCCCCCCCCCCC'\n")
 
 
 def test_the_vendored_script_holds_the_self_line_exactly_once():
@@ -417,3 +429,9 @@ def test_run_script_logs_in_with_the_banners_password_and_sends_the_script_to_sh
     assert "pi@welland.fpgas.online" in argv and "24422" in argv
     assert any(a.startswith("UserKnownHostsFile=") for a in argv)
     assert "hunter22" not in printed
+
+
+def test_no_verdict_line_gives_no_notes_as_in_the_tool():
+    text = "left out of ssh terminals, the help window (setup-pi): pts/1 tmux(1).%0\n" + UPLOAD_212 + "\n"
+    assert inuse.parse(text, 600.0) == (inuse.UNKNOWN, ("the in-use script printed no verdict line",))
+    assert inuse.notes(text, 600.0) == ()

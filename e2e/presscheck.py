@@ -54,6 +54,14 @@ def uploads_ignore_s(hostname: str) -> float | None:
     return None if started is None else time.monotonic() - started
 
 
+def ignoring(ignore: float | None) -> str:
+    """What a check's line says of the upload window it passed: its length is the gap in which a visitor's upload is
+    not told from the run's."""
+    if ignore is None:
+        return "~/Uploads: nothing ignored, the run had not uploaded"
+    return f"~/Uploads: a change younger than {ignore:.1f} s ignored, the time since the run began its upload"
+
+
 def check_before_press(session, press: str) -> inuse.Verdict:
     """Ask, just now, whether this board is in use, leaving the run's own terminal and upload out; return the verdict
     if idle, else raise InUseBeforePress. `session.inuse_check(nonce, uploads_ignore_s)` is the check (the conftest
@@ -69,8 +77,9 @@ def check_before_press(session, press: str) -> inuse.Verdict:
             f"the in-use check before {press} could not mark the run's own terminal: `tmux set-option` gave exit "
             f"status {status} ({detail}), so nothing was pressed"
         )
-    verdict = session.inuse_check(nonce, uploads_ignore_s(session.board.hostname))
-    presslog.record(f"{named(session.board)}: before {press}: in use? {verdict.said()}")
+    ignore = uploads_ignore_s(session.board.hostname)
+    verdict = session.inuse_check(nonce, ignore)
+    presslog.record(f"{named(session.board)}: before {press}: in use? {verdict.said()} [{ignoring(ignore)}]")
     if not verdict.idle:
         raise InUseBeforePress(press, verdict)
     return verdict

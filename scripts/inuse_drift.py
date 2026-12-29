@@ -8,8 +8,10 @@ inuse.TOOL_LINES. Checks, on a checkout of that repository with its history:
 * the vendored file is the pinned commit's, byte for byte: else the copy was edited here, which it must never be;
 * the file at `--ref` (default origin/HEAD, as last fetched; HEAD of a fresh checkout in CI) is the same: else the tool
   changed its definition, and the daily run must follow, by copying the new file in and naming its commit;
-* every line of inuse.TOOL_LINES is a line of the tool's inuse.py, at the pinned commit and at `--ref`: else the tool
-  changed a rule that e2e/inuse.py copies (issue 146).
+* every line of inuse.TOOL_LINES is a line of the tool's inuse.py, and its _UNKNOWN_MARKERS tuple is exactly
+  inuse.TOOL_MARKERS in order, at the pinned commit and at `--ref`: else the tool changed a rule that e2e/inuse.py
+  copies (issue 146). It cannot see the order of the tool's branches, or a listed line kept but no longer reached: the
+  byte-for-byte check of the script still fails when the script moves, and its parser is read then.
 
 By hand:
 
@@ -42,6 +44,14 @@ def _missing_tool_lines(source: bytes) -> list[str]:
     return [line for line in inuse.TOOL_LINES if line not in lines]
 
 
+def _tool_markers(source: bytes) -> list[str]:
+    """The lines of the tool's _UNKNOWN_MARKERS tuple, in order (a marker added there is drift too)."""
+    lines = source.decode().splitlines()
+    start = lines.index("_UNKNOWN_MARKERS = (") + 1
+    end = lines.index(")", start)
+    return lines[start:end]
+
+
 def _diff(a: bytes, b: bytes, a_name: str, b_name: str) -> str:
     return "".join(difflib.unified_diff(
         a.decode().splitlines(keepends=True), b.decode().splitlines(keepends=True), a_name, b_name
@@ -71,11 +81,20 @@ def main(argv: list[str] | None = None) -> int:
         print(_diff(vendored, current, "e2e/data/in_use.sh", f"{commit[:12]}:{inuse.SOURCE_PATH}"))
 
     for name, ref in (("pinned", inuse.SOURCE_COMMIT), (args.ref, commit)):
-        missing = _missing_tool_lines(_git(args.mcp, "show", f"{ref}:{inuse.TOOL_PATH}"))
+        source = _git(args.mcp, "show", f"{ref}:{inuse.TOOL_PATH}")
+        missing = _missing_tool_lines(source)
         if missing:
             failed = True
             print(f"the tool's {inuse.TOOL_PATH} at {ref} ({name}) lacks {len(missing)} line(s) e2e/inuse.py copies:")
             print("".join(f"  {line}\n" for line in missing), end="")
+        try:
+            markers = _tool_markers(source)
+        except ValueError:
+            markers = ["(no _UNKNOWN_MARKERS = ( ... ) block)"]
+        if markers != list(inuse.TOOL_MARKERS):
+            failed = True
+            print(f"the tool's _UNKNOWN_MARKERS at {ref} ({name}) are not e2e/inuse.py's, in order:")
+            print("".join(f"  {line}\n" for line in markers), end="")
 
     if not failed:
         print("no drift: the vendored in-use script is the tool's, and the rules e2e/inuse.py copies are its lines, "

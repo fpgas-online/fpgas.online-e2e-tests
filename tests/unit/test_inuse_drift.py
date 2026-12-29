@@ -14,7 +14,10 @@ _spec = importlib.util.spec_from_file_location("inuse_drift", ROOT / "scripts" /
 inuse_drift = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(inuse_drift)
 
-TOOL = "".join(f"{line}\n" for line in ("import re", *inuse.TOOL_LINES, "# the rest of the tool"))
+_REST = [line for line in inuse.TOOL_LINES if line not in inuse.TOOL_MARKERS]
+TOOL = "".join(f"{line}\n" for line in (
+    "import re", "_UNKNOWN_MARKERS = (", *inuse.TOOL_MARKERS, ")", *_REST, "# the rest of the tool"
+))
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -72,3 +75,20 @@ def test_a_line_only_inside_a_longer_line_is_not_there():
     assert inuse_drift._missing_tool_lines(f"x = 1  # {inuse.TOOL_LINES[6].strip()}\n".encode()) == list(
         inuse.TOOL_LINES
     )
+
+
+def test_a_marker_the_tool_adds_now_is_drift(mcp, capsys):
+    added = TOOL.replace("_UNKNOWN_MARKERS = (\n", '_UNKNOWN_MARKERS = (\n    re.compile(r"^new: "),\n')
+    _commit(mcp, inuse.SCRIPT_FILE.read_bytes(), added, "a new marker")
+    assert inuse_drift.main([str(mcp), "--ref", "HEAD"]) == 1
+    out = capsys.readouterr().out
+    assert "_UNKNOWN_MARKERS at" in out and "(HEAD)" in out and 're.compile(r"^new: ")' in out
+
+
+def test_the_markers_in_another_order_are_drift(mcp, capsys):
+    m = inuse.TOOL_MARKERS
+    swapped = TOOL.replace(f"{m[0]}\n{m[1]}\n", f"{m[1]}\n{m[0]}\n")
+    assert swapped != TOOL
+    _commit(mcp, inuse.SCRIPT_FILE.read_bytes(), swapped, "reordered")
+    assert inuse_drift.main([str(mcp), "--ref", "HEAD"]) == 1
+    assert "not e2e/inuse.py's, in order" in capsys.readouterr().out

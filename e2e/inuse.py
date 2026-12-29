@@ -102,14 +102,24 @@ SELF_LINE = "\nself=''\n"
 NONCE = re.compile(r"[A-Za-z0-9]{16,64}")
 NONCE_LENGTH = 32
 # The tool's own source lines (src/fpgas_online_mcp/inuse.py) that the rules here copy, whole lines as the tool has
-# them: its unknown markers, its upload rule and its nonce form. scripts/inuse_drift.py reads them there.
+# them: its unknown markers (TOOL_MARKERS, also its whole tuple, in order), the active and verdict patterns, the
+# verdict's branches, its upload rule and its nonce form. scripts/inuse_drift.py reads them there. What it cannot see:
+# the order of the branches, or a listed line kept but no longer reached; the tool's parser is read when it moves.
 TOOL_PATH = "src/fpgas_online_mcp/inuse.py"
-TOOL_LINES = (
+TOOL_MARKERS = (
     '    re.compile(r"^missing tool on host: "),',
     '    re.compile(r"^tmux: unexpected: "),',
     '    re.compile(r"^could not check: "),',
     '    re.compile(r"^\\s+pts/\\S+ \\S+ idle >= \\? s$"),',
     '    re.compile(r"^\\s+could not find your own login"),',
+)
+TOOL_LINES = (
+    *TOOL_MARKERS,
+    '_ACTIVE = re.compile(r"^active: (.*)$")',
+    '_VERDICT = re.compile(r"^verdict: (idle|in use|unknown.*)$")',
+    '    if script_verdict.startswith("unknown"):',
+    "    if active:",
+    "    if unknown:",
     '_UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\\d+) s ago$")',
     "        if up and uploads_ignore_s is not None and int(up[1]) < uploads_ignore_s:",
     '            notes.append(f"ignored the claim holder\'s own ~/Uploads change, {up[1]} s ago")',
@@ -177,7 +187,10 @@ def remote_script(text: str | None = None, nonce: str | None = None) -> str:
     if nonce is not None:
         if not isinstance(nonce, str) or not NONCE.fullmatch(nonce):
             raise ValueError("the nonce must be 16 to 64 ASCII letters and digits")
-        body = body.replace(SELF_LINE, f"\nself='{nonce}'\n")
+        padded = "\n" + body  # so that a `self=''` on the body's first line is found too, as the tool finds it
+        if padded.count(SELF_LINE) != 1:
+            raise RuntimeError(f"{SCRIPT_FILE}: the line {SELF_LINE.strip()!r} could not be found to set the nonce")
+        body = padded.replace(SELF_LINE, f"\nself='{nonce}'\n")[1:]
     return body
 
 
@@ -220,7 +233,10 @@ def parse(text: str, uploads_ignore_s: float | None = None) -> tuple[str, tuple[
 
 def notes(text: str, uploads_ignore_s: float | None = None) -> tuple[str, ...]:
     """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals,
-    whether it left the run's own terminal out (and if not, the script's why, word for word), and an upload ignored."""
+    whether it left the run's own terminal out (and if not, the script's why, word for word), and an upload ignored.
+    None when the output has no verdict line, as in the tool: the verdict is then unknown, and only that is said."""
+    if parse(text)[1] == ("the in-use script printed no verdict line",):
+        return ()
     found = []
     for line in (line.rstrip("\r") for line in text.splitlines()):
         if m := _ACTIVE.match(line.strip()):

@@ -478,7 +478,12 @@ def test_disruptive(board_page, monkeypatch):
     from e2e import journeys
 
     session = board_page()
-    assert session.inuse_check is not None  # the fixture attached the in-use check too (e2e.presscheck)
+    asked = []
+    monkeypatch.setattr("e2e.inuse.check", lambda *a, **k: asked.append((a, k)) or "verdict")
+    assert session.inuse_check("N" * 16, 12.5) == "verdict"  # the fixture attached the in-use check too
+    ((args, kwargs),) = asked
+    assert args[:2] == ("https://welland.fpgas.online", session.board.hostname)
+    assert kwargs == {"nonce": "N" * 16, "uploads_ignore_s": 12.5}
     monkeypatch.setattr(journeys.presscheck, "check_before_press", lambda session, press: None)
     journeys.require_may_disrupt(session, "the Reset")  # the fixture attached the identity check to the session
 """

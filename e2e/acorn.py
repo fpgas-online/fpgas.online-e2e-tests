@@ -303,7 +303,7 @@ def load_through_the_terminal(
     name: str,
     *,
     upload: Callable[[], None],
-    may_disrupt: Callable[[], None],
+    may_disrupt: Callable[[str], None],
     wait: Callable[[float], None],
 ) -> None:
     """Load the file `name`, uploaded by `upload`, onto the board's Acorn: load.md's steps, with gates.

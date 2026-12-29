@@ -187,3 +187,14 @@ def test_the_uploads_time_is_noted_immediately_before_the_run_uploads(name):
     lines = [line.strip() for line in inspect.getsource(getattr(journeys, name)).splitlines()]
     at = lines.index('page.set_input_files("#upform input[type=file]", str(bitstream))')
     assert lines[at - 1].startswith("presscheck.note_upload(session.board.hostname)")
+
+
+@pytest.mark.parametrize("path", ["tests/shared/test_power_cycle.py", "tests/shared/test_bitstream_upload.py"])
+def test_each_disruptive_test_turns_the_in_use_refusal_into_the_visitors_skip(path):
+    """So the daily run reads it as BUSY (e2e.presscheck): the handler names exactly that exception and that skip."""
+    from pathlib import Path
+
+    lines = [line.strip() for line in (Path(__file__).parents[2] / path).read_text().splitlines()]
+    at = next(i for i, line in enumerate(lines) if line.startswith("except InUseBeforePress as exc:"))
+    assert lines[at + 1] == "skip_for_busy_terminal(evidence, exc)"
+    assert "from e2e.presscheck import InUseBeforePress" in lines
