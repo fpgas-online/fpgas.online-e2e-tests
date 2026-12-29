@@ -1,0 +1,224 @@
+"""The daily run's in-use check (e2e.inuse, issue 145): the tool's script, read by the tool's rules, over the
+visitor's login. No board is reached: the ssh client is a fake program (tests/unit/conftest refuses a real
+one)."""
+
+import shlex
+import sys
+from pathlib import Path
+
+import pytest
+
+from e2e import inuse
+
+IDLE_OUTPUT = """you: 192.0.2.9 port 40000
+other ssh connections (address:port):
+tmux: no clients (no server running on /tmp/tmux-1000/default)
+tmux clients:
+tmux windows running a program:
+tmux windows running a program, idle (no key press for 300 s):
+ssh terminals (who -u):
+newest change in ~/Uploads: none s ago
+commands running for other logins:
+verdict: idle
+"""
+
+
+def output(*middle: str, verdict: str) -> str:
+    return "you: 192.0.2.9 port 40000\n" + "".join(f"{line}\n" for line in middle) + f"verdict: {verdict}\n"
+
+
+# -- the vendored script -------------------------------------------------------------------------------------
+
+
+def test_the_remote_script_is_the_heredoc_body_with_the_tools_window():
+    body = inuse.remote_script()
+    assert body.count(inuse.WINDOW) == 1
+    assert body.rstrip().endswith("printf 'verdict: %s\\n' \"$verdict\"")
+    assert "<<'EOF'" not in body and not body.startswith("ssh")
+
+
+def test_a_script_that_sets_its_window_twice_or_not_at_all_is_refused():
+    with pytest.raises(RuntimeError, match="exactly once"):
+        inuse.remote_script("x <<'EOF'\nwin=300; win=300;\nEOF\n")
+    with pytest.raises(RuntimeError, match="exactly once"):
+        inuse.remote_script("x <<'EOF'\nwin=60;\nEOF\n")
+
+
+def test_the_source_is_named_at_a_full_commit():
+    assert inuse.SOURCE_REPO == "fpgas-online/fpgas.online-mcp"
+    assert len(inuse.SOURCE_COMMIT) == 40 and int(inuse.SOURCE_COMMIT, 16) >= 0
+    assert inuse.SCRIPT_FILE.name == Path(inuse.SOURCE_PATH).name
+
+
+# -- the tool's rules ----------------------------------------------------------------------------------------
+
+
+def test_idle_only_when_the_script_says_idle_and_nothing_else_does():
+    assert inuse.parse(IDLE_OUTPUT) == (inuse.IDLE, ())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "active: tmux client, 40 s ago",
+        "active: ssh terminal, 12 s ago",
+        "active: ~/Uploads change, 299 s ago",
+        "active: 3 command(s) running for another login",
+        "active: some command(s) running for another login",
+        "active: a program running in a tmux window",
+    ],
+)
+def test_an_active_line_is_in_use_and_said_in_the_scripts_words(line):
+    assert inuse.parse(output(line, verdict="in use")) == (inuse.IN_USE, (line.removeprefix("active: "),))
+
+
+def test_an_active_line_this_check_does_not_know_is_in_use_but_its_text_is_not_passed_on():
+    state, why = inuse.parse(output("active: someone at 198.51.100.7 on pts/3 running vim secret.v", verdict="in use"))
+    assert state == inuse.IN_USE and why == ("an activity line this check does not know",)
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ("missing tool on host: ss", "the host lacks the tool ss"),
+        ("tmux: unexpected: lost server at 198.51.100.7", "tmux answered something unexpected"),
+        ("could not check: ~/Uploads (find failed)", "could not check ~/Uploads"),
+        ("  pts/0 198.51.100.7 idle >= ? s", "an ssh terminal whose idle time could not be read"),
+        ("  could not find your own login in the process list", "the check could not find its own login"),
+    ],
+)
+def test_each_unknown_marker_makes_it_unknown_and_none_of_a_visitors_text_is_passed_on(line, said):
+    state, why = inuse.parse(output(line, verdict="unknown (treat as in use)"))
+    assert (state, why) == (inuse.UNKNOWN, (said,))
+    assert "198.51.100.7" not in " ".join(why)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "missing tool on host: ss (and 198.51.100.7)",
+        "could not check: (198.51.100.7)",
+        "  could not find your own login!",
+    ],
+)
+def test_a_marker_line_in_a_shape_not_known_here_is_still_unknown_and_said_by_the_fallback(line):
+    state, why = inuse.parse(output(line, verdict="idle"))
+    assert state == inuse.UNKNOWN
+    assert "198.51.100.7" not in " ".join(why)
+    assert why[0] in (inuse._UNKNOWN_FALLBACK, "the check could not find its own login")
+
+
+def test_the_markers_are_the_tools():
+    """The same five patterns as fpgas.online-mcp's inuse._UNKNOWN_MARKERS at SOURCE_COMMIT (read at origin/main)."""
+    assert [p.pattern for p in inuse._UNKNOWN_MARKERS] == [
+        r"^missing tool on host: ", r"^tmux: unexpected: ", r"^could not check: ",
+        r"^\s+pts/\S+ \S+ idle >= \? s$", r"^\s+could not find your own login",
+    ]
+
+
+def test_an_unknown_marker_under_an_idle_verdict_is_still_unknown():
+    assert inuse.parse(output("  pts/1 198.51.100.7 idle >= ? s", verdict="idle"))[0] == inuse.UNKNOWN
+
+
+def test_unknown_wins_over_active_as_in_the_tool():
+    text = output("could not check: tmux clients (awk failed)", "active: ssh terminal, 5 s ago", verdict="unknown")
+    assert inuse.parse(text)[0] == inuse.UNKNOWN
+
+
+@pytest.mark.parametrize("text", ["", "you: 192.0.2.9 port 1\n", "verdict: idle\nmore\n", "verdict: sleepy\n"])
+def test_no_verdict_line_or_an_odd_one_is_never_idle(text):
+    assert inuse.parse(text)[0] == inuse.UNKNOWN
+
+
+def test_carriage_returns_and_trailing_blank_lines_do_not_hide_the_verdict():
+    assert inuse.parse(IDLE_OUTPUT.replace("\n", "\r\n") + "\r\n\r\n") == (inuse.IDLE, ())
+
+
+# -- the page's command and the check -----------------------------------------------------------------------
+
+PAGE = '<html><body><h2>SSH</h2><pre><code>ssh -p 24422 pi@welland.fpgas.online</code></pre><p>x</p></body></html>'
+
+
+def test_the_page_command_is_read_from_the_html():
+    assert inuse.page_command(PAGE) == "ssh -p 24422 pi@welland.fpgas.online"
+
+
+@pytest.mark.parametrize("page", ["<p>no ssh here</p>", PAGE + "<pre>ssh -p 1 pi@other.example</pre>"])
+def test_not_exactly_one_command_is_refused(page):
+    with pytest.raises(ValueError):
+        inuse.page_command(page)
+
+
+def clock():
+    return "2026-12-29 12:00:00 UTC"
+
+
+def test_check_reads_the_hostnames_page_and_runs_the_script_with_its_command():
+    fetched, ran = [], []
+    verdict = inuse.check(
+        "https://welland.fpgas.online",
+        "pi-test",
+        fetch=lambda url: fetched.append(url) or PAGE,
+        run=lambda command, script: ran.append((command, script)) or IDLE_OUTPUT,
+        clock=clock,
+    )
+    assert verdict == inuse.Verdict(inuse.IDLE, (), "2026-12-29 12:00:00 UTC")
+    assert fetched == ["https://welland.fpgas.online/fpgas/pi-test.html"]
+    assert ran == [("ssh -p 24422 pi@welland.fpgas.online", inuse.remote_script())]
+    assert verdict.said() == "idle (checked 2026-12-29 12:00:00 UTC)"
+
+
+def test_a_page_that_cannot_be_read_is_unknown_never_idle():
+    def fail(url):
+        raise OSError("timed out")
+
+    verdict = inuse.check("https://x", "pi-test", fetch=fail, run=lambda c, s: IDLE_OUTPUT, clock=clock)
+    assert verdict.state == inuse.UNKNOWN and "OSError" in verdict.why[0]
+
+
+def test_an_ssh_that_fails_is_unknown_never_idle():
+    def fail(command, script):
+        raise RuntimeError("ssh did not ask for a password")
+
+    verdict = inuse.check("https://x", "pi-test", fetch=lambda url: PAGE, run=fail, clock=clock)
+    assert verdict.state == inuse.UNKNOWN and verdict.why == (
+        "the in-use script could not be run over ssh (RuntimeError)",)
+    assert verdict.said().startswith("unknown, so treated as in use")
+
+
+# -- the ssh, with a fake client ----------------------------------------------------------------------------
+
+FAKE_CLIENT = """
+import os
+import sys
+from pathlib import Path
+Path(os.environ["FAKE_CLIENT_ARGV"]).write_text("\\n".join(sys.argv[1:]))
+sys.stdout.write("The authenticity of host 'x' can't be established.\\nContinue connecting (yes/no/[fingerprint])? ")
+sys.stdout.flush()
+assert sys.stdin.readline().strip() == "yes"
+sys.stdout.write("hunter22\\npi@welland.fpgas.online's password: ")
+sys.stdout.flush()
+if sys.stdin.readline().strip() != "hunter22":
+    print("Permission denied")
+    sys.exit(255)
+script = sys.stdin.read()
+print("verdict: idle" if "win=300;" in script else "no script")
+"""
+
+
+def test_run_script_logs_in_with_the_banners_password_and_sends_the_script_to_sh_without_a_terminal(
+    tmp_path, monkeypatch
+):
+    client = tmp_path / "fake-client"
+    client.write_text(f"#!{sys.executable}\n{FAKE_CLIENT}")
+    client.chmod(0o755)
+    argv_file = tmp_path / "argv"
+    monkeypatch.setenv("FAKE_CLIENT_ARGV", str(argv_file))
+    monkeypatch.setattr(inuse, "printed_command_argv", lambda command: [str(client), *shlex.split(command)[1:]])
+    printed = inuse.run_script("ssh -p 24422 pi@welland.fpgas.online", inuse.remote_script(), timeout=20)
+    assert "verdict: idle" in printed
+    argv = argv_file.read_text().split("\n")
+    assert argv[-2:] == ["sh", "-s"] and "-T" in argv
+    assert "pi@welland.fpgas.online" in argv and "24422" in argv
+    assert any(a.startswith("UserKnownHostsFile=") for a in argv)
+    assert "hunter22" not in printed

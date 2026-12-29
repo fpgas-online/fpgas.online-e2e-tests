@@ -122,12 +122,25 @@ run skips: the Reset, which cuts the power for 9 to 20 s and leaves the board go
 `load.md`'s volatile load and never the flash (fpgas.online-e2e-tests issue 96). Nothing else on a schedule tests
 them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed until a run by hand on 24 Dec.
 
-- **Which board.** The first idle one of the list in `e2e/daily_boards.toml`, by label: acorn-olive
-  0x0054e48664b04854, then acorn-willow 0x0054b48664b04854. Only Acorn hosts at welland are on it: never a protected
-  board, a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host. A unit test holds the list to that.
-- **A visitor first.** The suite's in-use check decides each time. A board with a visitor on its terminal is passed
-  over, never Reset, and the next on the list is tried. A board that is absent from welland's registry stops the run:
-  absent is not idle. That is the rule visitors already live with when someone runs the suite.
+- **Which board.** The first idle one of the list in `e2e/daily_boards.toml`, by label, in this order:
+  acorn-olive 0x0054e48664b04854, acorn-willow 0x0054b48664b04854, acorn-linden 0x0044a48664b0485c and
+  acorn-sycamore 0x0058cc8664b04854. At most one of them is disrupted a day. Only Acorn hosts at welland are on it:
+  never a protected board, a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host. A unit test holds the list to
+  that.
+- **A visitor first.** Before it runs anything on a board, the run asks whether someone is using it, by the same
+  definition as the agents' tool (`e2e/inuse.py`, fpgas.online-e2e-tests issue 145). It runs the tool's own script,
+  vendored byte for byte as `e2e/data/in_use.sh`, over the visitor's ssh login, as a plain command with no terminal,
+  and judges its output by the tool's rules. Any of these means in use: a tmux client active in the last 300 s, an
+  ssh terminal used in that time, a change in `~/Uploads` in that time, a command running for another login, or a
+  program running in a tmux window. A check that could not be made means
+  unknown, and unknown counts as in use. A board in use is passed over, never Reset, and the summary names it with
+  the kind and age of what decided it, nothing of the visitor's. If no board is idle, the day is not tested:
+  `not tested: every board of the list in use`. The suite's own check of the terminal still applies after that. A
+  board that is absent from welland's registry stops the run: absent is not idle. The script cannot see someone who
+  only watches the page or the camera.
+- **Times of the check and the presses.** The check runs before the suite starts, some minutes before the Reset and
+  the load. Until that gap is closed (fpgas.online-e2e-tests issue 146), the summary gives the time of each check and
+  of each press: the Reset and the start of the load.
 - **What counts as tested.** The first board not passed over decides, and no board after it is run. The day passes
   only when both the Reset and the load ran and passed there. If either skipped because a visitor came or a deploy
   began, or every board had a visitor, the job's step `The Reset and the load did not both run: not tested` says so.
@@ -137,7 +150,8 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   before the Reset, so when that skip is all that kept the day from passing, and the Reset passed, the load is run
   once more on the same board, on the card the Reset brought back; the Reset is not repeated. The summary says
   `card absent at start: Reset first`, and the second load's result is the day's (fpgas.online-e2e-tests issue
-  143).
+  143). The in-use check is asked again before that load. If it then reads in use, the day is not tested, and the
+  summary names what decided it.
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
 - **Apart from the scheduled `e2e` run.** It is its own workflow, so its failure never turns an `e2e` run red, and the

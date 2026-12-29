@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import random
 from pathlib import Path
 
@@ -269,6 +270,10 @@ def pytest_runtest_makereport(item, call):
 
 
 def pytest_configure(config):
+    # A pytest started by a unit test never runs: tests/unit/conftest.py sets this for every unit test, so the live
+    # suite started from one (e2e.daily_full.run_board, say) stops here, before it reaches a site (29 Dec 2026).
+    if os.environ.get("E2E_UNIT_TEST_GUARD"):
+        raise pytest.UsageError("a pytest session started from a unit test (E2E_UNIT_TEST_GUARD is set): refused")
     # A session that ran live tests and passed none ends "nothing observed", not green (#56).
     config.pluginmanager.register(observed.Observed(), "e2e-observed")
     # A deploy that starts during the run: its failures are skips with the hold's text, unless told to ignore (#66).

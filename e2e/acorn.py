@@ -17,7 +17,7 @@ import contextlib
 import re
 from collections.abc import Callable
 
-from e2e import loader, ocr
+from e2e import loader, ocr, presslog
 from e2e.evidence import EvidenceLog
 from e2e.quote import quoted
 from e2e.terminal import TerminalBusy, TerminalLost
@@ -384,6 +384,7 @@ def _gpiochip0(terminal, evidence: EvidenceLog) -> None:
 
 def _detach_load_rescan(terminal, evidence: EvidenceLog, path: str, may_disrupt, wait) -> None:
     may_disrupt()  # immediately before the one step that changes the card
+    presslog.note("the Acorn load began (the card's detach)")
     try:
         terminal.run(DETACH)
     except (TerminalBusy, TerminalLost):

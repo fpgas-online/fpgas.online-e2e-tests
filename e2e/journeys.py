@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from e2e import acorn, ipv6, loader, pagestate, releasefixtures
+from e2e import acorn, ipv6, loader, pagestate, presslog, releasefixtures
 from e2e.camera import CameraNotShown, ClockOrder, box_verdict, player_name
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
@@ -575,6 +575,7 @@ def _reset_and_boot(
     whep_before = shown_before == "WHEP"
     baseline = status.text()
     clicked_at = time.monotonic()
+    presslog.note(f"{name}: Reset pressed")
     click_and_confirm(page, f"#reset{board.port}")
 
     seen, detail = status.wait_for_reset_report(baseline, timeout=30)
