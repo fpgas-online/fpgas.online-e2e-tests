@@ -298,28 +298,100 @@ def test_the_vendored_script_holds_the_self_line_exactly_once():
 
 
 UPLOAD_212 = "active: ~/Uploads change, 212 s ago"
+NEWEST_212 = "newest change in ~/Uploads: 212 s ago"
 
 
-@pytest.mark.parametrize(("ignore", "want"), [
-    (None, (inuse.IN_USE, ("~/Uploads change, 212 s ago",))),  # before our own upload: nothing ignored
-    (212.0, (inuse.IN_USE, ("~/Uploads change, 212 s ago",))),  # as old as our upload: not younger, not ignored
-    (212.9, (inuse.IDLE, ())),  # younger than the time since our upload began: ours, by the tool's rule
+def uploads(*ages, newest=None, listed=None):
+    """The script's ~/Uploads lines for these ages (newest first), as in_use.sh at the pin prints them."""
+    newest = min(ages) if newest is None else newest
+    listed = " ".join(map(str, ages)) if listed is None else listed
+    return (f"newest change in ~/Uploads: {newest} s ago", f"changes in ~/Uploads under 300 s (s ago): {listed}",
+            f"active: ~/Uploads change, {newest} s ago")
+
+
+OURS = (200.0, 240.0)  # the run's window as ages at the script: its last change 200 s ago, its first 240 s ago
+
+
+def test_with_nothing_stated_every_change_counts():
+    assert inuse.parse(output(*uploads(212), verdict="in use")) == (inuse.IN_USE, ("~/Uploads change, 212 s ago",))
+
+
+@pytest.mark.parametrize("ages", [(212,), (200, 240), (195,), (245,), (195, 212, 245)])
+def test_changes_all_inside_the_window_within_5_s_are_the_runs_and_the_board_is_idle(ages):
+    text = output(*uploads(*ages), verdict="in use")
+    assert inuse.parse(text, OURS) == (inuse.IDLE, ())
+    listed = ", ".join(map(str, ages))
+    assert inuse.notes(text, OURS) == (
+        "your upload window at the check: 200-240 s ago (±5 s)",
+        f"left out as yours: ~/Uploads change(s) {listed} s ago, inside your upload window",
+    )
+
+
+@pytest.mark.parametrize(("ages", "outside"), [
+    ((194, 212), "194"),  # a change younger than the run's last, by anyone: in use
+    ((212, 246), "246"),  # a change older than the run's first, within the script's 300 s: in use
+    ((3,), "3"),  # a visitor's upload minutes after the run's own
 ])
-def test_the_upload_rule_is_the_tools(ignore, want):
-    text = output("newest change in ~/Uploads: 212 s ago", UPLOAD_212, verdict="in use")
-    assert inuse.parse(text, ignore) == want
-    ignored = ("ignored the claim holder's own ~/Uploads change, 212 s ago",) if want[0] == inuse.IDLE else ()
-    assert inuse.notes(text, ignore) == ignored
+def test_a_change_outside_the_window_reads_in_use_with_the_tools_why(ages, outside):
+    text = output(*uploads(*ages), verdict="in use")
+    state, why = inuse.parse(text, OURS)
+    assert state == inuse.IN_USE
+    assert why == (f"~/Uploads change, {min(ages)} s ago",
+                   f"~/Uploads change(s) {outside} s ago are outside your upload window")
 
 
-def test_an_ignored_upload_beside_other_activity_leaves_the_board_in_use():
-    text = output(UPLOAD_212, "active: tmux client, 3 s ago", verdict="in use")
-    assert inuse.parse(text, 600.0) == (inuse.IN_USE, ("tmux client, 3 s ago",))
+@pytest.mark.parametrize(("lines", "why"), [
+    ((NEWEST_212, UPLOAD_212), "the list of ~/Uploads changes could not be read, so none is taken as yours"),
+    (uploads(212, listed="?"), "the list of ~/Uploads changes could not be read, so none is taken as yours"),
+    (uploads(212, listed=" ".join(["212"] * 20) + " and more"),
+     "the list of ~/Uploads changes could not be read, so none is taken as yours"),
+    ((*uploads(212), "changes in ~/Uploads under 300 s (s ago): 212"),
+     "the list of ~/Uploads changes could not be read, so none is taken as yours"),
+    (uploads(212, 220, newest=212, listed="220"),
+     "the list of ~/Uploads changes disagrees with the newest change, so none is taken as yours"),
+])
+def test_any_doubt_about_the_list_reads_in_use(lines, why):
+    state, said = inuse.parse(output(*lines, verdict="in use"), OURS)
+    assert state == inuse.IN_USE and said[-1] == why
 
 
-def test_an_ignored_upload_does_not_hide_an_unknown():
-    text = output("could not check: commands of other logins (ps failed)", UPLOAD_212, verdict="unknown")
-    assert inuse.parse(text, 600.0)[0] == inuse.UNKNOWN
+def test_the_runs_two_changes_are_both_stated_and_a_third_by_anyone_reads_in_use():
+    """The upload (its file and the directory) and, later, the delete (the directory): one window from the upload's
+    start to the delete's end. At the Reset, the delete is the newest; a third change after it is someone's."""
+    window = inuse.OwnChanges(start=1000.0, end=1030.0).at_script(sent=1180.0, received=1181.0)  # (150, 181)
+    assert window == (150.0, 181.0)
+    upload_and_delete = output(*uploads(150, 178, 179), verdict="in use")  # delete 150 s ago, upload 178-179 s ago
+    assert inuse.parse(upload_and_delete, window) == (inuse.IDLE, ())
+    third = output(*uploads(40, 150, 178), verdict="in use")  # someone's upload 40 s ago
+    assert inuse.parse(third, window)[0] == inuse.IN_USE
+
+
+def test_a_change_left_out_beside_other_activity_leaves_the_board_in_use():
+    text = output(*uploads(212), "active: tmux client, 3 s ago", verdict="in use")
+    assert inuse.parse(text, OURS) == (inuse.IN_USE, ("tmux client, 3 s ago",))
+
+
+def test_a_change_left_out_does_not_hide_an_unknown():
+    text = output("could not check: commands of other logins (ps failed)", *uploads(212), verdict="unknown")
+    assert inuse.parse(text, OURS)[0] == inuse.UNKNOWN
+
+
+@pytest.mark.parametrize(("start", "end", "now", "why"), [
+    (float("nan"), 10.0, 20.0, "finite"),
+    (5.0, float("inf"), 20.0, "finite"),
+    (10.0, 5.0, 20.0, "end after it starts"),
+    (5.0, 25.0, 20.0, "not in the future"),
+    (5.0, 125.1, 200.0, "longer than the tool's 120 s"),
+    (0.5, 2.0, 20.0, "before the run began"),
+])
+def test_a_window_the_tool_would_refuse_is_refused(start, end, now, why):
+    with pytest.raises(ValueError, match=why):
+        inuse.own_changes(start, end, run_started=1.0, now=now)
+
+
+def test_a_window_inside_the_bounds_is_kept():
+    assert inuse.own_changes(5.0, 125.0, run_started=1.0, now=200.0) == inuse.OwnChanges(5.0, 125.0)
+    assert inuse.own_changes(7.0, 7.0, run_started=1.0, now=7.0) == inuse.OwnChanges(7.0, 7.0)
 
 
 def test_the_tool_lines_are_the_rules_here():
@@ -328,22 +400,35 @@ def test_the_tool_lines_are_the_rules_here():
     for marker in inuse._UNKNOWN_MARKERS:
         assert f'    re.compile(r"{marker.pattern}"),' in lines
     assert f'_UPLOADS_ACTIVE = re.compile(r"{inuse._UPLOADS_ACTIVE.pattern}")' in lines
-    assert any(inuse._IGNORED_UPLOAD.replace("{}", "{up[1]}") in line for line in lines)
+    assert f'_UPLOADS_LIST = re.compile(r"{inuse._UPLOADS_LIST.pattern}")' in lines
+    assert f"UPLOADS_SLACK_S = {inuse.UPLOADS_SLACK_S}" in lines
+    assert f"MAX_OWN_WINDOW_S = {inuse.MAX_OWN_WINDOW_S}" in lines
     assert any(f'SELF_TOKEN = re.compile(r"{inuse.NONCE.pattern}")' in line for line in lines)
     assert any(line.startswith('SCRIPT_SELF = "\\nself=\'\'\\n"') for line in lines)
     assert inuse.SELF_LINE == "\nself=''\n"
+    import inspect
+
+    here = {line for line in inspect.getsource(inuse).splitlines()}
+    for line in lines:  # the rule's own lines are the tool's, word for word, where the rule here has them
+        if line.startswith(("    found =", "    if len(found)", "    ages =", "    if min(ages)", "    lo, hi =",
+                            "    outside =", "        up =", "        if up and own", "            mine, why",
+                            '    return f"{max(0', '        notes.append(f"your upload')):
+            assert line in here, line
 
 
-def test_check_sends_the_nonce_and_applies_the_upload_rule():
-    ran = []
+def test_check_sends_the_nonce_and_states_the_window_at_the_script():
+    ran, ticks = [], iter([1180.0, 1181.0])
     out = output("left out as yours: tmux client /dev/pts/2 (session default-7), ssh terminal pts/2, its pane pts/3",
-                 UPLOAD_212, verdict="in use")
+                 *uploads(150, 178), verdict="in use")
     verdict = inuse.check("https://x", "pi-test", fetch=lambda url: PAGE,
                           run=lambda c, script: ran.append(script) or out, clock=clock,
-                          nonce="B" * 20, uploads_ignore_s=300.0)
+                          nonce="B" * 20, own=inuse.OwnChanges(1000.0, 1030.0), monotonic=lambda: next(ticks))
     assert "\nself='BBBBBBBBBBBBBBBBBBBB'\n" in ran[0]
-    assert verdict.said() == ("idle (checked 2026-12-29 12:00:00 UTC) [left out as ours: the run's web terminal] "
-                              "[ignored the claim holder's own ~/Uploads change, 212 s ago]")
+    assert verdict.said() == (
+        "idle (checked 2026-12-29 12:00:00 UTC) [your upload window at the check: 150-181 s ago (±5 s)] "
+        "[left out as yours: ~/Uploads change(s) 150, 178 s ago, inside your upload window] "
+        "[left out as ours: the run's web terminal]"
+    )
 
 
 def test_the_page_command_is_read_from_the_html():
@@ -433,5 +518,5 @@ def test_run_script_logs_in_with_the_banners_password_and_sends_the_script_to_sh
 
 def test_no_verdict_line_gives_no_notes_as_in_the_tool():
     text = "left out of ssh terminals, the help window (setup-pi): pts/1 tmux(1).%0\n" + UPLOAD_212 + "\n"
-    assert inuse.parse(text, 600.0) == (inuse.UNKNOWN, ("the in-use script printed no verdict line",))
-    assert inuse.notes(text, 600.0) == ()
+    assert inuse.parse(text, OURS) == (inuse.UNKNOWN, ("the in-use script printed no verdict line",))
+    assert inuse.notes(text, OURS) == ()
