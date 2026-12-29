@@ -332,3 +332,19 @@ def test_a_delete_that_held_is_noted_as_the_runs_own_change_and_one_that_failed_
 def test_a_refusal_before_anything_is_typed_notes_no_change():
     _, recorder, _ = drive_failing(FakeTerminal(), Recorder(refuse_on={1}), error=DisruptionRefused)
     assert recorder.changes == []
+
+
+def test_the_deletes_window_starts_before_the_rm_and_ends_after_its_prompt(monkeypatch):
+    """Read in that order, so the window holds the delete itself (a narrower one would make it read as someone's)."""
+    order = []
+    ticks = iter([5.0, 9.0])
+    monkeypatch.setattr(acorn.time, "monotonic", lambda: order.append("clock") or next(ticks))
+
+    class Logging(FakeTerminal):
+        def run(self, command, timeout=30.0, settle=1.5):
+            if command == CLEANUP:
+                order.append("rm")
+            return super().run(command, timeout, settle)
+
+    _, recorder = drive(Logging())
+    assert order == ["clock", "rm", "clock"] and recorder.changes == [(5.0, 9.0)]

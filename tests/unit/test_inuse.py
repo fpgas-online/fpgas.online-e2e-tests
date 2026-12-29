@@ -520,3 +520,17 @@ def test_no_verdict_line_gives_no_notes_as_in_the_tool():
     text = "left out of ssh terminals, the help window (setup-pi): pts/1 tmux(1).%0\n" + UPLOAD_212 + "\n"
     assert inuse.parse(text, OURS) == (inuse.UNKNOWN, ("the in-use script printed no verdict line",))
     assert inuse.notes(text, OURS) == ()
+
+
+def test_check_reads_the_clock_just_before_and_just_after_the_script():
+    """sent before the run, received after it: the window at the script is then never narrower than it should be."""
+    order = []
+    ticks = iter([1180.0, 1181.0])
+
+    def run(command, script):
+        order.append("run")
+        return output(*uploads(150), verdict="in use")
+
+    inuse.check("https://x", "pi-test", fetch=lambda url: PAGE, run=run, clock=clock,
+                own=inuse.OwnChanges(1000.0, 1030.0), monotonic=lambda: order.append("clock") or next(ticks))
+    assert order == ["clock", "run", "clock"]
