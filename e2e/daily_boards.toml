@@ -2,17 +2,25 @@
 # with one Reset (the power cut for 9 to 20 s, the board gone about two minutes) and one volatile Acorn load
 # (load.md, never the flash).
 #
-# Chosen by the coordinator on 25 Dec 2026. By label only, as on the hardware: never a port or a hostname; the run
+# olive and willow chosen by the coordinator on 25 Dec 2026; linden and sycamore added on 29 Dec 2026 (issue 145), once
+# the run asks each board whether someone is using it before it disrupts one. By label only, as on the hardware: never a port or a hostname; the run
 # finds where each one is now through welland's registry (e2e.board_names). Only Acorn hosts at welland: never a
 # protected board (e2e/protected_boards.toml), a Tiny Tapeout board, the Fomu, or an Arty or NeTV2 host;
 # tests/unit/test_daily_full.py holds the list to that.
 #
 # The run is scheduled at 18:17 UTC (04:47 in Adelaide in summer), a quiet hour at welland, so that a visitor is
-# least likely to meet the board gone. A visitor on a board's terminal makes it a skip, never a Reset: the suite's
-# in-use check decides, each time.
+# least likely to meet the board gone. Before each board is run, e2e.inuse asks whether someone is using it, by the
+# agents' tool's definition: in use or unknown, and the board is passed over, never Reset. One board a day is
+# disrupted at most: the first that reads idle.
 
 [[board]]
 label = "acorn-olive 0x0054e48664b04854"
 
 [[board]]
 label = "acorn-willow 0x0054b48664b04854"
+
+[[board]]
+label = "acorn-linden 0x0044a48664b0485c"
+
+[[board]]
+label = "acorn-sycamore 0x0058cc8664b04854"

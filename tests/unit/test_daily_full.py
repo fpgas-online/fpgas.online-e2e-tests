@@ -6,17 +6,48 @@ from pathlib import Path
 
 import pytest
 
-from e2e import daily_full, run_alarm
-from e2e.daily_full import NOT_TESTED_STEP, decide, disruptive_results, load_boards, passed_over
+from e2e import daily_full, inuse, run_alarm
+from e2e.daily_full import NOT_TESTED_STEP, disruptive_results, load_boards, passed_over
 
 ROOT = Path(__file__).parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "daily-full.yml"
 
+IDLE = inuse.Verdict(inuse.IDLE, (), "2026-12-29 12:00:00 UTC")
+
+
+def decide(labels, run, in_use=lambda label: IDLE, **kwargs):
+    """daily_full.decide with a fake in-use check that reads every board idle, unless a test passes its own."""
+    return daily_full.decide(labels, run=run, in_use=in_use, **kwargs)
+
+
+def test_decide_has_no_default_that_reaches_a_board():
+    with pytest.raises(TypeError):
+        daily_full.decide(["acorn-olive 0x0054e48664b04854"])
+    with pytest.raises(TypeError):
+        daily_full.decide(["acorn-olive 0x0054e48664b04854"], run=lambda label, out: (0, None))
+
+
 # -- the list ---------------------------------------------------------------------------------------------------------
 
 
-def test_the_list_is_the_coordinators_two_acorns_in_order():
-    assert load_boards() == ["acorn-olive 0x0054e48664b04854", "acorn-willow 0x0054b48664b04854"]
+def test_the_list_is_the_coordinators_four_acorns_in_order():
+    """olive and willow first, so issue 132's runs stay comparable, then linden and sycamore (issue 145)."""
+    assert load_boards() == [
+        "acorn-olive 0x0054e48664b04854",
+        "acorn-willow 0x0054b48664b04854",
+        "acorn-linden 0x0044a48664b0485c",
+        "acorn-sycamore 0x0058cc8664b04854",
+    ]
+
+
+def test_no_board_on_the_list_is_protected():
+    """The file's own rule, checked against the protected list for every row, the two new ones included."""
+    from e2e.protection import load_protected
+
+    protected = {p.label for p in load_protected().values()}
+    assert protected, "the protected list is empty: the check below would prove nothing"
+    for label in load_boards():
+        assert label.split()[0] not in protected, label
 
 
 @pytest.mark.parametrize(
@@ -90,7 +121,7 @@ ALL_PASS = [("test_bitstream_upload", "passed", ""), ("test_power_cycle", "passe
             ("test_direct_ssh", "passed", "")]
 ALL_BUSY = [("test_bitstream_upload", "skipped", BUSY), ("test_power_cycle", "skipped", BUSY),
             ("test_direct_ssh", "passed", "")]
-OLIVE, WILLOW = load_boards()
+OLIVE, WILLOW, LINDEN, SYCAMORE = load_boards()
 
 
 def test_the_first_idle_board_decides_and_the_second_is_not_touched(tmp_path):
@@ -104,7 +135,7 @@ def test_a_busy_first_board_is_passed_over_and_the_second_decides(tmp_path):
     run, tried = runner(tmp_path, {OLIVE: (0, ALL_BUSY), WILLOW: (1, failed)})
     rc, out, lines = decide([OLIVE, WILLOW], run=run)
     assert (rc, out["board"], tried) == (1, WILLOW, [OLIVE, WILLOW])
-    assert "a visitor was on its terminal" in lines[0]
+    assert any(line.startswith(f"{OLIVE}: a visitor was on its terminal") for line in lines)
 
 
 def test_every_board_busy_is_not_tested_and_not_a_failure(tmp_path):
@@ -310,6 +341,109 @@ def test_the_reason_read_is_the_one_the_load_check_gives():
 
     assert acorn.identify("")[1].startswith(daily_full.NO_CARD)
     assert daily_full.NO_CARD in NO_CARD
+
+
+
+# -- someone using the board: not disrupted (issue 145) ---------------------------------------------------------------
+
+IN_USE = inuse.Verdict(inuse.IN_USE, ("tmux client, 40 s ago",), "2026-12-29 12:00:01 UTC")
+UNKNOWN = inuse.Verdict(
+    inuse.UNKNOWN, ("an ssh terminal whose idle time could not be read",), "2026-12-29 12:00:02 UTC"
+)
+
+
+def verdicts(by_label):
+    """A fake check_in_use: each label's verdicts in turn (one per check); records the labels checked."""
+    asked = []
+
+    def check(label):
+        asked.append(label)
+        given = by_label[label]
+        return given.pop(0) if isinstance(given, list) else given
+
+    return check, asked
+
+
+def test_a_board_in_use_is_not_run_and_the_next_idle_one_decides(tmp_path):
+    check, asked = verdicts({OLIVE: IN_USE, WILLOW: UNKNOWN, LINDEN: IDLE})
+    run, calls = in_turn(tmp_path, [(0, ALL_PASS)])
+    rc, out, lines = decide([OLIVE, WILLOW, LINDEN, SYCAMORE], run=run, in_use=check)
+    assert (rc, out) == (0, {"tested": "true", "board": LINDEN})
+    assert calls == [(LINDEN, daily_full.SUITE)] and asked == [OLIVE, WILLOW, LINDEN]
+    assert f"{OLIVE}: in use? in use (checked 2026-12-29 12:00:01 UTC): tmux client, 40 s ago" in lines
+    assert (
+        f"{WILLOW}: in use? unknown, so treated as in use (checked 2026-12-29 12:00:02 UTC): an ssh terminal "
+        "whose idle time could not be read"
+    ) in lines
+    assert f"{OLIVE}: not disrupted: someone may be using it" in lines
+
+
+def test_every_board_in_use_is_not_tested_and_not_a_failure(tmp_path):
+    check, _ = verdicts(dict.fromkeys([OLIVE, WILLOW, LINDEN, SYCAMORE], IN_USE))
+    run, calls = in_turn(tmp_path, [])
+    rc, out, lines = decide([OLIVE, WILLOW, LINDEN, SYCAMORE], run=run, in_use=check)
+    assert (rc, out, calls) == (0, {"tested": "false"}, [])
+    assert lines[-1] == f"{daily_full.EVERY_BOARD_IN_USE}: nothing was disrupted"
+
+
+def test_an_idle_board_with_its_card_off_the_bus_is_checked_again_before_the_load_after_the_reset(tmp_path):
+    check, asked = verdicts({OLIVE: [IDLE, IDLE]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check)
+    assert (rc, out, asked) == (0, {"tested": "true", "board": OLIVE}, [OLIVE, OLIVE])
+    assert calls == [(OLIVE, daily_full.SUITE), (OLIVE, daily_full.UPLOAD_TEST)]
+
+
+def test_someone_back_on_the_board_after_the_reset_stops_the_load_and_the_day_is_not_tested(tmp_path):
+    check, _ = verdicts({OLIVE: [IDLE, IN_USE]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run, in_use=check)
+    assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
+    assert lines[-1].endswith("the load after it was not made, as someone may be using the board "
+                              "(tmux client, 40 s ago)")
+
+
+def test_a_board_the_registry_cannot_place_fails_the_day_as_before(tmp_path):
+    def check(label):
+        raise daily_full.board_names.BoardNameError("--boards 'acorn-olive ...' matches no machine")
+
+    rc, out, lines = decide([OLIVE, WILLOW], run=in_turn(tmp_path, [])[0], in_use=check)
+    assert (rc, out) == (1, {"tested": "true", "board": OLIVE})
+    assert "this board decides, as a failure" in lines[-1]
+
+
+def test_the_presses_a_run_noted_are_in_the_summary(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def run(label, out, tests=daily_full.SUITE):
+        out.mkdir(parents=True, exist_ok=True)
+        (out / daily_full.PRESSES).write_text("acorn-olive: Reset pressed at 2026-12-29 12:03:44 UTC\n")
+        return 0, junit(tmp_path, "presses", ALL_PASS)
+
+    rc, _, lines = decide([OLIVE], run=run)
+    assert rc == 0
+    assert f"{OLIVE}: pressed: acorn-olive: Reset pressed at 2026-12-29 12:03:44 UTC" in lines
+
+
+def test_check_in_use_reads_the_registry_and_runs_the_check_on_the_hostname_there(monkeypatch):
+    registry = (
+        '{"machines": [{"hostname": "pi-test", "label": "Pi 5 1 GB c36b093f773d46b8", "serial": "c36b093f773d46b8",'
+        ' "boards": [{"label": "acorn-olive 0x0054e48664b04854"}]}]}'
+    )
+    asked = []
+    monkeypatch.setattr(daily_full, "http_get", lambda url: asked.append(url) or registry)
+    monkeypatch.setattr(daily_full.inuse, "check", lambda site, hostname, fetch: asked.append(hostname) or IDLE)
+    assert daily_full.check_in_use(OLIVE) is IDLE
+    assert asked == ["https://welland.fpgas.online/fleet/registry.json", "pi-test"]
+
+
+def test_check_in_use_says_unknown_when_the_registry_cannot_be_read(monkeypatch):
+    def fail(url):
+        raise OSError("no route")
+
+    monkeypatch.setattr(daily_full, "http_get", fail)
+    verdict = daily_full.check_in_use(OLIVE)
+    assert verdict.state == daily_full.inuse.UNKNOWN and "registry could not be read (OSError)" in verdict.why[0]
 
 
 # -- the workflow -----------------------------------------------------------------------------------------------------
