@@ -194,10 +194,6 @@ def test_a_run_that_wrote_no_report_fails_on_that_board(tmp_path):
     assert decide([OLIVE], run=lambda label, out: (0, tmp_path / "none.xml"))[0] == 1
 
 
-# -- the workflow -----------------------------------------------------------------------------------------------------
-
-
-
 # -- a card off the bus before the load: the Reset first, then the load (issue 143) -----------------------------------
 
 NO_CARD = ("acorn-olive 0x0054e48664b04854 on Pi 5 1 GB c36b093f773d46b8: no card on the bus at 0001:01:00.0: "
@@ -250,6 +246,7 @@ def test_a_card_still_absent_after_the_reset_fails_the_day(tmp_path):
     rc, _, lines = decide([OLIVE], run=run)
     assert rc == 1
     assert "the day's purpose was not met" in lines[-1]
+    assert any("the load after the Reset" in line for line in lines)
 
 
 def test_a_visitor_who_comes_before_the_load_after_the_reset_makes_the_day_not_tested(tmp_path):
@@ -258,6 +255,36 @@ def test_a_visitor_who_comes_before_the_load_after_the_reset_makes_the_day_not_t
     rc, out, _ = decide([OLIVE, WILLOW], run=run)
     assert (rc, out) == (0, {"tested": "false", "board": OLIVE})
 
+
+
+def test_a_deploy_that_begins_before_the_load_after_the_reset_makes_the_day_not_tested(tmp_path):
+    held = f"{daily_full.HELD} a deploy is in progress"
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (daily_full.observed.EXIT_CODE,
+                                                       [("test_bitstream_upload", "skipped", held)])])
+    rc, out, _ = decide([OLIVE, WILLOW], run=run)
+    assert (rc, out, len(calls)) == (0, {"tested": "false", "board": OLIVE}, 2)
+
+
+def test_a_load_after_the_reset_missing_from_its_report_fails_the_day(tmp_path):
+    run, _ = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [])])
+    rc, _, lines = decide([OLIVE], run=run)
+    assert rc == 1
+    assert lines[-2] == f"{OLIVE}: the load after the Reset: exit 0; missing"
+    assert "lacks test_bitstream_upload" in lines[-1]
+
+
+def test_a_load_after_the_reset_that_wrote_no_report_fails_the_day(tmp_path):
+    calls = []
+
+    def run(label, out, tests=daily_full.SUITE):
+        calls.append(tests)
+        if tests == daily_full.SUITE:
+            return 0, junit(tmp_path, "suite", CARD_ABSENT)
+        return 3, tmp_path / "never-written.xml"
+
+    rc, out, lines = decide([OLIVE], run=run)
+    assert (rc, out, calls) == (3, {"tested": "true", "board": OLIVE}, [daily_full.SUITE, daily_full.UPLOAD_TEST])
+    assert "the load after the Reset wrote no report (exit 3)" in lines[-1]
 
 @pytest.mark.parametrize(
     ("rc", "cases"),
@@ -283,6 +310,9 @@ def test_the_reason_read_is_the_one_the_load_check_gives():
 
     assert acorn.identify("")[1].startswith(daily_full.NO_CARD)
     assert daily_full.NO_CARD in NO_CARD
+
+
+# -- the workflow -----------------------------------------------------------------------------------------------------
 
 
 def test_the_workflow_runs_daily_at_the_quiet_hour_with_the_shared_welland_lock():
