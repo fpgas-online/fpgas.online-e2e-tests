@@ -123,6 +123,7 @@ def test_no_change_states_nothing_and_the_runs_changes_are_one_window(monkeypatc
 def test_a_line_with_the_runs_window_adds_nothing_of_its_own(fresh, monkeypatch):
     """The window is in the check's own notes, as the tool says it; only "nothing stated" is added here."""
     monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
+    monkeypatch.setattr(presscheck.time, "monotonic", lambda: 1000.0)  # not this machine's clock
     presscheck.note_own_change(BOARD.hostname, 100.0, 104.0)
     stated = inuse.Verdict(inuse.IDLE, (), AT, ("your upload window at the check: 150-181 s ago (±5 s)",))
     presscheck.check_before_press(Session(stated), "the Reset")
@@ -136,6 +137,7 @@ def test_a_line_with_the_runs_window_adds_nothing_of_its_own(fresh, monkeypatch)
 ])
 def test_a_window_the_tool_would_refuse_fails_before_anything_is_typed(fresh, monkeypatch, start, end, why):
     monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
+    monkeypatch.setattr(presscheck.time, "monotonic", lambda: 1000.0)  # not this machine's clock: CI's is small
     presscheck.note_own_change(BOARD.hostname, start, end)
     session = Session(IDLE)
     with pytest.raises(AssertionError, match=f"could not state the run's own ~/Uploads changes: .*{why}"):
