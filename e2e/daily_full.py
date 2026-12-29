@@ -25,7 +25,11 @@ Reset, so when that is the only thing that kept the day from passing (the load s
 the Reset passed, nothing failed) the load is run once more on the same board, on the card the Reset brought back,
 and its result stands for the load's: "card absent at start: Reset first" is said in the summary, so that issue
 132's count can tell a board a visitor had used from a load that failed. The Reset is not repeated. The in-use
-check is asked again before that load: the Pi has just rebooted, and a visitor may be back.
+check is asked again before that load: the Pi has just rebooted, and a visitor may be back. Just after the Reset the
+board's own state can read in use for a few minutes (the suite's own terminal, until its browser has gone; tmux's
+help window, made by the first login after boot), so that check is repeated every RECHECK_EVERY_S for up to
+RECHECK_FOR_S, and the load runs at the first read of idle. A visitor who logs in in those minutes still stops it:
+nothing is treated as ours. After the bound the day is not tested, said with the last check's deciding kind.
 
 If no board on the list reads idle, the day is not tested: neither a pass nor a failure, and the alarm's 48 hours
 handles a long run of those. The check comes before the suite starts, minutes before the press (issue 146), so the
@@ -41,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -64,6 +69,13 @@ RESET_FIRST = "card absent at start: Reset first"
 BUSY = "in use by a visitor"
 # A skip e2e.hold_plugin made of a failure while the site is held: a deploy began during the run.
 HELD = hold_plugin.PREFIX
+# The re-check before the load after a Reset (issue 146, part 1). 360 s: the first login after boot, which is the
+# Reset test's own, makes tmux's help window, whose utmp entry reads as an ssh terminal for 5 minutes
+# (fpgas.online-mcp issue 36), and `who -u` gives idle times in whole minutes: those 5 minutes and a minute's margin.
+# 30 s: half of who's one-minute granularity; checking more often reads nothing new. Each check is an ssh login with
+# no terminal (e2e.inuse), which makes no utmp entry and no tmux pane, so it cannot keep the board in use itself.
+RECHECK_EVERY_S = 30
+RECHECK_FOR_S = 360
 # The file in a run's output folder where e2e.presslog writes the time of each press.
 PRESSES = "presses.txt"
 EVERY_BOARD_IN_USE = "not tested: every board of the list in use"
@@ -173,13 +185,33 @@ def _slug(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
 
 
+def _recheck(in_use, label: str, lines: list[str], wait, now) -> tuple[inuse.Verdict, int, float]:
+    """The in-use check before the load after the Reset, repeated every RECHECK_EVERY_S until it reads idle or
+    RECHECK_FOR_S have passed since the first: (the last verdict, how many checks, seconds from the first to the last).
+
+    The same check as everywhere else, read by the same rules: no line is treated as ours. Each check is one line of
+    the summary, with its time and what decided it.
+    """
+    started = now()
+    checks = 0
+    while True:
+        verdict = _ask(in_use, label)
+        checks += 1
+        lines.append(f"{label}: in use before the load after the Reset? (check {checks}) {verdict.said()}")
+        waited = now() - started
+        if verdict.idle or waited + RECHECK_EVERY_S > RECHECK_FOR_S:
+            return verdict, checks, waited
+        wait(RECHECK_EVERY_S)
+
+
 def decide(
-    labels: list[str], *, run, in_use, results_of=disruptive_results
+    labels: list[str], *, run, in_use, wait, now, results_of=disruptive_results
 ) -> tuple[int, dict[str, str], list[str]]:
     """Try each board in order: (exit code for the step, outputs for GITHUB_OUTPUT, lines for the summary).
 
     `run` runs the suite on a board and `in_use` asks whether one is in use: both reach the boards, so neither has a
-    default, and only main() passes the real ones (run_board, check_in_use). A call without them is an error, never a
+    default, and only main() passes the real ones (run_board, check_in_use). `wait(seconds)` and `now()` pace the
+    re-check after a Reset (time.sleep and time.monotonic in main()). A call without them is an error, never a
     login (the incident of 29 Dec 2026, tests/unit/conftest.py).
     """
     lines, in_use_boards = [], []
@@ -213,15 +245,15 @@ def decide(
                          "it began and the Reset after it passed, so the load runs now, on the card the Reset brought "
                          "back")
             try:
-                again_verdict = _ask(in_use, label)
+                again_verdict, checks, waited = _recheck(in_use, label, lines, wait, now)
             except board_names.BoardNameError as exc:
                 lines.append(f"{label}: not tested: the Reset ran, and the load after it was not made, as the board "
                              f"could not be placed again: {exc}")
                 return 0, {"tested": "false", "board": label}, lines
-            lines.append(f"{label}: in use before the load after the Reset? {again_verdict.said()}")
             if not again_verdict.idle:
-                lines.append(f"{label}: not tested: the Reset ran, and the load after it was not made, as someone "
-                             f"may be using the board ({'; '.join(again_verdict.why) or again_verdict.state})")
+                lines.append(f"{label}: not tested: the Reset ran, and the load after it was not made, as the board "
+                             f"still read in use after {checks} checks over {waited:.0f} s "
+                             f"(last: {'; '.join(again_verdict.why) or again_verdict.state})")
                 return 0, {"tested": "false", "board": label}, lines
             out = out / "after-reset"
             rc, junit = run(label, out, UPLOAD_TEST)
@@ -268,7 +300,7 @@ def decide(
 
 def main() -> int:
     labels = load_boards()
-    rc, outputs, lines = decide(labels, run=run_board, in_use=check_in_use)
+    rc, outputs, lines = decide(labels, run=run_board, in_use=check_in_use, wait=time.sleep, now=time.monotonic)
     for line in lines:
         print(f"[daily] {line}")
     if path := os.environ.get("GITHUB_OUTPUT"):

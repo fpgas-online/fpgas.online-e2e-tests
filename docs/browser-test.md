@@ -150,8 +150,13 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   before the Reset, so when that skip is all that kept the day from passing, and the Reset passed, the load is run
   once more on the same board, on the card the Reset brought back; the Reset is not repeated. The summary says
   `card absent at start: Reset first`, and the second load's result is the day's (fpgas.online-e2e-tests issue
-  143). The in-use check is asked again before that load. If it then reads in use, the day is not tested, and the
-  summary names what decided it.
+  143). The in-use check is asked again before that load, every 30 s for up to 360 s, and the load runs at the
+  first read of idle (fpgas.online-e2e-tests issue 146). Just after a Reset the board can read in use for a few
+  minutes with nobody on it: the first login after boot, the Reset test's own, makes tmux's help window, which reads
+  as an ssh terminal for 5 minutes (fpgas.online-mcp issue 36). Each check is a login with no terminal, so it cannot
+  keep the board in use itself. A visitor who logs in during those minutes still stops the load, as nothing is
+  taken for ours. If no check reads idle, the day is not tested, and the summary lists every check and the last
+  one's deciding kind.
 - **When.** At 18:17 UTC, 04:47 in Adelaide in summer: a quiet hour at welland, so that a visitor is least likely to
   meet the board gone. Not on the hour, where GitHub drops most slots.
 - **Apart from the scheduled `e2e` run.** It is its own workflow, so its failure never turns an `e2e` run red, and the

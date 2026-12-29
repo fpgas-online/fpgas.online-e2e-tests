@@ -15,9 +15,26 @@ WORKFLOW = ROOT / ".github" / "workflows" / "daily-full.yml"
 IDLE = inuse.Verdict(inuse.IDLE, (), "2026-12-29 12:00:00 UTC")
 
 
-def decide(labels, run, in_use=lambda label: IDLE, **kwargs):
-    """daily_full.decide with a fake in-use check that reads every board idle, unless a test passes its own."""
-    return daily_full.decide(labels, run=run, in_use=in_use, **kwargs)
+class Clock:
+    """A fake clock for the re-check after a Reset: time moves only when the run waits, and each wait is recorded."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.waits = []
+
+    def now(self):
+        return self.t
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.t += seconds
+
+
+def decide(labels, run, in_use=lambda label: IDLE, clock=None, **kwargs):
+    """daily_full.decide with a fake in-use check that reads every board idle, unless a test passes its own, and a
+    fake clock."""
+    clock = clock or Clock()
+    return daily_full.decide(labels, run=run, in_use=in_use, wait=clock.wait, now=clock.now, **kwargs)
 
 
 def test_decide_has_no_default_that_reaches_a_board():
@@ -25,6 +42,10 @@ def test_decide_has_no_default_that_reaches_a_board():
         daily_full.decide(["acorn-olive 0x0054e48664b04854"])
     with pytest.raises(TypeError):
         daily_full.decide(["acorn-olive 0x0054e48664b04854"], run=lambda label, out: (0, None))
+    with pytest.raises(TypeError):
+        daily_full.decide(
+            ["acorn-olive 0x0054e48664b04854"], run=lambda label, out: (0, None), in_use=lambda label: IDLE
+        )
 
 
 # -- the list ---------------------------------------------------------------------------------------------------------
@@ -353,13 +374,16 @@ UNKNOWN = inuse.Verdict(
 
 
 def verdicts(by_label):
-    """A fake check_in_use: each label's verdicts in turn (one per check); records the labels checked."""
+    """A fake check_in_use: each label's verdicts in turn (one per check), the last one repeated; records the labels
+    checked."""
     asked = []
 
     def check(label):
         asked.append(label)
         given = by_label[label]
-        return given.pop(0) if isinstance(given, list) else given
+        if not isinstance(given, list):
+            return given
+        return given.pop(0) if len(given) > 1 else given[0]
 
     return check, asked
 
@@ -394,13 +418,53 @@ def test_an_idle_board_with_its_card_off_the_bus_is_checked_again_before_the_loa
     assert calls == [(OLIVE, daily_full.SUITE), (OLIVE, daily_full.UPLOAD_TEST)]
 
 
+SSH_TERMINAL = inuse.Verdict(inuse.IN_USE, ("ssh terminal, 0 s ago",), "2026-12-29 12:00:03 UTC")
+
+
+def test_after_the_reset_the_load_runs_at_the_first_check_that_reads_idle(tmp_path):
+    """Run 52441363421's case: just after the Reset the board read "ssh terminal, 0 s ago"; then it reads idle."""
+    clock = Clock()
+    check, asked = verdicts({OLIVE: [IDLE, SSH_TERMINAL, SSH_TERMINAL, SSH_TERMINAL, IDLE]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT), (0, [("test_bitstream_upload", "passed", "")])])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check, clock=clock)
+    assert (rc, out) == (0, {"tested": "true", "board": OLIVE})
+    assert calls == [(OLIVE, daily_full.SUITE), (OLIVE, daily_full.UPLOAD_TEST)]
+    assert len(asked) == 5 and clock.waits == [daily_full.RECHECK_EVERY_S] * 3
+    checks = [line for line in lines if "in use before the load after the Reset?" in line]
+    assert [c.split("? ")[1].split(")")[0] for c in checks] == ["(check 1", "(check 2", "(check 3", "(check 4"]
+    assert "ssh terminal, 0 s ago" in checks[0] and checks[3].endswith("idle (checked 2026-12-29 12:00:00 UTC)")
+
+
+def test_after_the_bound_the_day_is_not_tested_with_the_last_deciding_kind(tmp_path):
+    clock = Clock()
+    check, asked = verdicts({OLIVE: [IDLE, SSH_TERMINAL]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE, WILLOW], run=run, in_use=check, clock=clock)
+    assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
+    every, bound = daily_full.RECHECK_EVERY_S, daily_full.RECHECK_FOR_S
+    assert clock.waits == [every] * (bound // every) and len(asked) == 1 + bound // every + 1
+    assert lines[-1].endswith(f"as the board still read in use after {bound // every + 1} checks over {bound} s "
+                              "(last: ssh terminal, 0 s ago)")
+
+
+@pytest.mark.parametrize("kind", [IN_USE, UNKNOWN, SSH_TERMINAL])
+def test_every_kind_of_in_use_is_treated_the_same_after_the_reset(tmp_path, kind):
+    """No line is taken for ours: a tmux client, an unknown and an ssh terminal all hold the load the same way."""
+    clock = Clock()
+    check, asked = verdicts({OLIVE: [IDLE, kind]})
+    run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
+    rc, out, lines = decide([OLIVE], run=run, in_use=check, clock=clock)
+    assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
+    assert len(clock.waits) == daily_full.RECHECK_FOR_S // daily_full.RECHECK_EVERY_S
+    assert lines[-1].endswith(f"(last: {'; '.join(kind.why)})")
+
+
 def test_someone_back_on_the_board_after_the_reset_stops_the_load_and_the_day_is_not_tested(tmp_path):
     check, _ = verdicts({OLIVE: [IDLE, IN_USE]})
     run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
     rc, out, lines = decide([OLIVE, WILLOW], run=run, in_use=check)
     assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
-    assert lines[-1].endswith("the load after it was not made, as someone may be using the board "
-                              "(tmux client, 40 s ago)")
+    assert lines[-1].endswith("(last: tmux client, 40 s ago)")
 
 
 def test_a_board_the_registry_cannot_place_fails_the_day_as_before(tmp_path):
@@ -445,14 +509,14 @@ def test_a_check_that_raises_after_the_reset_is_unknown_and_no_load_is_made(tmp_
 
     def check(label):
         asked.append(label)
-        if len(asked) == 2:
+        if len(asked) >= 2:
             raise OSError("ssh: connection reset")
         return IDLE
 
     run, calls = in_turn(tmp_path, [(0, CARD_ABSENT)])
     rc, out, lines = decide([OLIVE], run=run, in_use=check)
     assert (rc, out, calls) == (0, {"tested": "false", "board": OLIVE}, [(OLIVE, daily_full.SUITE)])
-    assert lines[-1].endswith("(the in-use check failed (OSError))")
+    assert lines[-1].endswith("(last: the in-use check failed (OSError))")
 
 
 def test_the_presses_a_run_noted_are_in_the_summary(tmp_path, monkeypatch):
