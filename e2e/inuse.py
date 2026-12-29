@@ -3,8 +3,9 @@
 One definition, not a second: fpgas.online-mcp's `src/fpgas_online_mcp/data/in_use.sh`, vendored byte for byte as
 `e2e/data/in_use.sh` at SOURCE_COMMIT (scripts/inuse_drift.py fails the docs-drift job when the tool's copy moves),
 read by that tool's own rules (its `inuse.parse_script_output`). The rule, as its skill page
-`skills/fpgas-online/references/in-use.md` says: activity in the last 300 s (a key press in tmux, an ssh terminal in
-use, a change in ~/Uploads), or any command running for another login, means in use. "Unknown" is never idle: a
+`skills/fpgas-online/references/in-use.md` says: activity in the last 300 s (a tmux client active, an ssh terminal
+in use, a change in ~/Uploads), any command running for another login, or a program running in a tmux window, means
+in use. "Unknown" is never idle: a
 check that could not be made, a line that says something could not be read, a failed ssh or no verdict line all count
 as in use.
 
@@ -65,15 +66,30 @@ _ACTIVE_KINDS = (
     re.compile(r"^(?:\d+|some) command\(s\) running for another login$"),
     re.compile(r"^a program running in a tmux window$"),
 )
-# Every line that makes the script's verdict unknown (the tool's _UNKNOWN_MARKERS), and what is said of it. A line's
-# own text is passed on only where it is the script's: the name of a tool it lists, the name of a check it makes.
-_UNKNOWN_KINDS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
+# Every line that makes the script's verdict unknown: the tool's _UNKNOWN_MARKERS, the same patterns, so that a line
+# the tool counts as unknown is never missed here (a stricter pattern would let it read idle).
+_UNKNOWN_MARKERS = (
+    re.compile(r"^missing tool on host: "),
+    re.compile(r"^tmux: unexpected: "),
+    re.compile(r"^could not check: "),
+    re.compile(r"^\s+pts/\S+ \S+ idle >= \? s$"),
+    re.compile(r"^\s+could not find your own login"),
+)
+# What is said of such a line, matched only after the line was found by the markers above. Text of the line is passed
+# on only where the script writes it as a fixed word: the tool it lists, the name of the check before its "(". Any
+# other line the markers found is said by the fallback.
+_UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...] = (
     (re.compile(r"^missing tool on host: ([\w-]+)$"), lambda m: f"the host lacks the tool {m[1]}"),
     (re.compile(r"^tmux: unexpected: "), lambda m: "tmux answered something unexpected"),
-    (re.compile(r"^could not check: ([^(]*)"), lambda m: f"could not check {m[1].strip()}"),
+    (re.compile(r"^could not check: ([\w~/ ]+?) ?(?:\(|$)"), lambda m: f"could not check {m[1]}"),
     (re.compile(r"^\s+pts/\S+ \S+ idle >= \? s$"), lambda m: "an ssh terminal whose idle time could not be read"),
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
+_UNKNOWN_FALLBACK = "a line that made the check unknown"
+
+
+def _unknown_said(line: str) -> str:
+    return next((say(m) for pattern, say in _UNKNOWN_SAID if (m := pattern.match(line))), _UNKNOWN_FALLBACK)
 
 
 @dataclass(frozen=True)
@@ -119,7 +135,7 @@ def parse(text: str) -> tuple[str, tuple[str, ...]]:
     if verdict is None:
         return UNKNOWN, ("the in-use script printed no verdict line",)
     active = [_active_kind(m[1]) for line in lines if (m := _ACTIVE.match(line.strip()))]
-    unknown = [say(m) for line in lines for pattern, say in _UNKNOWN_KINDS if (m := pattern.match(line))]
+    unknown = [_unknown_said(line) for line in lines if any(p.match(line) for p in _UNKNOWN_MARKERS)]
     if verdict[1].startswith("unknown"):
         return UNKNOWN, tuple(unknown) or ("the in-use script could not check everything",)
     if active:

@@ -93,6 +93,29 @@ def test_each_unknown_marker_makes_it_unknown_and_none_of_a_visitors_text_is_pas
     assert "198.51.100.7" not in " ".join(why)
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "missing tool on host: ss (and 198.51.100.7)",
+        "could not check: (198.51.100.7)",
+        "  could not find your own login!",
+    ],
+)
+def test_a_marker_line_in_a_shape_not_known_here_is_still_unknown_and_said_by_the_fallback(line):
+    state, why = inuse.parse(output(line, verdict="idle"))
+    assert state == inuse.UNKNOWN
+    assert "198.51.100.7" not in " ".join(why)
+    assert why[0] in (inuse._UNKNOWN_FALLBACK, "the check could not find its own login")
+
+
+def test_the_markers_are_the_tools():
+    """The same five patterns as fpgas.online-mcp's inuse._UNKNOWN_MARKERS at SOURCE_COMMIT (read at origin/main)."""
+    assert [p.pattern for p in inuse._UNKNOWN_MARKERS] == [
+        r"^missing tool on host: ", r"^tmux: unexpected: ", r"^could not check: ",
+        r"^\s+pts/\S+ \S+ idle >= \? s$", r"^\s+could not find your own login",
+    ]
+
+
 def test_an_unknown_marker_under_an_idle_verdict_is_still_unknown():
     assert inuse.parse(output("  pts/1 198.51.100.7 idle >= ? s", verdict="idle"))[0] == inuse.UNKNOWN
 

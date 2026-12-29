@@ -130,8 +130,9 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
 - **A visitor first.** Before it runs anything on a board, the run asks whether someone is using it, by the same
   definition as the agents' tool (`e2e/inuse.py`, fpgas.online-e2e-tests issue 145). It runs the tool's own script,
   vendored byte for byte as `e2e/data/in_use.sh`, over the visitor's ssh login, as a plain command with no terminal,
-  and judges its output by the tool's rules. A key press in tmux, an ssh terminal in use or a change in `~/Uploads`
-  in the last 300 s, or a command running for another login, means in use. A check that could not be made means
+  and judges its output by the tool's rules. Any of these means in use: a tmux client active in the last 300 s, an
+  ssh terminal used in that time, a change in `~/Uploads` in that time, a command running for another login, or a
+  program running in a tmux window. A check that could not be made means
   unknown, and unknown counts as in use. A board in use is passed over, never Reset, and the summary names it with
   the kind and age of what decided it, nothing of the visitor's. If no board is idle, the day is not tested:
   `not tested: every board of the list in use`. The suite's own check of the terminal still applies after that. A
