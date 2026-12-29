@@ -49,11 +49,11 @@ def test_the_tools_lines_at_the_pin_and_now_are_no_drift(mcp, capsys):
 
 
 def test_a_rule_changed_by_the_tool_now_is_drift_naming_the_line(mcp, capsys):
-    changed = TOOL.replace("int(up[1]) < uploads_ignore_s", "int(up[1]) <= uploads_ignore_s")
+    changed = TOOL.replace("if not lo <= a <= hi]", "if not lo < a < hi]")
     _commit(mcp, inuse.SCRIPT_FILE.read_bytes(), changed, "the tool's rule moved")
     assert inuse_drift.main([str(mcp), "--ref", "HEAD"]) == 1
     out = capsys.readouterr().out
-    assert "(HEAD) lacks 1 line(s)" in out and "int(up[1]) < uploads_ignore_s" in out
+    assert "(HEAD) lacks 1 line(s)" in out and "if not lo <= a <= hi]" in out
     assert "(pinned)" not in out and "no drift" not in out
 
 

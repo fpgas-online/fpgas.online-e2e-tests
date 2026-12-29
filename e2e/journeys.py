@@ -879,6 +879,16 @@ def _uploaded_file_landed(
     evidence.ground_truth("the file on the Pi was written just now, not left over from before", fresh, detail=detail)
 
 
+def _posted(session: BoardSession, page) -> str:
+    """The upload form posted, and the site's answer; the window from just before the POST to that answer noted as the
+    run's own ~/Uploads change (presscheck: the tool's own-window rule). No answer, no note: the change, if any, then
+    counts as someone's at the next check, the safe side."""
+    start = time.monotonic()
+    answer = submit_upload(page)
+    presscheck.note_own_change(session.board.hostname, start, time.monotonic())
+    return answer
+
+
 def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
     """Can a person upload a bitstream through the form and see it running?
 
@@ -908,12 +918,11 @@ def upload_programs_the_board(session: BoardSession, evidence: EvidenceLog) -> N
     before, before_selector = camera.shot_with_selector()
 
     require_may_disrupt(session, "the upload")
-    presscheck.note_upload(session.board.hostname)  # immediately before the run's own upload (presscheck)
     page.set_input_files("#upform input[type=file]", str(bitstream))
     # Read the rendered text, not the HTML source. A site running with DEBUG=True renders a failed upload as Django's
     # technical traceback, whose visible text contains both "handle_uploaded_file" and the request URL with pino= in
     # it. Only an answer that reports the upload and is not an error counts.
-    answer = submit_upload(page)
+    answer = _posted(session, page)
     evidence.claim(
         "the upload form reports success, not an error",
         upload_succeeded(answer),
@@ -962,9 +971,8 @@ def acorn_upload_programs_the_board(
     def upload() -> None:
         # Returns only once the file was shown written just now (the ground truths raise otherwise): the recipe
         # deletes the file only then, so a refused upload never deletes a file of that name that is not ours.
-        presscheck.note_upload(session.board.hostname)  # immediately before the run's own upload (presscheck)
         page.set_input_files("#upform input[type=file]", str(bitstream))
-        answer = submit_upload(page)
+        answer = _posted(session, page)
         evidence.claim(
             "the upload form reports success, not an error",
             upload_succeeded(answer),
@@ -981,5 +989,7 @@ def acorn_upload_programs_the_board(
         upload=upload,
         # Asked before anything is typed (before the identifying lspci), and again immediately before the detach.
         may_disrupt=lambda press: require_may_disrupt(session, press),
+        # The delete of the uploaded file is the run's own ~/Uploads change too (presscheck).
+        note_change=lambda start, end: presscheck.note_own_change(session.board.hostname, start, end),
         wait=lambda seconds: page.wait_for_timeout(seconds * 1000),
     )

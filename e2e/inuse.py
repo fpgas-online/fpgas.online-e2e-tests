@@ -31,6 +31,7 @@ import re
 import secrets
 import string
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -49,7 +50,7 @@ from e2e.sshclient import (
 )
 
 SOURCE_REPO = "fpgas-online/fpgas.online-mcp"
-SOURCE_COMMIT = "28b460a8ae700e8ce9c19a07908d22a1c95fbb54"
+SOURCE_COMMIT = "5692052d5d87f8acf2cb3a4a1c74e32bc6e20047"
 SOURCE_PATH = "src/fpgas_online_mcp/data/in_use.sh"
 SCRIPT_FILE = Path(__file__).with_name("data") / "in_use.sh"
 # The one place the script sets its window: the tool's default, 300 s (its config.DEFAULT_LAST_ACTIVITY_S).
@@ -88,13 +89,18 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
     (re.compile(r"^\s+could not find your own login"), lambda m: "the check could not find its own login"),
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
-# The tool's one rule that its Python adds to the script's output (its parse_script_output): an `active:` ~/Uploads
-# change younger than `uploads_ignore_s` seconds is not activity, and is noted; with nothing else active the board is
-# idle. The tool passes the time since its claim began; the daily run passes the time since it began its own upload
-# (issue 146), so nothing older is ignored. The same pattern, comparison and words as the tool's: TOOL_LINES holds
-# them, and scripts/inuse_drift.py fails when the tool's inuse.py at the pin or on its default branch lacks one.
+# The tool's rule for a caller's own ~/Uploads changes (its parse_script_output and _own_uploads_rule, fpgas.online-mcp
+# issue 58, e2e-tests issue 154): a caller states the window of its own changes (from the start of the first to the end
+# of the last, on its own clock), turned into ages when the script read its clock: lo = (time the script was sent) -
+# end, hi = (time its answer came) - start. A change is the caller's own only when the output has exactly one list of
+# ~/Uploads changes, ages only, its smallest age the newest change's, and EVERY listed age within [lo - 5, hi + 5]; else
+# the ~/Uploads change is activity, with the tool's why. With nothing stated, every change counts. The same patterns,
+# numbers, comparisons and words as the tool's: TOOL_LINES holds them, and scripts/inuse_drift.py fails when the tool's
+# inuse.py at the pin or on its default branch lacks one, so the rule keeps one definition.
 _UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\d+) s ago$")
-_IGNORED_UPLOAD = "ignored the claim holder's own ~/Uploads change, {} s ago"
+_UPLOADS_LIST = re.compile(r"^changes in ~/Uploads under \d+ s \(s ago\): (-?\d+(?: -?\d+)*)$")
+UPLOADS_SLACK_S = 5
+MAX_OWN_WINDOW_S = 120
 # The nonce a caller types on its own terminal's pane (`tmux set-option -p @fo_self <nonce>`) so that the script leaves
 # that terminal out (fpgas.online-mcp issue 52, PR 54): the script's one line `self=''` becomes `self='<nonce>'`, only
 # for a nonce of this form, which the script checks again itself (it cannot make a quote safe).
@@ -121,9 +127,30 @@ TOOL_LINES = (
     "    if active:",
     "    if unknown:",
     '_UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\\d+) s ago$")',
-    "        if up and uploads_ignore_s is not None and int(up[1]) < uploads_ignore_s:",
-    '            notes.append(f"ignored the claim holder\'s own ~/Uploads change, {up[1]} s ago")',
-    '    if script_verdict == "idle" or notes:',
+    '_UPLOADS_LIST = re.compile(r"^changes in ~/Uploads under \\d+ s \\(s ago\\): (-?\\d+(?: -?\\d+)*)$")',
+    "UPLOADS_SLACK_S = 5",
+    "MAX_OWN_WINDOW_S = 120",
+    "        return self.lo_s + (sent - self.at), self.hi_s + (received - self.at)",
+    '            raise ValueError("own_upload: the window\'s ages must be finite numbers")',
+    "    if not 0 <= lo_s <= hi_s:",
+    "    if hi_s - lo_s > MAX_OWN_WINDOW_S:",
+    "    if hi_s > claim_age_s + UPLOADS_SLACK_S:",
+    '    return f"{max(0, int(lo))}-{int(hi + 0.999)} s ago (±{UPLOADS_SLACK_S} s)"',
+    "    found = [m for ln in lines if (m := _UPLOADS_LIST.match(ln.strip()))]",
+    "    if len(found) != 1:",
+    '        return False, "the list of ~/Uploads changes could not be read, so none is taken as yours"',
+    "    ages = [int(a) for a in found[0][1].split()]",
+    "    if min(ages) != newest:",
+    '        return False, "the list of ~/Uploads changes disagrees with the newest change, so none is taken as yours"',
+    "    lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S",
+    "    outside = [a for a in ages if not lo <= a <= hi]",
+    '        return False, f"~/Uploads change(s) {\', \'.join(map(str, outside))} s ago are outside your upload window"',  # noqa: E501 - the tool's line, whole
+    '    return True, f"left out as yours: ~/Uploads change(s) {\', \'.join(map(str, ages))} s ago, inside your upload window"',  # noqa: E501 - the tool's line, whole
+    '        notes.append(f"your upload window at the check: {_window_text(own)}")',
+    "        up = _UPLOADS_ACTIVE.match(m[1])",
+    "        if up and own is not None:",
+    "            mine, why = _own_uploads_rule(lines, int(up[1]), own)",
+    '    if script_verdict == "idle" or left_out:',
     'SCRIPT_SELF = "\\nself=\'\'\\n"  # the one place a caller\'s nonce goes (issue 52), between the quotes',
     'SELF_TOKEN = re.compile(r"[A-Za-z0-9]{16,64}")  # the script checks the same form itself',
 )
@@ -194,55 +221,116 @@ def remote_script(text: str | None = None, nonce: str | None = None) -> str:
     return body
 
 
-def _ignored(kind: str, uploads_ignore_s: float | None) -> str | None:
-    """The tool's note when this `active:` text is an ~/Uploads change younger than `uploads_ignore_s`, else None."""
-    up = _UPLOADS_ACTIVE.match(kind)
-    if up and uploads_ignore_s is not None and int(up[1]) < uploads_ignore_s:
-        return _IGNORED_UPLOAD.format(up[1])
-    return None
+@dataclass(frozen=True)
+class OwnChanges:
+    """The run's own changes to a board's ~/Uploads, as one window on this process's time.monotonic(): `start`, just
+    before the first began (its upload's POST); `end`, once the last was done (the site's answer to the upload, or the
+    delete's prompt back). Made by `own_changes`, which refuses a window the tool would refuse."""
+
+    start: float
+    end: float
+
+    def at_script(self, sent: float, received: float) -> tuple[float, float]:
+        """The window as ages when the script read its clock, somewhere between `sent` and `received`: the tool's
+        OwnUploads.at_script, with the ages taken on this clock."""
+        return sent - self.end, received - self.start
+
+
+def own_changes(start: float, end: float, run_started: float, now: float) -> OwnChanges:
+    """OwnChanges after the tool's bounds (its own_uploads): finite numbers, the end not before the start and not in
+    the future, at most MAX_OWN_WINDOW_S long, and starting after the run began. ValueError otherwise."""
+    for v in (start, end):
+        if isinstance(v, bool) or not isinstance(v, int | float) or v != v or v in (float("inf"), float("-inf")):
+            raise ValueError("the run's own ~/Uploads window must be finite numbers")
+    if not start <= end <= now:
+        raise ValueError("the run's own ~/Uploads window must end after it starts, and not in the future")
+    if end - start > MAX_OWN_WINDOW_S:
+        raise ValueError(f"the run's own ~/Uploads window is {end - start:.1f} s long, longer than the tool's "
+                         f"{MAX_OWN_WINDOW_S} s")
+    if start < run_started:
+        raise ValueError("the run's own ~/Uploads window starts before the run began")
+    return OwnChanges(float(start), float(end))
+
+
+def _window_text(window: tuple[float, float]) -> str:
+    lo, hi = window
+    return f"{max(0, int(lo))}-{int(hi + 0.999)} s ago (±{UPLOADS_SLACK_S} s)"
+
+
+def _own_uploads_rule(lines: list[str], newest: int, window: tuple[float, float]) -> tuple[bool, str]:
+    """The tool's: whether every ~/Uploads change the script lists is inside the window, and what to say."""
+    found = [m for ln in lines if (m := _UPLOADS_LIST.match(ln.strip()))]
+    if len(found) != 1:
+        return False, "the list of ~/Uploads changes could not be read, so none is taken as yours"
+    ages = [int(a) for a in found[0][1].split()]
+    if min(ages) != newest:
+        return False, "the list of ~/Uploads changes disagrees with the newest change, so none is taken as yours"
+    lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S
+    outside = [a for a in ages if not lo <= a <= hi]
+    if outside:
+        return False, f"~/Uploads change(s) {', '.join(map(str, outside))} s ago are outside your upload window"
+    return True, f"left out as yours: ~/Uploads change(s) {', '.join(map(str, ages))} s ago, inside your upload window"
+
+
+def _read(text: str, own: tuple[float, float] | None) -> tuple[list[str], str | None, list[str], list[str], bool]:
+    """(lines, verdict, active, notes, left_out) by the tool's loop over the `active:` lines: an ~/Uploads change is
+    the caller's own only by _own_uploads_rule; else it is activity, with the rule's why beside it."""
+    lines = [line.rstrip("\r") for line in text.splitlines()]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    verdict = _VERDICT.match(lines[-1].strip()) if lines else None
+    active, notes, left_out = [], [], False
+    if own is not None:
+        notes.append(f"your upload window at the check: {_window_text(own)}")
+    for line in lines:
+        m = _ACTIVE.match(line.strip())
+        if not m:
+            continue
+        up = _UPLOADS_ACTIVE.match(m[1])
+        if up and own is not None:
+            mine, why = _own_uploads_rule(lines, int(up[1]), own)
+            if mine:
+                left_out = True
+                notes.append(why)
+            else:
+                active += [_active_kind(m[1]), why]
+        else:
+            active.append(_active_kind(m[1]))
+    return lines, (verdict[1] if verdict else None), active, notes, left_out
 
 
 def _active_kind(line: str) -> str:
     return line if any(p.match(line) for p in _ACTIVE_KINDS) else "an activity line this check does not know"
 
 
-def parse(text: str, uploads_ignore_s: float | None = None) -> tuple[str, tuple[str, ...]]:
+def parse(text: str, own: tuple[float, float] | None = None) -> tuple[str, tuple[str, ...]]:
     """(state, why) from the script's output, by the tool's rules: in use if any `active:` line (but an ~/Uploads
-    change younger than `uploads_ignore_s`, the tool's rule); else unknown if the script said so or a line made it
-    unknown; else idle when the script said idle, or when an upload was ignored, as in the tool."""
-    lines = [line.rstrip("\r") for line in text.splitlines()]
-    while lines and not lines[-1].strip():
-        lines.pop()
-    verdict = _VERDICT.match(lines[-1].strip()) if lines else None
+    change the run stated as its own, `own` = OwnChanges.at_script); else unknown if the script said so or a line made
+    it unknown; else idle when the script said idle, or when the run's own change was left out, as in the tool."""
+    lines, verdict, active, _, left_out = _read(text, own)
     if verdict is None:
         return UNKNOWN, ("the in-use script printed no verdict line",)
-    kinds = [m[1] for line in lines if (m := _ACTIVE.match(line.strip()))]
-    ignored = [k for k in kinds if _ignored(k, uploads_ignore_s)]
-    active = [_active_kind(k) for k in kinds if k not in ignored]
     unknown = [_unknown_said(line) for line in lines if any(p.match(line) for p in _UNKNOWN_MARKERS)]
-    if verdict[1].startswith("unknown"):
+    if verdict.startswith("unknown"):
         return UNKNOWN, tuple(unknown) or ("the in-use script could not check everything",)
     if active:
         return IN_USE, tuple(active)
     if unknown:
         return UNKNOWN, tuple(unknown)
-    if verdict[1] == IDLE or ignored:
+    if verdict == IDLE or left_out:
         return IDLE, ()
     return UNKNOWN, ("the in-use script gave an unreadable verdict",)
 
 
-def notes(text: str, uploads_ignore_s: float | None = None) -> tuple[str, ...]:
+def notes(text: str, own: tuple[float, float] | None = None) -> tuple[str, ...]:
     """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals,
-    whether it left the run's own terminal out (and if not, the script's why, word for word), and an upload ignored.
+    whether it left the run's own terminal out (and if not, the script's why, word for word), and, as the tool says
+    them, the run's stated window and its own ~/Uploads changes left out.
     None when the output has no verdict line, as in the tool: the verdict is then unknown, and only that is said."""
     if parse(text)[1] == ("the in-use script printed no verdict line",):
         return ()
-    found = []
+    found = list(_read(text, own)[3])
     for line in (line.rstrip("\r") for line in text.splitlines()):
-        if m := _ACTIVE.match(line.strip()):
-            if note := _ignored(m[1], uploads_ignore_s):
-                found.append(note)
-            continue
         if line.startswith("left out as yours"):
             found.append(LEFT_OUT_AS_OURS if _YOURS_LEFT_OUT.match(line) else _UNREAD_LEFT_OUT)
             continue
@@ -309,11 +397,12 @@ def check(
     run: Callable[[str, str], str] | None = None,
     clock: Callable[[], str] = now_utc,
     nonce: str | None = None,
-    uploads_ignore_s: float | None = None,
+    own: OwnChanges | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> Verdict:
     """The in-use verdict of the board at `hostname`: read its page, run the script over its ssh, judge the output.
     `nonce`: the one the caller typed on its own terminal's pane, so the script leaves that terminal out.
-    `uploads_ignore_s`: the tool's rule, an ~/Uploads change younger than this is not activity.
+    `own`: the run's own ~/Uploads changes, as one window (the tool's own_upload); nothing else is left out.
 
     Anything that goes wrong is a verdict of unknown, said by kind: never idle.
     """
@@ -324,8 +413,11 @@ def check(
         return Verdict(UNKNOWN, (f"the board page's ssh command could not be read ({type(exc).__name__})",), clock())
     run = run_script if run is None else run
     try:
+        sent = monotonic()
         output = run(command, script)
+        received = monotonic()
     except Exception as exc:  # noqa: BLE001
         return Verdict(UNKNOWN, (f"the in-use script could not be run over ssh ({type(exc).__name__})",), clock())
-    state, why = parse(output, uploads_ignore_s)
-    return Verdict(state, why, clock(), notes(output, uploads_ignore_s))
+    window = own.at_script(sent, received) if own is not None else None
+    state, why = parse(output, window)
+    return Verdict(state, why, clock(), notes(output, window))

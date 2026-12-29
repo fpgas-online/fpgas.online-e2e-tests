@@ -8,10 +8,14 @@ goes on. In use or unknown: it is not made, and InUseBeforePress says why.
 What the run itself does on the board is left out only by what the tool defines, never by a rule of e2e's own:
 - its web terminal, by the tool's nonce: a fresh one is typed on the run's own pane (`tmux set-option -p @fo_self`),
   and the script leaves that client, terminal and pane out only when everything about them agrees (`self=''`);
-- its upload, by the tool's `uploads_ignore_s`: the time is noted immediately before the run uploads its file
-  (`note_upload`), and a later check ignores an ~/Uploads change younger than the time since then. Nothing older is
-  ignored, and a check before any upload of the run's ignores nothing. A visitor's upload in the seconds between the
-  run's upload and the press is not told from the run's: each check's line says how many seconds were ignored.
+- its own changes to ~/Uploads (its upload, and the delete of that file afterwards), by the tool's own-window rule
+  (fpgas.online-mcp issue 58, e2e-tests issue 154): the run notes each change's start and end on its own clock
+  (`note_own_change`: the upload from just before its POST to the site's answer; the delete from just before the `rm`
+  is typed to its prompt back), and states them to the check as one window, from the first start to the last end.
+  The tool then takes the board's ~/Uploads changes as the run's only when every change the script lists is inside
+  that window (5 s either side); any other change, older or younger, by anyone, reads in use. With no change of the
+  run's, nothing is stated, and every change counts. A visitor's change made inside the run's own window, at most
+  120 s by the tool's rule, is not told from the run's; each check's line gives that window, as the tool says it.
 
 Each check is a line of the press log (e2e.presslog), just before its press's own line, so the day's summary says
 what each check read, in the script's own words where it gave them.
@@ -27,7 +31,8 @@ from e2e.picker import named
 # The words the daily run's summary reads a skip for a visitor by (e2e.daily_full.BUSY is the same text).
 BUSY = "in use by a visitor"
 
-_upload_started: dict[str, float] = {}  # hostname -> time.monotonic() just before the run's own upload to it
+_RUN_STARTED = time.monotonic()  # a window stated as the run's own may not start before the run did
+_own: dict[str, tuple[float, float]] = {}  # hostname -> (start, end) on time.monotonic() of the run's own changes
 
 
 class InUseBeforePress(Exception):  # noqa: N818 - named for what it says, as TerminalBusy is
@@ -42,33 +47,38 @@ class InUseBeforePress(Exception):  # noqa: N818 - named for what it says, as Te
         super().__init__(f"{BUSY} before {press}: {verdict.said()}")
 
 
-def note_upload(hostname: str) -> None:
-    """Call immediately before the run uploads its own file to this board."""
-    _upload_started[hostname] = time.monotonic()
+def note_own_change(hostname: str, start: float, end: float) -> None:
+    """The run changed this board's ~/Uploads itself between `start` and `end` (time.monotonic()): its upload, from
+    just before the POST to the site's answer, or its delete. Kept as one window, from the first start to the last."""
+    first, last = _own.get(hostname, (start, end))
+    _own[hostname] = (min(first, start), max(last, end))
 
 
-def uploads_ignore_s(hostname: str) -> float | None:
-    """The tool's `uploads_ignore_s` for a check of this board now: the seconds since the run began its own upload to
-    it, or None (nothing ignored) if it has not uploaded."""
-    started = _upload_started.get(hostname)
-    return None if started is None else time.monotonic() - started
+def own(hostname: str) -> inuse.OwnChanges | None:
+    """The run's own changes to this board's ~/Uploads, to state to a check now, or None if it made none. ValueError
+    for a window the tool would refuse (inuse.own_changes)."""
+    if hostname not in _own:
+        return None
+    start, end = _own[hostname]
+    return inuse.own_changes(start, end, _RUN_STARTED, time.monotonic())
 
 
-def ignoring(ignore: float | None) -> str:
-    """What a check's line says of the upload window it passed: its length is the gap in which a visitor's upload is
-    not told from the run's."""
-    if ignore is None:
-        return "~/Uploads: nothing ignored, the run had not uploaded"
-    return f"~/Uploads: a change younger than {ignore:.1f} s ignored, the time since the run began its upload"
+NOTHING_STATED = "~/Uploads: no change of the run's to state, so every change counts"
 
 
 def check_before_press(session, press: str) -> inuse.Verdict:
     """Ask, just now, whether this board is in use, leaving the run's own terminal and upload out; return the verdict
-    if idle, else raise InUseBeforePress. `session.inuse_check(nonce, uploads_ignore_s)` is the check (the conftest
-    attaches it); `press` names the press, as "the Reset".
+    if idle, else raise InUseBeforePress. `session.inuse_check(nonce, own)` is the check (the conftest attaches it);
+    `own` is the run's own ~/Uploads window (`own`), or None; `press` names the press, as "the Reset".
 
-    Raises AssertionError (a failure of the run's own, not a visitor) if the nonce could not be set on its own pane.
+    Raises AssertionError (a failure of the run's own, not a visitor), before anything is typed, if the run's own
+    window is one the tool would refuse, and, before the check, if the nonce could not be set on its own pane.
     """
+    try:
+        stated = own(session.board.hostname)
+    except ValueError as exc:  # the run's own window is one the tool would refuse: its fault, not a visitor
+        raise AssertionError(f"the in-use check before {press} could not state the run's own ~/Uploads changes: {exc}; "
+                             "so nothing was pressed") from exc
     nonce = inuse.new_nonce()
     session.terminal.run(f"tmux set-option -p @fo_self {nonce}")
     status, detail = session.terminal.exit_status()
@@ -77,9 +87,9 @@ def check_before_press(session, press: str) -> inuse.Verdict:
             f"the in-use check before {press} could not mark the run's own terminal: `tmux set-option` gave exit "
             f"status {status} ({detail}), so nothing was pressed"
         )
-    ignore = uploads_ignore_s(session.board.hostname)
-    verdict = session.inuse_check(nonce, ignore)
-    presslog.record(f"{named(session.board)}: before {press}: in use? {verdict.said()} [{ignoring(ignore)}]")
+    verdict = session.inuse_check(nonce, stated)
+    said = verdict.said() + ("" if stated is not None else f" [{NOTHING_STATED}]")
+    presslog.record(f"{named(session.board)}: before {press}: in use? {said}")
     if not verdict.idle:
         raise InUseBeforePress(press, verdict)
     return verdict
