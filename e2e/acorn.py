@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+import time
 from collections.abc import Callable
 
 from e2e import loader, ocr, presslog
@@ -304,6 +305,7 @@ def load_through_the_terminal(
     *,
     upload: Callable[[], None],
     may_disrupt: Callable[[str], None],
+    note_change: Callable[[float, float], None],
     wait: Callable[[float], None],
 ) -> None:
     """Load the file `name`, uploaded by `upload`, onto the board's Acorn: load.md's steps, with gates.
@@ -322,7 +324,8 @@ def load_through_the_terminal(
       7. the wait (`sleep 1`), the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times; then
          the pins' exit status is judged.
     A failure at any step raises (through `evidence`) and nothing later is typed but the cleanup: the uploaded file is
-    deleted by its exact path whatever happened, once `upload()` has shown that this run wrote it. `wait(seconds)`
+    deleted by its exact path whatever happened, once `upload()` has shown that this run wrote it, and a delete that
+    held is told to `note_change(start, end)`, the run's own ~/Uploads change (e2e.presscheck). `wait(seconds)`
     waits between listings.
     """
     cleanup = cleanup_command(name)  # validated before anything is typed
@@ -342,7 +345,10 @@ def load_through_the_terminal(
         finished = True
     finally:
         if ours:
+            started = time.monotonic()
             deleted, why = _delete(terminal, cleanup)
+            if deleted:  # the run's own ~/Uploads change: from just before the `rm` to its prompt back (presscheck)
+                note_change(started, time.monotonic())
         else:
             deleted, why = (
                 False,

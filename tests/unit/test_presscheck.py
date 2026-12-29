@@ -30,14 +30,14 @@ class Session:
         self.board, self.terminal = BOARD, Terminal(self.log, status)
         self.verdict = verdict
 
-    def inuse_check(self, nonce, ignore):
-        self.log.append(("checked", nonce, ignore))
+    def inuse_check(self, nonce, own):
+        self.log.append(("checked", nonce, own))
         return self.verdict
 
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch, tmp_path):
-    monkeypatch.setattr(presscheck, "_upload_started", {})
+    monkeypatch.setattr(presscheck, "_own", {})
     log = tmp_path / "presses.txt"
     monkeypatch.setenv(presslog.ENV, str(log))
     return log
@@ -64,9 +64,7 @@ def test_idle_presses_after_typing_a_fresh_nonce_and_checking_with_it(fresh):
     assert [k for k, *_ in session.log] == ["typed", "typed", "checked"]
     (line,) = fresh.read_text().splitlines()
     assert line.startswith(presslog.CHECK)
-    assert line.endswith(
-        f": before the Reset: in use? {IDLE.said()} [~/Uploads: nothing ignored, the run had not uploaded]"
-    )
+    assert line.endswith(f": before the Reset: in use? {IDLE.said()} [{presscheck.NOTHING_STATED}]")
 
 
 def test_each_check_types_a_new_nonce():
@@ -109,31 +107,40 @@ def test_the_refusal_is_neither_an_assertion_nor_a_busy_terminal():
     assert not issubclass(presscheck.InUseBeforePress, (AssertionError, TerminalBusy))
 
 
-def test_no_upload_ignores_nothing_and_an_upload_ignores_only_since_it_began(monkeypatch):
-    clock = iter([100.0, 112.5, 130.0])
-    monkeypatch.setattr(presscheck.time, "monotonic", lambda: next(clock))
-    assert presscheck.uploads_ignore_s(BOARD.hostname) is None
-    presscheck.note_upload(BOARD.hostname)  # at 100.0
-    assert presscheck.uploads_ignore_s(BOARD.hostname) == 12.5
-    assert presscheck.uploads_ignore_s("pi-sw2-p31") is None  # per board
+def test_no_change_states_nothing_and_the_runs_changes_are_one_window(monkeypatch):
+    monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
+    monkeypatch.setattr(presscheck.time, "monotonic", lambda: 400.0)
+    assert presscheck.own(BOARD.hostname) is None
+    presscheck.note_own_change(BOARD.hostname, 100.0, 104.5)  # the upload: just before the POST to the answer
+    presscheck.note_own_change(BOARD.hostname, 130.0, 131.0)  # the delete: just before the rm to its prompt back
+    assert presscheck.own(BOARD.hostname) == inuse.OwnChanges(100.0, 131.0)
+    assert presscheck.own("pi-sw2-p31") is None  # per board
     session = Session(IDLE)
-    presscheck.check_before_press(session, "the Reset")  # at 130.0
-    assert session.log[-1][2] == 30.0
+    presscheck.check_before_press(session, "the Reset")
+    assert session.log[-1][2] == inuse.OwnChanges(100.0, 131.0)  # stated to the check
 
 
-def test_the_line_says_the_upload_window_it_passed(fresh, monkeypatch):
-    """Its length is the gap in which a visitor's upload is not told from the run's: said for every check."""
-    clock = iter([100.0, 312.94])
-    monkeypatch.setattr(presscheck.time, "monotonic", lambda: next(clock))
-    presscheck.note_upload(BOARD.hostname)
-    presscheck.check_before_press(Session(IDLE), "the Reset")
+def test_a_line_with_the_runs_window_adds_nothing_of_its_own(fresh, monkeypatch):
+    """The window is in the check's own notes, as the tool says it; only "nothing stated" is added here."""
+    monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
+    presscheck.note_own_change(BOARD.hostname, 100.0, 104.0)
+    stated = inuse.Verdict(inuse.IDLE, (), AT, ("your upload window at the check: 150-181 s ago (±5 s)",))
+    presscheck.check_before_press(Session(stated), "the Reset")
     (line,) = fresh.read_text().splitlines()
-    assert line.endswith(
-        " [~/Uploads: a change younger than 212.9 s ignored, the time since the run began its upload]"
-    )
-    assert presscheck.ignoring(212.99) == (
-        "~/Uploads: a change younger than 213.0 s ignored, the time since the run began its upload"
-    )
+    assert line.endswith(f": before the Reset: in use? {stated.said()}")
+
+
+@pytest.mark.parametrize(("start", "end", "why"), [
+    (100.0, 230.0, "longer than the tool's 120 s"),
+    (10.0, 20.0, "before the run began"),
+])
+def test_a_window_the_tool_would_refuse_fails_before_anything_is_typed(fresh, monkeypatch, start, end, why):
+    monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
+    presscheck.note_own_change(BOARD.hostname, start, end)
+    session = Session(IDLE)
+    with pytest.raises(AssertionError, match=f"could not state the run's own ~/Uploads changes: .*{why}"):
+        presscheck.check_before_press(session, "the Reset")
+    assert session.log == [] and not fresh.exists()
 
 
 def test_the_busy_words_are_the_daily_runs():

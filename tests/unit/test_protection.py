@@ -483,7 +483,7 @@ def test_disruptive(board_page, monkeypatch):
     assert session.inuse_check("N" * 16, 12.5) == "verdict"  # the fixture attached the in-use check too
     ((args, kwargs),) = asked
     assert args[:2] == ("https://welland.fpgas.online", session.board.hostname)
-    assert kwargs == {"nonce": "N" * 16, "uploads_ignore_s": 12.5}
+    assert kwargs == {"nonce": "N" * 16, "own": 12.5}
     monkeypatch.setattr(journeys.presscheck, "check_before_press", lambda session, press: None)
     journeys.require_may_disrupt(session, "the Reset")  # the fixture attached the identity check to the session
 """

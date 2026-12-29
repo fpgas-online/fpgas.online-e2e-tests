@@ -84,7 +84,7 @@ def press_check(monkeypatch):
     these tests are about the journeys' own steps, and where each asks."""
     monkeypatch.setattr(presscheck, "check_before_press",
                         lambda session, press: session.terminal.log.append(("in-use check", press)))
-    monkeypatch.setattr(presscheck, "_upload_started", {})
+    monkeypatch.setattr(presscheck, "_own", {})
 
 
 def _landed(remote, size):
@@ -138,7 +138,8 @@ def test_an_acorn_cle_215p_goes_through_its_recipe_with_the_release_fixture(acor
     assert [log[i][1] for i in checks] == ["the load", "the detach"]
     assert checks[0] < log.index(acorn.IDENTIFY)  # asked before anything is typed
     assert checks[1] == log.index(acorn.DETACH) - 1  # immediately before the detach: nothing typed between
-    assert presscheck.uploads_ignore_s(ACORN.hostname) is not None  # the upload's time was noted
+    start, end = presscheck._own[ACORN.hostname]  # the upload and the delete, noted as one window
+    assert start <= end
     assert log.index(f"stat -c %s {ACORN_REMOTE}") < log.index(acorn.DETACH)
     assert f"ls -l {ACORN_REMOTE}" not in log  # its one line would be cut as the echo of this long path
     assert log.index(acorn.LIST) < log.index(LOADER) < log.index(acorn.RESCAN)
@@ -180,13 +181,33 @@ def test_only_a_cle_215p_label_has_an_acorn_fixture():
 
 
 @pytest.mark.parametrize("name", ["upload_programs_the_board", "acorn_upload_programs_the_board"])
-def test_the_uploads_time_is_noted_immediately_before_the_run_uploads(name):
-    """The tool's upload rule then ignores only what is younger than the run's own upload (e2e.presscheck)."""
+def test_each_upload_posts_through_the_one_place_that_notes_its_window(name):
+    """The POST's window is the run's own ~/Uploads change (e2e.presscheck): every upload site goes through _posted."""
     import inspect
 
-    lines = [line.strip() for line in inspect.getsource(getattr(journeys, name)).splitlines()]
-    at = lines.index('page.set_input_files("#upform input[type=file]", str(bitstream))')
-    assert lines[at - 1].startswith("presscheck.note_upload(session.board.hostname)")
+    source = inspect.getsource(getattr(journeys, name))
+    assert "_posted(session, page)" in source and "submit_upload(" not in source
+
+
+def test_posted_notes_the_window_from_just_before_the_post_to_the_answer(monkeypatch):
+    ticks, order = iter([10.0, 14.0]), []
+    monkeypatch.setattr(journeys.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(journeys, "submit_upload", lambda page: order.append("posted") or "Uploaded")
+    monkeypatch.setattr(presscheck, "note_own_change", lambda host, start, end: order.append((host, start, end)))
+    session = Session(ACORN, Terminal([]), Page([]))
+    assert journeys._posted(session, session.page) == "Uploaded"
+    assert order == ["posted", (ACORN.hostname, 10.0, 14.0)]
+
+
+def test_no_answer_notes_no_window(monkeypatch):
+    def fails(page):
+        raise TimeoutError("no answer")
+
+    monkeypatch.setattr(journeys, "submit_upload", fails)
+    session = Session(ACORN, Terminal([]), Page([]))
+    with pytest.raises(TimeoutError):
+        journeys._posted(session, session.page)
+    assert presscheck._own == {}
 
 
 @pytest.mark.parametrize("path", ["tests/shared/test_power_cycle.py", "tests/shared/test_bitstream_upload.py"])

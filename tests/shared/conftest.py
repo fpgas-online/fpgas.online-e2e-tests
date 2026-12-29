@@ -102,9 +102,9 @@ def board_page(
             if disruptive_test:
                 session.refusal_check = lambda board=board: disruption_guard.refusal(board)
                 # The in-use check before each press (e2e.presscheck, issue 146), by the same definition as the run's
-                # first check: the board page's ssh command, the tool's script, the nonce and the upload rule.
-                session.inuse_check = lambda nonce, ignore, board=board: inuse.check(
-                    site.base_url, board.hostname, protection.http_get, nonce=nonce, uploads_ignore_s=ignore
+                # first check: the board page's ssh command, the tool's script, the nonce and the run's own window.
+                session.inuse_check = lambda nonce, own, board=board: inuse.check(
+                    site.base_url, board.hostname, protection.http_get, nonce=nonce, own=own
                 )
             opened.append(session)
             # In the junit report, so a failure's summary names its board even when its message does not (#40).

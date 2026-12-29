@@ -107,7 +107,7 @@ class FakeTerminal:
 class Recorder:
     def __init__(self, refuse_on=(), refusal=None):
         self.refusal = refusal
-        self.uploads, self.asked, self.waits, self.presses = 0, 0, [], []
+        self.uploads, self.asked, self.waits, self.presses, self.changes = 0, 0, [], [], []
         self.refuse_on = set(refuse_on)
 
     def upload(self):
@@ -122,12 +122,16 @@ class Recorder:
     def wait(self, seconds):
         self.waits.append(seconds)
 
+    def note_change(self, start, end):
+        self.changes.append((start, end))
+
 
 def drive(terminal, recorder=None):
     recorder = recorder or Recorder()
     evidence = EvidenceLog()
     acorn.load_through_the_terminal(
-        terminal, evidence, NAME, upload=recorder.upload, may_disrupt=recorder.may_disrupt, wait=recorder.wait
+        terminal, evidence, NAME, upload=recorder.upload, may_disrupt=recorder.may_disrupt, wait=recorder.wait,
+        note_change=recorder.note_change
     )
     return evidence, recorder
 
@@ -137,7 +141,8 @@ def drive_failing(terminal, recorder=None, error=AssertionError):
     evidence = EvidenceLog()
     with pytest.raises(error) as raised:
         acorn.load_through_the_terminal(
-            terminal, evidence, NAME, upload=recorder.upload, may_disrupt=recorder.may_disrupt, wait=recorder.wait
+            terminal, evidence, NAME, upload=recorder.upload, may_disrupt=recorder.may_disrupt, wait=recorder.wait,
+        note_change=recorder.note_change
         )
     return evidence, recorder, str(raised.value)
 
@@ -311,3 +316,19 @@ def test_a_board_in_use_just_before_the_detach_detaches_nothing_and_cleans_up():
     assert acorn.DETACH not in terminal.typed and LOADER not in terminal.typed
     assert terminal.typed[-2:] == [CLEANUP, ECHO]
     assert said == str(refusal) and evidence.failures == []
+    ((start, end),) = recorder.changes  # the delete, the run's own ~/Uploads change, stated to the Reset's check
+    assert start <= end
+
+
+def test_a_delete_that_held_is_noted_as_the_runs_own_change_and_one_that_failed_is_not():
+    """The delete changes ~/Uploads (the directory's time): the Reset's check must know it is the run's (issue 154)."""
+    _, recorder = drive(FakeTerminal())  # a load that went through every step, and its cleanup
+    assert len(recorder.changes) == 1 and recorder.changes[0][0] <= recorder.changes[0][1]
+    failed = FakeTerminal(statuses={CLEANUP: 1})
+    _, recorder, _ = drive_failing(failed, Recorder(refuse_on={2}), error=DisruptionRefused)
+    assert failed.typed[-2:] == [CLEANUP, ECHO] and recorder.changes == []
+
+
+def test_a_refusal_before_anything_is_typed_notes_no_change():
+    _, recorder, _ = drive_failing(FakeTerminal(), Recorder(refuse_on={1}), error=DisruptionRefused)
+    assert recorder.changes == []
