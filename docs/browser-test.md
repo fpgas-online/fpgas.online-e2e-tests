@@ -293,6 +293,8 @@ That is the threshold of the three 24-hour alarms in the table above. Of the gap
   the packages to install.
 - To see what the alarm would do without changing any issue, with `gh` logged in:
   `GITHUB_REPOSITORY=fpgas-online/fpgas.online-e2e-tests uv run python -m e2e.run_alarm --dry-run`.
+  Its report, in the log and the step summary, ends with the requests it made to GitHub's API: `GitHub API requests
+  this run: N (R reads, W writes; each page of a list counted)` (fpgas.online-e2e-tests issue 161).
 
 Run the suite only by hand against a site you may test: it uses the live boards that visitors share.
 
