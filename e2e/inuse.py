@@ -90,13 +90,14 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
 # The tool's rule for a caller's own ~/Uploads changes (its parse_script_output and _own_uploads_rule, fpgas.online-mcp
-# issue 58, e2e-tests issue 154): a caller states the window of its own changes (from the start of the first to the end
-# of the last, on its own clock), turned into ages when the script read its clock: lo = (time the script was sent) -
-# end, hi = (time its answer came) - start. A change is the caller's own only when the output has exactly one list of
-# ~/Uploads changes, ages only, its smallest age the newest change's, and EVERY listed age within [lo - 5, hi + 5]; else
-# the ~/Uploads change is activity, with the tool's why. With nothing stated, every change counts. The same patterns,
-# numbers, comparisons and words as the tool's: TOOL_LINES holds them, and scripts/inuse_drift.py fails when the tool's
-# inuse.py at the pin or on its default branch lacks one, so the rule keeps one definition.
+# issues 58 and 61, e2e-tests issue 154): a caller states one window per change of its own (from the change's start to
+# its end, on its own clock; at most 4, oldest first, together at most 120 s), each turned into ages when the script
+# read its clock: lo = (time the script was sent) - end, hi = (time its answer came) - start. A change is the caller's
+# own only when the output has exactly one list of ~/Uploads changes, ages only, its smallest age the newest change's,
+# and EVERY listed age within [lo - 5, hi + 5] of one of the windows; else the ~/Uploads change is activity, with the
+# tool's why. With nothing stated, every change counts. The same patterns, numbers, comparisons and words as the
+# tool's: TOOL_LINES holds them, and scripts/inuse_drift.py fails when the tool's inuse.py at the pin or on its default
+# branch lacks one, so the rule keeps one definition.
 _UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\d+) s ago$")
 _UPLOADS_LIST = re.compile(r"^changes in ~/Uploads under \d+ s \(s ago\): (-?\d+(?: -?\d+)*)$")
 UPLOADS_SLACK_S = 5
