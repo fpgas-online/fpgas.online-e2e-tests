@@ -65,7 +65,7 @@ def _refuse(exc):
 
 @contextlib.contextmanager
 def no_skip():
-    """A skip out of the code under test fails the test: inside pytest.raises it would escape and skip it (issue 160)."""
+    """A skip out of the code under test fails the test; inside pytest.raises it would skip it (issue 160)."""
     try:
         yield
     except pytest.skip.Exception as exc:
