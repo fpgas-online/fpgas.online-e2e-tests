@@ -243,6 +243,7 @@ def fake_gh(monkeypatch):
     calls = []
     issues = [
         {"number": 1, "title": "welland: the browser test failed", "state": "open", "body": MARK.format(key="1")},
+        {"number": 20, "title": "welland: the browser test failed", "state": "closed", "body": ""},  # newer, closed
         {"number": 2, "title": "a pull request", "state": "open", "pull_request": {}},
         {"number": 3, "title": "Old: welland: the browser test failed (before #33)", "state": "open", "body": ""},
         {"number": 4, "title": "ps1: the browser test failed", "state": "closed", "body": ""},
@@ -266,12 +267,12 @@ def fake_gh(monkeypatch):
 
 
 def test_the_issue_is_found_by_exact_title_open_first_else_the_newest_closed(fake_gh):
-    gh = run_alarm.GitHub("o/r")
-    assert gh.issue("welland: the browser test failed")["number"] == 1
-    assert gh.issue("a pull request") is None
-    assert gh.issue("ps1: the browser test failed")["number"] == 9
-    assert gh.issue("the browser test failed") is None
-    assert fake_gh[0][0] == ("--paginate", "repos/o/r/issues?state=all&per_page=100")
+    issues = run_alarm.GitHub("o/r").issues()
+    assert run_alarm.find_issue(issues, "welland: the browser test failed")["number"] == 1
+    assert run_alarm.find_issue(issues, "a pull request") is None
+    assert run_alarm.find_issue(issues, "ps1: the browser test failed")["number"] == 9
+    assert run_alarm.find_issue(issues, "the browser test failed") is None
+    assert [a for a, _ in fake_gh] == [("--paginate", "repos/o/r/issues?state=all&per_page=100")]
 
 
 def test_apply_creates_comments_and_closes(fake_gh):
@@ -288,9 +289,8 @@ def test_apply_creates_comments_and_closes(fake_gh):
 
 def test_two_open_issues_with_one_title_fail_loud(fake_gh, monkeypatch):
     twins = [{"number": n, "title": "t", "state": "open", "body": ""} for n in (1, 2)]
-    monkeypatch.setattr(run_alarm, "_gh", lambda *a, payload=None: twins)
     with pytest.raises(SystemExit, match="2 open issues"):
-        run_alarm.GitHub("o/r").issue("t")
+        run_alarm.find_issue(twins, "t")
 
 
 # --- the workflow ---
@@ -373,6 +373,7 @@ def _fake_api(monkeypatch, writes, queries=None):
             return {"jobs": by_id[int(path.split("/runs/")[1].split("/")[0])]["jobs"]}
         if path.endswith("/comments?per_page=100"):
             return []
+        queries.append(path)
         return []  # no open issues
 
     monkeypatch.setattr(run_alarm, "_gh", gh)
@@ -390,11 +391,67 @@ def test_a_dry_run_writes_nothing(monkeypatch, capsys):
     assert "ps1: the browser test failed: FIRING; would: create (issue none)" in capsys.readouterr().out
 
 
+def test_the_issue_list_is_read_once_a_run_for_all_seven_alarms(monkeypatch, capsys):
+    """Issue 150: it was read once for each alarm, 14 of the run's 24 requests."""
+    writes, queries = [], []
+    _fake_api(monkeypatch, writes, queries)
+    run_alarm.main(["--dry-run"])
+    report = [line for line in capsys.readouterr().out.splitlines() if line.startswith("- ")]
+    assert len(report) == 7 and queries.count("repos/o/r/issues?state=all&per_page=100") == 1
+
+
+def test_the_titles_a_run_keeps_are_alarm_titles_and_all_differ(monkeypatch, capsys):
+    """Taken from main()'s own report: the one issue list a run reads is right only while no two titles match."""
+    _fake_api(monkeypatch, [])
+    run_alarm.main(["--dry-run"])
+    kept = [line[2:].rsplit(": ", 2)[0] for line in capsys.readouterr().out.splitlines() if line.startswith("- ")]
+    assert kept == run_alarm.alarm_titles() and len(set(kept)) == len(kept) == 7
+
+
+def test_two_alarms_with_one_title_stop_the_run_before_any_read_or_write(monkeypatch):
+    calls = []
+    monkeypatch.setattr(run_alarm, "_gh", lambda *a, payload=None: calls.append(a))
+    monkeypatch.setattr(run_alarm, "untested_title", run_alarm.site_title)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    with pytest.raises(SystemExit, match="alarms share a title.*welland: the browser test failed"):
+        run_alarm.main(["--dry-run"])
+    assert calls == []
+
+
+def test_an_e2e_alarm_built_with_another_alarms_title_stops_the_run_before_any_write(monkeypatch):
+    """alarm_titles() is only a promise: the alarms actually built are checked too, before the first write."""
+    writes = []
+    _fake_api(monkeypatch, writes)
+    monkeypatch.setattr(run_alarm, "stale_alarm", lambda newest, now: run_alarm.Alarm(
+        run_alarm.site_title("ps1"), True, "k", "body", ""))
+    with pytest.raises(SystemExit, match="alarms share a title.*ps1: the browser test failed"):
+        run_alarm.main([])
+    assert writes == []
+
+
+def test_a_daily_alarm_built_with_another_alarms_title_writes_no_daily_alarm_and_fails_loud(monkeypatch, capsys):
+    writes = []
+    _fake_api(monkeypatch, writes)
+    monkeypatch.setattr(run_alarm, "daily_failed_alarm", lambda runs, jobs_of: run_alarm.Alarm(
+        STALE_TITLE, True, "k", "body", ""))
+    assert run_alarm.main([]) == 1
+    out = capsys.readouterr().out
+    assert "the daily full run's alarms could not be kept: alarms share a title" in out
+    assert [p["title"] for _, p in writes] == ["ps1: the browser test failed"]  # e2e.yml's alarms only, as issue 96
+
+
+def test_an_alarm_whose_title_is_not_in_alarm_titles_is_refused():
+    alarm = run_alarm.Alarm("an alarm nobody listed", True, "k", "body", "")
+    with pytest.raises(SystemExit, match="not in alarm_titles"):
+        run_alarm._keep(None, alarm, [], dry_run=True)
+
+
 def test_only_runs_of_main_are_read(monkeypatch):
     writes, queries = [], []
     _fake_api(monkeypatch, writes, queries)
     run_alarm.main(["--dry-run"])
-    assert queries and all("branch=main" in q for q in queries)
+    runs = [q for q in queries if "/actions/workflows/" in q]
+    assert runs and all("branch=main" in q for q in runs)
 
 
 def test_a_real_run_opens_only_the_ps1_issue(monkeypatch):
