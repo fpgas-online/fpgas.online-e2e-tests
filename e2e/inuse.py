@@ -50,7 +50,7 @@ from e2e.sshclient import (
 )
 
 SOURCE_REPO = "fpgas-online/fpgas.online-mcp"
-SOURCE_COMMIT = "5692052d5d87f8acf2cb3a4a1c74e32bc6e20047"
+SOURCE_COMMIT = "05392fff8ef4acc2153a66c4b6a49e7d1b95dee3"
 SOURCE_PATH = "src/fpgas_online_mcp/data/in_use.sh"
 SCRIPT_FILE = Path(__file__).with_name("data") / "in_use.sh"
 # The one place the script sets its window: the tool's default, 300 s (its config.DEFAULT_LAST_ACTIVITY_S).
@@ -90,17 +90,19 @@ _UNKNOWN_SAID: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str]], ...
 )
 _UNKNOWN_FALLBACK = "a line that made the check unknown"
 # The tool's rule for a caller's own ~/Uploads changes (its parse_script_output and _own_uploads_rule, fpgas.online-mcp
-# issue 58, e2e-tests issue 154): a caller states the window of its own changes (from the start of the first to the end
-# of the last, on its own clock), turned into ages when the script read its clock: lo = (time the script was sent) -
-# end, hi = (time its answer came) - start. A change is the caller's own only when the output has exactly one list of
-# ~/Uploads changes, ages only, its smallest age the newest change's, and EVERY listed age within [lo - 5, hi + 5]; else
-# the ~/Uploads change is activity, with the tool's why. With nothing stated, every change counts. The same patterns,
-# numbers, comparisons and words as the tool's: TOOL_LINES holds them, and scripts/inuse_drift.py fails when the tool's
-# inuse.py at the pin or on its default branch lacks one, so the rule keeps one definition.
+# issues 58 and 61, e2e-tests issue 154): a caller states one window per change of its own (from the change's start to
+# its end, on its own clock; at most 4, oldest first, together at most 120 s), each turned into ages when the script
+# read its clock: lo = (time the script was sent) - end, hi = (time its answer came) - start. A change is the caller's
+# own only when the output has exactly one list of ~/Uploads changes, ages only, its smallest age the newest change's,
+# and EVERY listed age within [lo - 5, hi + 5] of one of the windows; else the ~/Uploads change is activity, with the
+# tool's why. With nothing stated, every change counts. The same patterns, numbers, comparisons and words as the
+# tool's: TOOL_LINES holds them, and scripts/inuse_drift.py fails when the tool's inuse.py at the pin or on its default
+# branch lacks one, so the rule keeps one definition.
 _UPLOADS_ACTIVE = re.compile(r"^~/Uploads change, (\d+) s ago$")
 _UPLOADS_LIST = re.compile(r"^changes in ~/Uploads under \d+ s \(s ago\): (-?\d+(?: -?\d+)*)$")
 UPLOADS_SLACK_S = 5
 MAX_OWN_WINDOW_S = 120
+MAX_OWN_WINDOWS = 4
 # The nonce a caller types on its own terminal's pane (`tmux set-option -p @fo_self <nonce>`) so that the script leaves
 # that terminal out (fpgas.online-mcp issue 52, PR 54): the script's one line `self=''` becomes `self='<nonce>'`, only
 # for a nonce of this form, which the script checks again itself (it cannot make a quote safe).
@@ -130,7 +132,15 @@ TOOL_LINES = (
     '_UPLOADS_LIST = re.compile(r"^changes in ~/Uploads under \\d+ s \\(s ago\\): (-?\\d+(?: -?\\d+)*)$")',
     "UPLOADS_SLACK_S = 5",
     "MAX_OWN_WINDOW_S = 120",
-    "        return self.lo_s + (sent - self.at), self.hi_s + (received - self.at)",
+    "MAX_OWN_WINDOWS = 4",
+    "        return tuple((lo + (sent - self.at), hi + (received - self.at)) for lo, hi in self.windows)",
+    "    for (older_lo, _), (_, newer_hi) in zip(out, out[1:], strict=False):",
+    "        if newer_hi > older_lo:",
+    "    cover = sum(hi - lo for lo, hi in out) + 2 * UPLOADS_SLACK_S * (len(out) - 1)",
+    "    if len(out) > 1 and cover > MAX_OWN_WINDOW_S:",
+    "    if len(windows) == 1:",
+    "        return _window_text(windows[0])",
+    '    return "; ".join(f"{i}: {_window_text(w)}" for i, w in enumerate(windows, 1))',
     '            raise ValueError("own_upload: the window\'s ages must be finite numbers")',
     "    if not 0 <= lo_s <= hi_s:",
     "    if hi_s - lo_s > MAX_OWN_WINDOW_S:",
@@ -142,11 +152,23 @@ TOOL_LINES = (
     "    ages = [int(a) for a in found[0][1].split()]",
     "    if min(ages) != newest:",
     '        return False, "the list of ~/Uploads changes disagrees with the newest change, so none is taken as yours"',
-    "    lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S",
-    "    outside = [a for a in ages if not lo <= a <= hi]",
+    "    inside = {a: _which_window(a, windows) for a in ages}",
+    "    outside = [a for a in ages if inside[a] is None]",
+    "    if len(windows) > 1 and outside:",
+    '        return False, f"~/Uploads change(s) {\', \'.join(map(str, outside))} s ago are outside your upload windows"',  # noqa: E501 - the tool's line, whole
+    "    if len(windows) > 1:",
+    '        each = ", ".join(f"{a} s ago: window {inside[a]}" for a in ages)',
+    '        return True, f"left out as yours: ~/Uploads change(s) {each}, each inside one of your upload windows"',
+    "    for i, window in enumerate(windows, 1):",
+    "        lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S",
+    "        if lo <= age <= hi:",
+    "            return i",
+    "    if own is not None and len(own) > 1:",
+    '        notes.append(f"your upload windows at the check: {windows_text(own)}")',
+    "    elif own is not None:",
+    '        notes.append(f"your upload window at the check: {_window_text(own[0])}")',
     '        return False, f"~/Uploads change(s) {\', \'.join(map(str, outside))} s ago are outside your upload window"',  # noqa: E501 - the tool's line, whole
     '    return True, f"left out as yours: ~/Uploads change(s) {\', \'.join(map(str, ages))} s ago, inside your upload window"',  # noqa: E501 - the tool's line, whole
-    '        notes.append(f"your upload window at the check: {_window_text(own)}")',
     "        up = _UPLOADS_ACTIVE.match(m[1])",
     "        if up and own is not None:",
     "            mine, why = _own_uploads_rule(lines, int(up[1]), own)",
@@ -221,35 +243,52 @@ def remote_script(text: str | None = None, nonce: str | None = None) -> str:
     return body
 
 
+Window = tuple[float, float]
+
+
 @dataclass(frozen=True)
 class OwnChanges:
-    """The run's own changes to a board's ~/Uploads, as one window on this process's time.monotonic(): `start`, just
-    before the first began (its upload's POST); `end`, once the last was done (the site's answer to the upload, or the
-    delete's prompt back). Made by `own_changes`, which refuses a window the tool would refuse."""
+    """The run's own changes to a board's ~/Uploads, one window per change, oldest first, on this process's
+    time.monotonic(): each (start, end) from just before the change began (an upload's POST, a delete's `rm`) to once
+    it was done (the site's answer, the prompt back). Made by `own_changes`, which refuses what the tool refuses."""
 
-    start: float
-    end: float
+    windows: tuple[Window, ...]
 
-    def at_script(self, sent: float, received: float) -> tuple[float, float]:
-        """The window as ages when the script read its clock, somewhere between `sent` and `received`: the tool's
-        OwnUploads.at_script, with the ages taken on this clock."""
-        return sent - self.end, received - self.start
+    def at_script(self, sent: float, received: float) -> tuple[Window, ...]:
+        """The windows as ages when the script read its clock, somewhere between `sent` and `received`: the tool's
+        OwnUploads.at_script, with the ages taken on this clock. Oldest first, as the tool takes them."""
+        return tuple((sent - end, received - start) for start, end in self.windows)
 
 
-def own_changes(start: float, end: float, run_started: float, now: float) -> OwnChanges:
-    """OwnChanges after the tool's bounds (its own_uploads): finite numbers, the end not before the start and not in
-    the future, at most MAX_OWN_WINDOW_S long, and starting after the run began. ValueError otherwise."""
-    for v in (start, end):
-        if isinstance(v, bool) or not isinstance(v, int | float) or v != v or v in (float("inf"), float("-inf")):
-            raise ValueError("the run's own ~/Uploads window must be finite numbers")
-    if not start <= end <= now:
-        raise ValueError("the run's own ~/Uploads window must end after it starts, and not in the future")
-    if end - start > MAX_OWN_WINDOW_S:
-        raise ValueError(f"the run's own ~/Uploads window is {end - start:.1f} s long, longer than the tool's "
+def own_changes(windows, run_started: float, now: float) -> OwnChanges:
+    """OwnChanges after the tool's bounds (its own_uploads, fpgas.online-mcp issue 61): 1 to MAX_OWN_WINDOWS windows;
+    each of finite numbers, ending after it starts and not in the future, at most MAX_OWN_WINDOW_S long and starting
+    after the run began; oldest first and not overlapping; and together covering at most MAX_OWN_WINDOW_S, with
+    2 * UPLOADS_SLACK_S counted for each window after the first. The last two are the tool's own lines, on the ages
+    the windows have at `now`. ValueError otherwise."""
+    if not 1 <= len(windows) <= MAX_OWN_WINDOWS:
+        raise ValueError(f"the run states 1 to {MAX_OWN_WINDOWS} ~/Uploads windows, one per change, not {len(windows)}")
+    for start, end in windows:
+        for v in (start, end):
+            if isinstance(v, bool) or not isinstance(v, int | float) or v != v or v in (float("inf"), float("-inf")):
+                raise ValueError("the run's own ~/Uploads window must be finite numbers")
+        if not start <= end <= now:
+            raise ValueError("the run's own ~/Uploads window must end after it starts, and not in the future")
+        if end - start > MAX_OWN_WINDOW_S:
+            raise ValueError(f"the run's own ~/Uploads window is {end - start:.1f} s long, longer than the tool's "
+                             f"{MAX_OWN_WINDOW_S} s")
+        if start < run_started:
+            raise ValueError("the run's own ~/Uploads window starts before the run began")
+    out = tuple((now - end, now - start) for start, end in windows)  # (lo, hi): ages at `now`, as the tool has them
+    for (older_lo, _), (_, newer_hi) in zip(out, out[1:], strict=False):
+        if newer_hi > older_lo:
+            raise ValueError("the run's own ~/Uploads windows must be oldest first and must not overlap")
+    cover = sum(hi - lo for lo, hi in out) + 2 * UPLOADS_SLACK_S * (len(out) - 1)
+    if len(out) > 1 and cover > MAX_OWN_WINDOW_S:
+        raise ValueError(f"the run's own ~/Uploads windows together cover {cover:.1f} s, counting "
+                         f"{2 * UPLOADS_SLACK_S} s for each window after the first: more than the tool's "
                          f"{MAX_OWN_WINDOW_S} s")
-    if start < run_started:
-        raise ValueError("the run's own ~/Uploads window starts before the run began")
-    return OwnChanges(float(start), float(end))
+    return OwnChanges(tuple((float(start), float(end)) for start, end in windows))
 
 
 def _window_text(window: tuple[float, float]) -> str:
@@ -257,22 +296,43 @@ def _window_text(window: tuple[float, float]) -> str:
     return f"{max(0, int(lo))}-{int(hi + 0.999)} s ago (±{UPLOADS_SLACK_S} s)"
 
 
-def _own_uploads_rule(lines: list[str], newest: int, window: tuple[float, float]) -> tuple[bool, str]:
-    """The tool's: whether every ~/Uploads change the script lists is inside the window, and what to say."""
+def windows_text(windows: tuple[Window, ...]) -> str:
+    """The tool's: one window as _window_text gives it; several numbered from the oldest."""
+    if len(windows) == 1:
+        return _window_text(windows[0])
+    return "; ".join(f"{i}: {_window_text(w)}" for i, w in enumerate(windows, 1))
+
+
+def _own_uploads_rule(lines: list[str], newest: int, windows: tuple[Window, ...]) -> tuple[bool, str]:
+    """The tool's: whether every ~/Uploads change the script lists is inside one of the windows, and what to say."""
     found = [m for ln in lines if (m := _UPLOADS_LIST.match(ln.strip()))]
     if len(found) != 1:
         return False, "the list of ~/Uploads changes could not be read, so none is taken as yours"
     ages = [int(a) for a in found[0][1].split()]
     if min(ages) != newest:
         return False, "the list of ~/Uploads changes disagrees with the newest change, so none is taken as yours"
-    lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S
-    outside = [a for a in ages if not lo <= a <= hi]
+    inside = {a: _which_window(a, windows) for a in ages}
+    outside = [a for a in ages if inside[a] is None]
+    if len(windows) > 1 and outside:
+        return False, f"~/Uploads change(s) {', '.join(map(str, outside))} s ago are outside your upload windows"
+    if len(windows) > 1:
+        each = ", ".join(f"{a} s ago: window {inside[a]}" for a in ages)
+        return True, f"left out as yours: ~/Uploads change(s) {each}, each inside one of your upload windows"
     if outside:
         return False, f"~/Uploads change(s) {', '.join(map(str, outside))} s ago are outside your upload window"
     return True, f"left out as yours: ~/Uploads change(s) {', '.join(map(str, ages))} s ago, inside your upload window"
 
 
-def _read(text: str, own: tuple[float, float] | None) -> tuple[list[str], str | None, list[str], list[str], bool]:
+def _which_window(age: int, windows: tuple[Window, ...]) -> int | None:
+    """The tool's: the number (from 1, the oldest) of the first window, widened by UPLOADS_SLACK_S, that holds `age`."""
+    for i, window in enumerate(windows, 1):
+        lo, hi = window[0] - UPLOADS_SLACK_S, window[1] + UPLOADS_SLACK_S
+        if lo <= age <= hi:
+            return i
+    return None
+
+
+def _read(text: str, own: tuple[Window, ...] | None) -> tuple[list[str], str | None, list[str], list[str], bool]:
     """(lines, verdict, active, notes, left_out) by the tool's loop over the `active:` lines: an ~/Uploads change is
     the caller's own only by _own_uploads_rule; else it is activity, with the rule's why beside it."""
     lines = [line.rstrip("\r") for line in text.splitlines()]
@@ -280,8 +340,10 @@ def _read(text: str, own: tuple[float, float] | None) -> tuple[list[str], str | 
         lines.pop()
     verdict = _VERDICT.match(lines[-1].strip()) if lines else None
     active, notes, left_out = [], [], False
-    if own is not None:
-        notes.append(f"your upload window at the check: {_window_text(own)}")
+    if own is not None and len(own) > 1:
+        notes.append(f"your upload windows at the check: {windows_text(own)}")
+    elif own is not None:
+        notes.append(f"your upload window at the check: {_window_text(own[0])}")
     for line in lines:
         m = _ACTIVE.match(line.strip())
         if not m:
@@ -303,7 +365,7 @@ def _active_kind(line: str) -> str:
     return line if any(p.match(line) for p in _ACTIVE_KINDS) else "an activity line this check does not know"
 
 
-def parse(text: str, own: tuple[float, float] | None = None) -> tuple[str, tuple[str, ...]]:
+def parse(text: str, own: tuple[Window, ...] | None = None) -> tuple[str, tuple[str, ...]]:
     """(state, why) from the script's output, by the tool's rules: in use if any `active:` line (but an ~/Uploads
     change the run stated as its own, `own` = OwnChanges.at_script); else unknown if the script said so or a line made
     it unknown; else idle when the script said idle, or when the run's own change was left out, as in the tool."""
@@ -322,7 +384,7 @@ def parse(text: str, own: tuple[float, float] | None = None) -> tuple[str, tuple
     return UNKNOWN, ("the in-use script gave an unreadable verdict",)
 
 
-def notes(text: str, own: tuple[float, float] | None = None) -> tuple[str, ...]:
+def notes(text: str, own: tuple[Window, ...] | None = None) -> tuple[str, ...]:
     """What the script said that decided nothing, in fixed words: the help-window panes it left out of ssh terminals,
     whether it left the run's own terminal out (and if not, the script's why, word for word), and, as the tool says
     them, the run's stated window and its own ~/Uploads changes left out.
@@ -402,7 +464,7 @@ def check(
 ) -> Verdict:
     """The in-use verdict of the board at `hostname`: read its page, run the script over its ssh, judge the output.
     `nonce`: the one the caller typed on its own terminal's pane, so the script leaves that terminal out.
-    `own`: the run's own ~/Uploads changes, as one window (the tool's own_upload); nothing else is left out.
+    `own`: the run's own ~/Uploads changes, one window per change (the tool's own_upload); nothing else is left out.
 
     Anything that goes wrong is a verdict of unknown, said by kind: never idle.
     """

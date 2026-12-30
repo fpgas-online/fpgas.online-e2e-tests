@@ -309,7 +309,7 @@ def uploads(*ages, newest=None, listed=None):
             f"active: ~/Uploads change, {newest} s ago")
 
 
-OURS = (200.0, 240.0)  # the run's window as ages at the script: its last change 200 s ago, its first 240 s ago
+OURS = ((200.0, 240.0),)  # one window, as ages at the script: the change ended 200 s ago and began 240 s ago
 
 
 def test_with_nothing_stated_every_change_counts():
@@ -355,15 +355,53 @@ def test_any_doubt_about_the_list_reads_in_use(lines, why):
     assert state == inuse.IN_USE and said[-1] == why
 
 
-def test_the_runs_two_changes_are_both_stated_and_a_third_by_anyone_reads_in_use():
-    """The upload (its file and the directory) and, later, the delete (the directory): one window from the upload's
-    start to the delete's end. At the Reset, the delete is the newest; a third change after it is someone's."""
-    window = inuse.OwnChanges(start=1000.0, end=1030.0).at_script(sent=1180.0, received=1181.0)  # (150, 181)
-    assert window == (150.0, 181.0)
-    upload_and_delete = output(*uploads(150, 178, 179), verdict="in use")  # delete 150 s ago, upload 178-179 s ago
-    assert inuse.parse(upload_and_delete, window) == (inuse.IDLE, ())
-    third = output(*uploads(40, 150, 178), verdict="in use")  # someone's upload 40 s ago
-    assert inuse.parse(third, window)[0] == inuse.IN_USE
+# Daily full run 52639482375 (issue 154): the upload's request took about 15 s, and the delete, at the end of a load
+# of about 3.5 minutes, a few seconds. On this process's clock: the upload 1000-1015, the delete 1215-1218.
+TODAYS = ((1000.0, 1015.0), (1215.0, 1218.0))
+
+
+def test_todays_upload_and_delete_as_one_window_are_refused_as_the_run_was():
+    with pytest.raises(ValueError, match="218.0 s long, longer than the tool's 120 s"):
+        inuse.own_changes([(1000.0, 1218.0)], run_started=900.0, now=1300.0)
+
+
+def test_todays_upload_and_delete_as_two_windows_each_pass_the_120_s_rule():
+    """15 s and 3 s, 3.5 minutes apart: together 28 s with the second window's 10 s of slack, inside 120 s."""
+    assert inuse.own_changes(TODAYS, run_started=900.0, now=1300.0) == inuse.OwnChanges(TODAYS)
+
+
+def test_a_load_of_3_5_minutes_then_the_delete_gives_two_windows_both_left_out_and_a_change_between_is_in_use():
+    windows = inuse.own_changes(TODAYS, run_started=900.0, now=1300.0).at_script(sent=1300.0, received=1301.0)
+    assert windows == ((285.0, 301.0), (82.0, 86.0))  # oldest first: the upload, then the delete
+    ours = output(*uploads(84, 290), verdict="in use")  # the delete's directory time; the upload's, as listed
+    assert inuse.parse(ours, windows) == (inuse.IDLE, ())
+    assert inuse.notes(ours, windows) == (
+        "your upload windows at the check: 1: 285-301 s ago (±5 s); 2: 82-86 s ago (±5 s)",
+        "left out as yours: ~/Uploads change(s) 84 s ago: window 2, 290 s ago: window 1, each inside one of your "
+        "upload windows",
+    )
+    between = output(*uploads(84, 180, 290), verdict="in use")  # someone's change during the load
+    assert inuse.parse(between, windows) == (inuse.IN_USE, (
+        "~/Uploads change, 84 s ago", "~/Uploads change(s) 180 s ago are outside your upload windows"))
+    after = output(*uploads(40, 84, 290), verdict="in use")  # someone's change after the delete
+    assert inuse.parse(after, windows)[0] == inuse.IN_USE
+
+
+@pytest.mark.parametrize(("windows", "why"), [
+    ([], "1 to 4"),
+    ([(10.0, 11.0)] * 5, "1 to 4"),
+    ([(100.0, 110.0), (105.0, 120.0)], "oldest first and must not overlap"),
+    ([(200.0, 210.0), (100.0, 110.0)], "oldest first and must not overlap"),
+    ([(100.0, 160.0), (200.0, 255.0)], "together cover 125.0 s"),  # 60 + 55 + 10
+])
+def test_windows_the_tool_would_refuse_together_are_refused(windows, why):
+    with pytest.raises(ValueError, match=why):
+        inuse.own_changes(windows, run_started=1.0, now=400.0)
+
+
+def test_windows_that_touch_or_cover_exactly_120_s_are_kept():
+    assert inuse.own_changes([(100.0, 110.0), (110.0, 120.0)], run_started=1.0, now=400.0)  # end = next start
+    assert inuse.own_changes([(100.0, 160.0), (200.0, 250.0)], run_started=1.0, now=400.0)  # 60 + 50 + 10 = 120
 
 
 def test_a_change_left_out_beside_other_activity_leaves_the_board_in_use():
@@ -386,12 +424,14 @@ def test_a_change_left_out_does_not_hide_an_unknown():
 ])
 def test_a_window_the_tool_would_refuse_is_refused(start, end, now, why):
     with pytest.raises(ValueError, match=why):
-        inuse.own_changes(start, end, run_started=1.0, now=now)
+        inuse.own_changes([(start, end)], run_started=1.0, now=now)
+    with pytest.raises(ValueError, match=why):  # the same, as the second of two
+        inuse.own_changes([(1.0, 2.0), (start, end)], run_started=1.0, now=now)
 
 
 def test_a_window_inside_the_bounds_is_kept():
-    assert inuse.own_changes(5.0, 125.0, run_started=1.0, now=200.0) == inuse.OwnChanges(5.0, 125.0)
-    assert inuse.own_changes(7.0, 7.0, run_started=1.0, now=7.0) == inuse.OwnChanges(7.0, 7.0)
+    assert inuse.own_changes([(5.0, 125.0)], run_started=1.0, now=200.0) == inuse.OwnChanges(((5.0, 125.0),))
+    assert inuse.own_changes([(7.0, 7.0)], run_started=1.0, now=7.0) == inuse.OwnChanges(((7.0, 7.0),))
 
 
 def test_the_tool_lines_are_the_rules_here():
@@ -403,6 +443,7 @@ def test_the_tool_lines_are_the_rules_here():
     assert f'_UPLOADS_LIST = re.compile(r"{inuse._UPLOADS_LIST.pattern}")' in lines
     assert f"UPLOADS_SLACK_S = {inuse.UPLOADS_SLACK_S}" in lines
     assert f"MAX_OWN_WINDOW_S = {inuse.MAX_OWN_WINDOW_S}" in lines
+    assert f"MAX_OWN_WINDOWS = {inuse.MAX_OWN_WINDOWS}" in lines
     assert any(f'SELF_TOKEN = re.compile(r"{inuse.NONCE.pattern}")' in line for line in lines)
     assert any(line.startswith('SCRIPT_SELF = "\\nself=\'\'\\n"') for line in lines)
     assert inuse.SELF_LINE == "\nself=''\n"
@@ -410,8 +451,12 @@ def test_the_tool_lines_are_the_rules_here():
 
     here = {line for line in inspect.getsource(inuse).splitlines()}
     for line in lines:  # the rule's own lines are the tool's, word for word, where the rule here has them
-        if line.startswith(("    found =", "    if len(found)", "    ages =", "    if min(ages)", "    lo, hi =",
-                            "    outside =", "        up =", "        if up and own", "            mine, why",
+        if line.startswith(("    found =", "    if len(found)", "    ages =", "    if min(ages)", "        lo, hi =",
+                            "    inside =", "    outside =", "    if len(windows)", "        each =",
+                            "    for i, window", "        if lo <= age", "            return i",
+                            "    for (older_lo", "        if newer_hi", "    cover =", "    if len(out) > 1",
+                            "        up =", "        if up and own", "            mine, why", "    if own is not None",
+                            "    elif own", "        return _window_text", '    return "; ".join',
                             '    return f"{max(0', '        notes.append(f"your upload')):
             assert line in here, line
 
@@ -422,7 +467,7 @@ def test_check_sends_the_nonce_and_states_the_window_at_the_script():
                  *uploads(150, 178), verdict="in use")
     verdict = inuse.check("https://x", "pi-test", fetch=lambda url: PAGE,
                           run=lambda c, script: ran.append(script) or out, clock=clock,
-                          nonce="B" * 20, own=inuse.OwnChanges(1000.0, 1030.0), monotonic=lambda: next(ticks))
+                          nonce="B" * 20, own=inuse.OwnChanges(((1000.0, 1030.0),)), monotonic=lambda: next(ticks))
     assert "\nself='BBBBBBBBBBBBBBBBBBBB'\n" in ran[0]
     assert verdict.said() == (
         "idle (checked 2026-12-29 12:00:00 UTC) [your upload window at the check: 150-181 s ago (±5 s)] "
@@ -532,5 +577,5 @@ def test_check_reads_the_clock_just_before_and_just_after_the_script():
         return output(*uploads(150), verdict="in use")
 
     inuse.check("https://x", "pi-test", fetch=lambda url: PAGE, run=run, clock=clock,
-                own=inuse.OwnChanges(1000.0, 1030.0), monotonic=lambda: order.append("clock") or next(ticks))
+                own=inuse.OwnChanges(((1000.0, 1030.0),)), monotonic=lambda: order.append("clock") or next(ticks))
     assert order == ["clock", "run", "clock"]

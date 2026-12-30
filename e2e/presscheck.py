@@ -11,11 +11,12 @@ What the run itself does on the board is left out only by what the tool defines,
 - its own changes to ~/Uploads (its upload, and the delete of that file afterwards), by the tool's own-window rule
   (fpgas.online-mcp issue 58, e2e-tests issue 154): the run notes each change's start and end on its own clock
   (`note_own_change`: the upload from just before its POST to the site's answer; the delete from just before the `rm`
-  is typed to its prompt back), and states them to the check as one window, from the first start to the last end.
+  is typed to its prompt back), and states them to the check as one window per change (fpgas.online-mcp issue 61).
   The tool then takes the board's ~/Uploads changes as the run's only when every change the script lists is inside
-  that window (5 s either side); any other change, older or younger, by anyone, reads in use. With no change of the
-  run's, nothing is stated, and every change counts. A visitor's change made inside the run's own window, at most
-  120 s by the tool's rule, is not told from the run's; each check's line gives that window, as the tool says it.
+  one of those windows (5 s either side); any other change, older or younger, by anyone, reads in use, a change
+  between the upload and the delete included. With no change of the run's, nothing is stated, and every change
+  counts. A visitor's change made inside one of the run's own windows (the upload's request, the delete's command)
+  is not told from the run's; each check's line gives the windows, as the tool says them.
 
 Each check is a line of the press log (e2e.presslog), just before its press's own line, so the day's summary says
 what each check read, in the script's own words where it gave them.
@@ -32,7 +33,7 @@ from e2e.picker import named
 BUSY = "in use by a visitor"
 
 _RUN_STARTED = time.monotonic()  # a window stated as the run's own may not start before the run did
-_own: dict[str, tuple[float, float]] = {}  # hostname -> (start, end) on time.monotonic() of the run's own changes
+_own: dict[str, list[tuple[float, float]]] = {}  # hostname -> (start, end) of each own change, on time.monotonic()
 
 
 class InUseBeforePress(Exception):  # noqa: N818 - named for what it says, as TerminalBusy is
@@ -49,9 +50,8 @@ class InUseBeforePress(Exception):  # noqa: N818 - named for what it says, as Te
 
 def note_own_change(hostname: str, start: float, end: float) -> None:
     """The run changed this board's ~/Uploads itself between `start` and `end` (time.monotonic()): its upload, from
-    just before the POST to the site's answer, or its delete. Kept as one window, from the first start to the last."""
-    first, last = _own.get(hostname, (start, end))
-    _own[hostname] = (min(first, start), max(last, end))
+    just before the POST to the site's answer, or its delete. Kept as its own window, in the order made."""
+    _own.setdefault(hostname, []).append((start, end))
 
 
 def own(hostname: str) -> inuse.OwnChanges | None:
@@ -59,8 +59,7 @@ def own(hostname: str) -> inuse.OwnChanges | None:
     for a window the tool would refuse (inuse.own_changes)."""
     if hostname not in _own:
         return None
-    start, end = _own[hostname]
-    return inuse.own_changes(start, end, _RUN_STARTED, time.monotonic())
+    return inuse.own_changes(_own[hostname], _RUN_STARTED, time.monotonic())
 
 
 NOTHING_STATED = "~/Uploads: no change of the run's to state, so every change counts"
@@ -69,10 +68,10 @@ NOTHING_STATED = "~/Uploads: no change of the run's to state, so every change co
 def check_before_press(session, press: str) -> inuse.Verdict:
     """Ask, just now, whether this board is in use, leaving the run's own terminal and upload out; return the verdict
     if idle, else raise InUseBeforePress. `session.inuse_check(nonce, own)` is the check (the conftest attaches it);
-    `own` is the run's own ~/Uploads window (`own`), or None; `press` names the press, as "the Reset".
+    `own` is the run's own ~/Uploads windows (`own`), or None; `press` names the press, as "the Reset".
 
     Raises AssertionError (a failure of the run's own, not a visitor), before anything is typed, if the run's own
-    window is one the tool would refuse, and, before the check, if the nonce could not be set on its own pane.
+    windows are ones the tool would refuse, and, before the check, if the nonce could not be set on its own pane.
     """
     try:
         stated = own(session.board.hostname)
