@@ -17,6 +17,7 @@ from collections.abc import Callable
 
 from e2e.acorn import CardNotEligible
 from e2e.board import Board
+from e2e.camera import RESTART_VIDEO
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
 from e2e.terminal import TerminalBusy
@@ -187,7 +188,7 @@ def camera_note(_result, log: EvidenceLog) -> str:
     for entry in log.entries:
         if not entry.passed:
             continue
-        if "reset video player" in entry.detail:
+        if f"'{RESTART_VIDEO}' button" in entry.detail:
             return "reset needed"
         if "Play button" in entry.detail:
             return "play needed"

@@ -807,7 +807,7 @@ def test_text_left_on_a_dead_terminal_is_a_failure_not_a_visitor(left_on_the_lin
 
 
 def test_only_the_newest_connection_counts():
-    """"reset ssh" closes the old connection and opens a new one."""
+    """"Reconnect the terminal" closes the old connection and opens a new one."""
     term = _attached_terminal(PROMPT + "sudo apt install pipx", _FakeSocket(closed=True), _FakeSocket())
 
     with pytest.raises(TerminalBusy):
@@ -840,7 +840,8 @@ def test_reset_forgets_the_old_connection_and_its_screen():
 
 
 def test_reconnect_forgets_the_old_connection_and_its_screen_before_clicking():
-    """'reset ssh' closes the old connection; only one opened by the click may count, nor may its old screen."""
+    """'Reconnect the terminal' closes the old connection; only one opened by the click may count, nor may its old
+    screen."""
     term = _attached_terminal(PROMPT, _FakeSocket(closed=True))
     term.wait_for_prompt = lambda timeout=60.0: None
     seen_at_click = []

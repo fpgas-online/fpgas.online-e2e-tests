@@ -102,7 +102,7 @@ def page_names_the_board(session: BoardSession, evidence: EvidenceLog) -> None:
 
 
 def camera_is_live(session: BoardSession, evidence: EvidenceLog, timeout: float = 60.0) -> None:
-    """A live picture, using the page's own "reset video player" button if needed.
+    """A live picture, using the page's own "Restart the video" button if needed.
 
     Recovering, not just waiting: a stuck player never starts however long
     you wait, and calls a healthy camera dead about a quarter of the time.
@@ -623,7 +623,7 @@ def _reset_and_boot(
     evidence.claim("the picture never showed a clock older than one it had already shown", ok, detail=detail)
 
     # Wait for the page to say ssh is back before trying to use it. The Pi has
-    # only just rebooted, so clicking "reset ssh" first gets an authentication
+    # only just rebooted, so clicking "Reconnect the terminal" first gets an authentication
     # failure and no terminal is ever built -- which is what a person would
     # see too, and why the page announces this.
     seen, detail = status.wait_for_ssh_up(baseline, timeout=180, older_site=pages_are_older(page.url))
