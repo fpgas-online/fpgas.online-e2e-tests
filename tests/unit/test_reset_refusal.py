@@ -5,6 +5,7 @@ Daily full run 52645716661: the board read in use just before the Reset, nothing
 place the cut were recorded False ("the gateway's off line was not read"), which turned the skip into a failure.
 """
 
+import contextlib
 import datetime
 from types import SimpleNamespace
 
@@ -62,6 +63,15 @@ def _refuse(exc):
     return require_may_disrupt
 
 
+@contextlib.contextmanager
+def no_skip():
+    """A skip out of the code under test fails the test; inside pytest.raises it would skip it (issue 160)."""
+    try:
+        yield
+    except pytest.skip.Exception as exc:
+        pytest.fail(f"the code under test skipped where it must raise: {exc}")
+
+
 def _recorded(evidence):
     return [e.description for e in evidence.entries]
 
@@ -84,7 +94,7 @@ def test_the_runs_own_window_refused_before_the_press_fails_with_its_reason_and_
            "window is 216.6 s long, longer than the tool's 120 s; so nothing was pressed")
     monkeypatch.setattr(journeys, "require_may_disrupt", _refuse(AssertionError(why)))
     evidence = EvidenceLog()
-    with pytest.raises(AssertionError, match="216.6 s long"):
+    with pytest.raises(AssertionError, match="216.6 s long"), no_skip():
         test_power_cycle.test_reset_button_power_cycles_the_board(lambda: session, evidence)
     assert session.clicks == []
     assert not set(CUT_CLAIMS) & set(_recorded(evidence))
@@ -97,7 +107,7 @@ def test_a_reset_that_was_pressed_keeps_both_cut_claims_and_fails_them_when_the_
         raise TimeoutError("the gateway's power lines never came")
     monkeypatch.setattr(journeys, "_power_cycle_is_told", never_told)
     evidence = EvidenceLog()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError), no_skip():
         test_power_cycle.test_reset_button_power_cycles_the_board(lambda: session, evidence)
     assert session.clicks == ["#reset44"]
     failed = {e.description: e.detail for e in evidence.failures}
@@ -134,7 +144,7 @@ def test_a_click_that_raised_may_have_pressed_so_both_cut_claims_are_kept(sessio
         raise TimeoutError("the page's question was not answered in time")
     monkeypatch.setattr(journeys, "click_and_confirm", clicked_then_raised)
     evidence = EvidenceLog()
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError), no_skip():
         test_power_cycle.test_reset_button_power_cycles_the_board(lambda: session, evidence)
     assert session.clicks == ["#reset44"]
     assert set(CUT_CLAIMS) <= {e.description for e in evidence.failures}
