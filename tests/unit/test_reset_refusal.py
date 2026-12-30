@@ -123,3 +123,18 @@ def test_an_in_use_refusal_raised_after_the_press_was_made_still_fails_on_the_cu
         pytest.fail("the late refusal neither skipped nor failed")
     assert session.clicks == ["#reset44"]
     assert set(CUT_CLAIMS) <= {e.description for e in evidence.failures}
+
+
+def test_a_click_that_raised_may_have_pressed_so_both_cut_claims_are_kept(session, monkeypatch):
+    """The press is noted before the click: a click whose confirmation went wrong may still have cut the power."""
+    monkeypatch.setattr(journeys, "require_may_disrupt", lambda session, press: None)
+
+    def clicked_then_raised(page, selector):
+        session.clicks.append(selector)
+        raise TimeoutError("the page's question was not answered in time")
+    monkeypatch.setattr(journeys, "click_and_confirm", clicked_then_raised)
+    evidence = EvidenceLog()
+    with pytest.raises(TimeoutError):
+        test_power_cycle.test_reset_button_power_cycles_the_board(lambda: session, evidence)
+    assert session.clicks == ["#reset44"]
+    assert set(CUT_CLAIMS) <= {e.description for e in evidence.failures}
