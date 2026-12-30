@@ -144,8 +144,10 @@ def test_a_paginated_read_that_gives_no_list_of_pages_fails_loud(monkeypatch, an
     def flat(cmd, input=None, capture_output=True, text=True):
         return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
     monkeypatch.setattr(run_alarm, "subprocess", SimpleNamespace(run=flat))
+    run_alarm.REQUESTS.update(read=0, write=0)
     with pytest.raises(SystemExit, match="no list of pages"):
         run_alarm._gh("--paginate", "repos/o/r/issues?state=all&per_page=100")
+    assert run_alarm.REQUESTS == {"read": 1, "write": 0}  # counted: on the issue-96 path the report still prints
 
 
 def test_a_dry_run_counts_each_alarm_issues_comment_pages_an_empty_list_as_one(monkeypatch, capsys):
