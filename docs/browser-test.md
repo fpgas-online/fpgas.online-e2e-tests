@@ -151,26 +151,30 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   is left out only by what the agents' tool defines, never by a rule of the run's own:
   - its web terminal, by the tool's nonce (fpgas.online-mcp PR 54): the run types a fresh one on its own pane, and
     the script leaves that terminal out only when everything about it agrees;
-  - its own changes to `~/Uploads`, by the tool's own-window rule (fpgas.online-mcp issue 58, fpgas.online-e2e-tests
-    issue 154). The run makes two: its upload (from just before the POST to the site's answer) and the delete of that
-    file afterwards (from just before the `rm` to its prompt back). It states them to each check as one window, from
-    the upload's start to the delete's end. The script lists the age of every change in `~/Uploads` in the last 300 s,
-    and the check takes them as the run's only when every one is inside that window, within 5 s either side. Any other
-    change, older or younger, by anyone, reads in use, and so does any doubt about the list (none, `?`, cut, two, or
-    one that disagrees with the newest change). Before the run has changed anything, nothing is stated and every change
-    counts. A window the tool would refuse (longer than 120 s, ending before it starts or in the future, or starting
-    before the run began) fails the test before anything is typed. A visitor's change inside the run's own window, at
-    most 120 s, cannot be told from the run's; each check's line gives that window.
+  - its own changes to `~/Uploads`, by the tool's own-window rule (fpgas.online-mcp issues 58 and 61,
+    fpgas.online-e2e-tests issue 154). The run makes two: its upload (from just before the POST to the site's answer)
+    and the delete of that file afterwards (from just before the `rm` to its prompt back). It states each to every
+    later check as its own window, oldest first. The script lists the age of every change in `~/Uploads` in the last
+    300 s, and the check takes them as the run's only when every one is inside one of those windows, within 5 s either
+    side. Any other change, older, younger or in between, by anyone, reads in use, and so does any doubt about the list
+    (none, `?`, cut, two, or one that disagrees with the newest change). Before the run has changed anything, nothing
+    is stated and every change counts. Windows the tool would refuse fail the test before anything is typed: one longer
+    than 120 s, ending before it starts or in the future, or starting before the run began; windows out of order or
+    overlapping; more than 4; or windows that together cover more than 120 s, counting 10 s for each after the first.
+    A visitor's change inside one of the run's own windows (the upload's request, the delete's command) cannot be told
+    from the run's; each check's line gives the windows.
     `scripts/inuse_drift.py` holds this rule, the unknown markers and the verdict's patterns to the tool's own source
     lines; when the tool's script moves, its parser is read again.
 - **What the summary says of each press.** Each check before a press is a line, just before that press's own line
   with its time:
-  `<label>: checked: <board>: before the Reset: in use? idle (checked …) [your upload window at the check: 150-181 s
-  ago (±5 s)] [left out as yours: ~/Uploads change(s) 150 s ago, inside your upload window] [left out as ours: the
-  run's web terminal]`, the first two brackets in the tool's words. Before any change of the run's, the line ends
-  `[~/Uploads: no change of the run's to state, so every change counts]`. A change outside the window is said, with
-  its age only: `in use (checked …): ~/Uploads change, 40 s ago; ~/Uploads change(s) 40 s ago are outside your upload
-  window`.
+  `<label>: checked: <board>: before the Reset: in use? idle (checked …) [your upload windows at the check: 1:
+  285-301 s ago (±5 s); 2: 82-86 s ago (±5 s)] [left out as yours: ~/Uploads change(s) 84 s ago: window 2, 290 s ago:
+  window 1, each inside one of your upload windows] [left out as ours: the run's web terminal]`, the first two
+  brackets in the tool's words. With one window (before the detach, only the upload) they read `[your upload window
+  at the check: 49-64 s ago (±5 s)] [left out as yours: ~/Uploads change(s) 52 s ago, inside your upload window]`.
+  Before any change of the run's, the line ends `[~/Uploads: no change of the run's to state, so every change
+  counts]`. A change outside the windows is said, with its age only: `in use (checked …): ~/Uploads change, 84 s ago;
+  ~/Uploads change(s) 180 s ago are outside your upload windows`.
   When the script did not leave the run's terminal out, it says why, and that is passed on word for word, in
   brackets: `[yours: nothing left out (its session has 2 clients)]`. That is how a refusal caused by the run's own
   leftover (a window kept after a failed command, or two clients during a reconnect) is told from a visitor; the run
