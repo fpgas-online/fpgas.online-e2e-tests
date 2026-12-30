@@ -588,6 +588,7 @@ def main(argv: list[str]) -> int:
     alarms = [site_alarm(site, site_result(site, runs, jobs_of)) for site in SITES]
     alarms.extend(untested_alarm(site, runs, jobs_of, now) for site in SITES)
     alarms.append(stale_alarm(scheduled[0] if scheduled else None, now))
+    check_titles([alarm.title for alarm in alarms])  # the alarms built, not only the list: before their first write
     lines = [_keep(gh, alarm, issues, dry_run) for alarm in alarms]
     # The daily full run's alarms after e2e.yml's are written, so that a fault reading daily-full.yml never keeps
     # e2e.yml's alarms from being true; it still fails this run, loud (issue 96).
@@ -596,6 +597,7 @@ def main(argv: list[str]) -> int:
         daily_runs = gh.runs(per_page=10, workflow=DAILY_WORKFLOW)
         daily = [daily_failed_alarm(daily_runs, jobs_of),
                  daily_untested_alarm(daily_runs, jobs_of, now, gh.created(DAILY_WORKFLOW))]
+        check_titles([alarm.title for alarm in [*alarms, *daily]])  # every alarm built: before the daily's first write
         lines += [_keep(gh, alarm, issues, dry_run) for alarm in daily]
     except SystemExit as exc:
         failed = f"the daily full run's alarms could not be kept: {exc}"

@@ -418,6 +418,28 @@ def test_two_alarms_with_one_title_stop_the_run_before_any_read_or_write(monkeyp
     assert calls == []
 
 
+def test_an_e2e_alarm_built_with_another_alarms_title_stops_the_run_before_any_write(monkeypatch):
+    """alarm_titles() is only a promise: the alarms actually built are checked too, before the first write."""
+    writes = []
+    _fake_api(monkeypatch, writes)
+    monkeypatch.setattr(run_alarm, "stale_alarm", lambda newest, now: run_alarm.Alarm(
+        run_alarm.site_title("ps1"), True, "k", "body", ""))
+    with pytest.raises(SystemExit, match="alarms share a title.*ps1: the browser test failed"):
+        run_alarm.main([])
+    assert writes == []
+
+
+def test_a_daily_alarm_built_with_another_alarms_title_writes_no_daily_alarm_and_fails_loud(monkeypatch, capsys):
+    writes = []
+    _fake_api(monkeypatch, writes)
+    monkeypatch.setattr(run_alarm, "daily_failed_alarm", lambda runs, jobs_of: run_alarm.Alarm(
+        STALE_TITLE, True, "k", "body", ""))
+    assert run_alarm.main([]) == 1
+    out = capsys.readouterr().out
+    assert "the daily full run's alarms could not be kept: alarms share a title" in out
+    assert [p["title"] for _, p in writes] == ["ps1: the browser test failed"]  # e2e.yml's alarms only, as issue 96
+
+
 def test_an_alarm_whose_title_is_not_in_alarm_titles_is_refused():
     alarm = run_alarm.Alarm("an alarm nobody listed", True, "k", "body", "")
     with pytest.raises(SystemExit, match="not in alarm_titles"):
