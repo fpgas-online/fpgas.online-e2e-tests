@@ -77,7 +77,7 @@ def test_a_journey_that_only_recorded_claims_does_not_pass_unless_told_claims_ar
 
 def test_the_camera_note_says_when_the_reset_button_was_needed():
     def _needed_reset(log):
-        log.ground_truth("live", True, detail="the picture needed the page's 'reset video player' button: x -> y")
+        log.ground_truth("live", True, detail="the picture needed the page's 'Restart the video' button: x -> y")
 
     assert run_journey("camera", _needed_reset, note_from=camera_note).cell == "ok (reset needed)"
 

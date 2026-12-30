@@ -22,6 +22,10 @@ from PIL import Image
 
 from e2e import ocr
 
+# The board page's button that rebuilds the video player (fpgas.online-site pibfpgas/templates/fpga.html). Its
+# messages name it, and e2e/audit.py matches them by it.
+RESTART_VIDEO = "Restart the video"
+
 # The Pi draws its clock in the top-left corner; the same fractions
 # fpgas.online-cam/tests/measure-latency.mjs uses.
 CLOCK_REGION = (0.0, 0.0, 0.30, 0.12)
@@ -729,7 +733,7 @@ class Camera:
         return moved > threshold, f"consecutive shots {gap}s apart differed by {readings} (threshold {threshold:.2%})"
 
     def reset_player(self) -> None:
-        """Click the page's own "reset video player" button, as a person would."""
+        """Click the page's own "Restart the video" button, as a person would."""
         self.page.click(f"#refresh-video-player{self.port}")
 
     def press_play_if_offered(self) -> bool:
@@ -746,7 +750,7 @@ class Camera:
         A player that never started looks exactly like a dead camera: black,
         readyState 0. What a person sees is either the player's own Play
         button, which they press, or a black pane, for which the page offers
-        "reset video player". Both are tried, in that order. The detail says
+        "Restart the video". Both are tried, in that order. The detail says
         what was needed, because a picture that only comes after a press is
         itself a finding: measured on ps1 pi9 on 2026-09-14, three loads in
         four showed the Play button, and pressing it did nothing.
@@ -761,7 +765,7 @@ class Camera:
             detail = f"{detail}; pressing the player's Play button did not help ({after})"
         self.reset_player()
         live, after = self.check_live(timeout, gap=gap)
-        return live, f"the picture needed the page's 'reset video player' button: {detail} -> {after}"
+        return live, f"the picture needed the page's '{RESTART_VIDEO}' button: {detail} -> {after}"
 
     def check_stopped(
         self,
@@ -864,7 +868,7 @@ class Camera:
         self, timeout: float, cut: str | None, order: ClockOrder | None = None, gap: float = 3.0
     ) -> tuple[bool, str]:
         """check_back, and if the picture does not come, what a person does: the player's Play button, then the page's
-        'reset video player' button (as check_live_with_recovery)."""
+        'Restart the video' button (as check_live_with_recovery)."""
         back, detail = self.check_back(timeout, cut, order, gap)
         if back:
             return True, detail
@@ -875,7 +879,7 @@ class Camera:
             detail = f"{detail}; pressing the player's Play button did not help ({after})"
         self.reset_player()
         back, after = self.check_back(timeout, cut, order, gap)
-        return back, f"the picture needed the page's 'reset video player' button: {detail} -> {after}"
+        return back, f"the picture needed the page's '{RESTART_VIDEO}' button: {detail} -> {after}"
 
     def check_live(self, timeout: float, gap: float = 3.0) -> tuple[bool, str]:
         """Did the picture come alive within the timeout? Reports, never raises.
