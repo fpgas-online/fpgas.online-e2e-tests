@@ -519,7 +519,7 @@ def requests_line() -> str:
 
 def _gh(*args: str, payload: dict | None = None) -> object:
     paginated = "--paginate" in args
-    kind = "write" if "-X" in args and args[args.index("-X") + 1] != "GET" else "read"
+    kind = "write" if "-X" in args else "read"  # every -X call here is a POST or a PATCH
     out = subprocess.run(
         ["gh", "api", *args, *(["--slurp"] if paginated else []), *(["--input", "-"] if payload is not None else [])],
         input=json.dumps(payload) if payload is not None else None,

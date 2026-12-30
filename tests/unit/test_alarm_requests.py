@@ -19,9 +19,17 @@ ISSUE_PAGES = [  # two pages of issues, none an alarm's: the issue list is two r
     [{"number": 1, "title": "something else", "state": "open", "body": ""}],
     [{"number": 2, "title": "another thing", "state": "closed", "body": ""}],
 ]
+# Two open alarm issues as well, so their comments are read (GitHub.texts, the other paginated read): ps1's in two
+# pages (a firing ps1 comments on it), welland's an empty list, which --slurp gives as one empty page (welland's
+# quiet result closes it).
+ALARM_ISSUE_PAGES = [
+    [{"number": 3, "title": "ps1: the browser test failed", "state": "open", "body": ""}, *ISSUE_PAGES[0]],
+    [{"number": 4, "title": "welland: the browser test failed", "state": "open", "body": ""}, *ISSUE_PAGES[1]],
+]
+COMMENT_PAGES = {3: [[{"body": "first"}], [{"body": "second"}]], 4: [[]]}
 
 
-def _fake_github(monkeypatch, summary=None):
+def _fake_github(monkeypatch, summary=None, issue_pages=ISSUE_PAGES):
     """GitHub's API as `gh api` answers it, at subprocess.run; returns the requests it answered, as (kind, path)."""
     seen: list[tuple[str, str]] = []
     by_id = {r["id"]: r for r in FIXTURE["runs"]}
@@ -49,7 +57,7 @@ def _fake_github(monkeypatch, summary=None):
             out = {"number": 50} if path.endswith("/issues") else None
         elif "--paginate" in args:
             assert "--slurp" in args, "a paginated read must give its pages, so they can be counted"
-            pages = ISSUE_PAGES if "/issues?" in path else [[]]
+            pages = issue_pages if "/issues?" in path else COMMENT_PAGES[int(path.split("/issues/")[1].split("/")[0])]
             seen.extend(("read", path) for _ in pages)
             out = pages
         else:
@@ -130,9 +138,36 @@ def test_a_failed_request_is_counted_and_still_fails_loud(monkeypatch):
     assert run_alarm.REQUESTS == {"read": 1, "write": 0}
 
 
-def test_a_paginated_read_that_gives_no_list_of_pages_fails_loud(monkeypatch):
+@pytest.mark.parametrize("answer", [{"message": "x"}, [], [{"number": 1}]])
+def test_a_paginated_read_that_gives_no_list_of_pages_fails_loud(monkeypatch, answer):
+    """--slurp gives an empty list as [[]] (gh 2.107.0, a real read): [] or a page that is not a list is refused."""
     def flat(cmd, input=None, capture_output=True, text=True):
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"message": "x"}), "")
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(answer), "")
     monkeypatch.setattr(run_alarm, "subprocess", SimpleNamespace(run=flat))
     with pytest.raises(SystemExit, match="no list of pages"):
         run_alarm._gh("--paginate", "repos/o/r/issues?state=all&per_page=100")
+
+
+def test_a_dry_run_counts_each_alarm_issues_comment_pages_an_empty_list_as_one(monkeypatch, capsys):
+    seen = _fake_github(monkeypatch, issue_pages=ALARM_ISSUE_PAGES)
+    assert run_alarm.main(["--dry-run"]) == 0
+    reads, writes, line = _said(seen)
+    assert sum(1 for _, path in seen if path.endswith("/issues/3/comments?per_page=100")) == 2
+    assert sum(1 for _, path in seen if path.endswith("/issues/4/comments?per_page=100")) == 1  # [[]]: one request
+    assert writes == 0
+    assert run_alarm.REQUESTS == {"read": reads, "write": 0}
+    assert line in capsys.readouterr().out
+
+
+def test_a_run_that_comments_and_closes_counts_the_comment_reads_and_both_writes(monkeypatch, capsys):
+    seen = _fake_github(monkeypatch, issue_pages=ALARM_ISSUE_PAGES)
+    assert run_alarm.main([]) == 0
+    out = capsys.readouterr().out
+    assert "ps1: the browser test failed: FIRING; commented on #3" in out
+    assert "welland: the browser test failed: quiet; " in out and "closed #4" in out
+    writes_seen = [path for kind, path in seen if kind == "write"]
+    assert any(path.endswith("/issues/3/comments") for path in writes_seen)
+    assert any(path.endswith("/issues/4") for path in writes_seen)
+    reads, writes, line = _said(seen)
+    assert run_alarm.REQUESTS == {"read": reads, "write": writes}
+    assert line in out
