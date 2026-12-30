@@ -518,19 +518,25 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
                        detail=str(exc))
         return
     cycles: list[pagestate.PowerCycle] = []
+    pressed: list[float] = []  # the click's time, once the Reset was pressed
     try:
-        _reset_and_boot(session, evidence, before, cycles)
+        _reset_and_boot(session, evidence, before, cycles, pressed)
     finally:
         samples = watch.stop()
         ok, detail = registry_verdict(samples)
         evidence.claim("the registry never called the board offline (attention or missing) during the Reset", ok,
                        detail=detail)
-        ok, detail = registry_offered(cycles, samples)
-        evidence.claim("the registry did not offer the board from the power cut until its new boot's check passed",
-                       ok, detail=detail)
-        ok, detail = board_list_offered(cycles, samples, list(watch.listings))
-        evidence.claim("the board list did not offer the board from the power cut until the registry offered it again",
-                       ok, detail=detail)
+        # The claims that need a power cut, only when the Reset was pressed: a press refused before it was made (the
+        # board in use, the run's own window, the identity) makes no cut to place, and is its own skip or failure. A
+        # press that was made keeps both claims, and a cut not read still fails them.
+        if pressed:
+            ok, detail = registry_offered(cycles, samples)
+            evidence.claim("the registry did not offer the board from the power cut until its new boot's check passed",
+                           ok, detail=detail)
+            ok, detail = board_list_offered(cycles, samples, list(watch.listings))
+            evidence.claim(
+                "the board list did not offer the board from the power cut until the registry offered it again",
+                ok, detail=detail)
 
 
 def registry_offered(cycles: list[pagestate.PowerCycle], samples: list) -> tuple[bool, str]:
@@ -554,11 +560,16 @@ def board_list_offered(cycles: list[pagestate.PowerCycle], samples: list, listin
 
 
 def _reset_and_boot(
-    session: BoardSession, evidence: EvidenceLog, before: float, cycles: list[pagestate.PowerCycle]
+    session: BoardSession,
+    evidence: EvidenceLog,
+    before: float,
+    cycles: list[pagestate.PowerCycle],
+    pressed: list[float],
 ) -> None:
     """Press Reset, and follow the board through the power cut and its boot: reset_power_cycles_the_board's middle.
-    The gateway's power cycle, once read, is put in `cycles`, so the registry's claim can place the cut even when a
-    later step raises."""
+    The click's time goes in `pressed` just before the click, so the claims that need a cut are recorded only when it
+    was made (or may have been); the gateway's power cycle, once read, is put in `cycles`, so the registry's claim
+    can place the cut even when a later step raises."""
     board, page, camera, status, terminal = (
         session.board,
         session.page,
@@ -580,6 +591,7 @@ def _reset_and_boot(
     whep_before = shown_before == "WHEP"
     baseline = status.text()
     clicked_at = time.monotonic()
+    pressed.append(clicked_at)  # from here the press may have been made: every claim that needs the cut is kept
     presslog.note(f"{name}: Reset pressed")
     click_and_confirm(page, f"#reset{board.port}")
 
