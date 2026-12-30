@@ -224,7 +224,10 @@ def _ahead_of_its_reading(item: Reading) -> bool:
 
 
 class ClockOrder:
-    """Every readable clock the page showed from the click until the picture was back, across players (issue 104).
+    """Every readable clock the page showed after the gateway's power lines until the picture was back (issue 104).
+
+    It is made once _power_cycle_is_told has waited for the gateway's off and on lines (journeys.py), not at the
+    click, and it gathers readings across both players.
 
     A clock more than BACKWARDS seconds older than the newest confirmed clock, in two readings running, is the picture
     going back in time: old video shown as live (site issue 333). A clock becomes the newest only once the next
@@ -294,7 +297,8 @@ class ClockOrder:
         if self.finding:
             return False, f"{self.finding}{misread}"
         if not self.count:
-            return False, "no clock was readable from the click until the picture was back, so the order is not known"
+            return False, ("no clock was readable from the power lines until the picture was back, so the order is "
+                           "not known")
         return True, (f"{self.count} readable clocks, never two running more than {BACKWARDS} s older than a "
                       f"confirmed clock shown before{misread}")
 

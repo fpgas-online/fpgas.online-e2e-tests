@@ -6,13 +6,15 @@ instructions, and the Reset button. The table is printed at the end and
 written to the output directory; on GitHub it also lands in the job summary.
 
 By default it changes nothing on the boards: the upload and the power cycle
-are reported as skipped ("needs --disruptive"). With --disruptive every board
-gets reprogrammed (where its FPGA type has a bitstream here) and power cycled,
-which takes the best part of an hour per site and interrupts anyone using the
-board, which is why it is not on the six-hourly schedule. Run it by hand:
+are reported as skipped ("needs --disruptive"). With --disruptive the boards
+named with --boards, and only those, get reprogrammed (where their FPGA type
+has a bitstream here) and power cycled; --disruptive without --boards stops
+the run (e2e/protection.py require_named_boards). That interrupts anyone using
+the board, which is why the audit is never on the schedule: it runs only by
+hand, or from a dispatch of e2e.yml with "audit" ticked. Run it by hand:
 
     uv run pytest tests/audit --site ps1 -s
-    uv run pytest tests/audit --site ps1 -s --disruptive
+    uv run pytest tests/audit --site ps1 -s --disruptive --boards <label>
 """
 
 from __future__ import annotations
