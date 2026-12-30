@@ -147,7 +147,10 @@ them: a site change of 12 Dec 2026 broke the Reset test, and nothing noticed unt
   click, the load's first step (before anything is typed) and its detach, and the plain upload of a board that is not
   an Acorn. Idle: the press is made. In use or unknown: it is not, and the test skips
   `in use by a visitor before the <press>: <verdict>`, as for a visitor at the terminal, so the daily run treats it
-  the same way. A load refused at its detach still deletes the file it uploaded. What the run itself did on the board
+  the same way. A Reset refused this way records none of the claims that place the power cut (below): with no
+  press there is no cut, and those claims would turn the skip into a failure (daily full run 52645716661). Once the
+  click may have been made, they are always recorded, so a Reset with its cut unread still fails. A load refused at
+  its detach still deletes the file it uploaded. What the run itself did on the board
   is left out only by what the agents' tool defines, never by a rule of the run's own:
   - its web terminal, by the tool's nonce (fpgas.online-mcp PR 54): the run types a fresh one on its own pane, and
     the script leaves that terminal out only when everything about it agrees;
