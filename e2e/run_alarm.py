@@ -507,17 +507,39 @@ def find_issue(issues: list[dict], title: str) -> dict | None:
     return max(found, key=lambda i: i["number"]) if found else None
 
 
+# Requests made to GitHub's API this run, each page of a paginated read counted (as PR 156 counted them), and a
+# failed call as one: the report says them, so a run's cost is read from its own log (issue 161). Only a count.
+REQUESTS = {"read": 0, "write": 0}
+
+
+def requests_line() -> str:
+    read, write = REQUESTS["read"], REQUESTS["write"]
+    return f"GitHub API requests this run: {read + write} ({read} reads, {write} writes; each page of a list counted)"
+
+
 def _gh(*args: str, payload: dict | None = None) -> object:
+    paginated = "--paginate" in args
+    kind = "write" if "-X" in args and args[args.index("-X") + 1] != "GET" else "read"
     out = subprocess.run(
-        ["gh", "api", *args, *(["--input", "-"] if payload is not None else [])],
+        ["gh", "api", *args, *(["--slurp"] if paginated else []), *(["--input", "-"] if payload is not None else [])],
         input=json.dumps(payload) if payload is not None else None,
         capture_output=True,
         text=True,
     )
     if out.returncode != 0:
+        REQUESTS[kind] += 1
         # Fail loud: an alarm that cannot read or write must not look quiet.
         raise SystemExit(f"gh api {' '.join(args)} failed ({out.returncode}): {out.stderr.strip()}")
-    return json.loads(out.stdout) if out.stdout.strip() else None
+    data = json.loads(out.stdout) if out.stdout.strip() else None
+    if not paginated:
+        REQUESTS[kind] += 1
+        return data
+    # --slurp: one JSON array per page, so the pages can be counted; every list read here is a list of items
+    if not isinstance(data, list) or not data or not all(isinstance(page, list) for page in data):
+        REQUESTS[kind] += 1
+        raise SystemExit(f"gh api {' '.join(args)} gave no list of pages: {out.stdout[:200]!r}")
+    REQUESTS[kind] += len(data)
+    return [item for page in data for item in page]
 
 
 class GitHub:
@@ -573,6 +595,7 @@ def main(argv: list[str]) -> int:
     if argv and not dry_run:
         raise SystemExit("usage: python -m e2e.run_alarm [--dry-run]")
     check_titles(alarm_titles())  # before any read or write
+    REQUESTS.update(read=0, write=0)
     gh = GitHub(os.environ["GITHUB_REPOSITORY"])
     now = _now()
     runs = gh.runs()
@@ -602,7 +625,8 @@ def main(argv: list[str]) -> int:
     except SystemExit as exc:
         failed = f"the daily full run's alarms could not be kept: {exc}"
         lines.append(f"- {failed}")
-    report = "## Browser test alarms\n\n" + "\n".join(lines) + "\n"
+    # after the alarms' lines, as its own paragraph: not an alarm, so not a "- " line
+    report = "## Browser test alarms\n\n" + "\n".join(lines) + "\n\n" + requests_line() + "\n"
     print(report)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
