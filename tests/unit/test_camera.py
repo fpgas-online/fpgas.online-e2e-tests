@@ -619,8 +619,8 @@ def test_one_misread_back_in_time_is_not_a_finding_two_running_are():
     assert order_of(["19:01:49", "19:01:52", "19:01:25", "19:01:58", "19:02:01"])[0]
     assert order_of(["19:01:49", "19:01:52", "19:01:54"])[0]  # 2 s: OCR and a second boundary
     assert not order_of(["19:01:49", "19:01:52", "19:01:25", "19:01:28"])[0]
-    assert order_of([None, None]) == (False, "no clock was readable from the click until the picture was back, so the "
-                                             "order is not known")
+    assert order_of([None, None]) == (False, "no clock was readable from the power lines until the picture was back, "
+                                             "so the order is not known")
 
 
 def test_the_box_claim_on_time_in_its_words_with_the_gateways_cut():

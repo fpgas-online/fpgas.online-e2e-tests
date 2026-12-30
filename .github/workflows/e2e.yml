@@ -47,7 +47,7 @@ on:
         default: false
         type: boolean
       audit_disruptive:
-        description: "With audit: also upload a bitstream to and power-cycle every board (public boards; about an hour per site)"
+        description: "With audit: also upload a bitstream to and power-cycle the boards named in boards (required; public boards)"
         default: false
         type: boolean
       ignore_deploy_hold:
@@ -361,7 +361,8 @@ jobs:
   audit:
     # Every board at the site, one row per board, in the job summary. Only by
     # hand. Without audit_disruptive it changes nothing on the boards; with it,
-    # it power-cycles every board and takes the best part of an hour.
+    # it reprograms and power-cycles the boards named in boards, and only those
+    # (the suite stops a disruptive run that names none).
     if: ${{ inputs.audit && needs.plan.outputs.due == 'true' }}
     needs: [unit, plan]
     runs-on: ubuntu-latest
