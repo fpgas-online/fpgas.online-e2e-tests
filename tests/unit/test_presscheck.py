@@ -107,17 +107,17 @@ def test_the_refusal_is_neither_an_assertion_nor_a_busy_terminal():
     assert not issubclass(presscheck.InUseBeforePress, (AssertionError, TerminalBusy))
 
 
-def test_no_change_states_nothing_and_the_runs_changes_are_one_window(monkeypatch):
+def test_no_change_states_nothing_and_each_of_the_runs_changes_is_its_own_window(monkeypatch):
     monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
     monkeypatch.setattr(presscheck.time, "monotonic", lambda: 400.0)
     assert presscheck.own(BOARD.hostname) is None
     presscheck.note_own_change(BOARD.hostname, 100.0, 104.5)  # the upload: just before the POST to the answer
     presscheck.note_own_change(BOARD.hostname, 130.0, 131.0)  # the delete: just before the rm to its prompt back
-    assert presscheck.own(BOARD.hostname) == inuse.OwnChanges(100.0, 131.0)
+    assert presscheck.own(BOARD.hostname) == inuse.OwnChanges(((100.0, 104.5), (130.0, 131.0)))
     assert presscheck.own("pi-sw2-p31") is None  # per board
     session = Session(IDLE)
     presscheck.check_before_press(session, "the Reset")
-    assert session.log[-1][2] == inuse.OwnChanges(100.0, 131.0)  # stated to the check
+    assert session.log[-1][2] == inuse.OwnChanges(((100.0, 104.5), (130.0, 131.0)))  # stated to the check
 
 
 def test_a_line_with_the_runs_window_adds_nothing_of_its_own(fresh, monkeypatch):
@@ -131,14 +131,16 @@ def test_a_line_with_the_runs_window_adds_nothing_of_its_own(fresh, monkeypatch)
     assert line.endswith(f": before the Reset: in use? {stated.said()}")
 
 
-@pytest.mark.parametrize(("start", "end", "why"), [
-    (100.0, 230.0, "longer than the tool's 120 s"),
-    (10.0, 20.0, "before the run began"),
+@pytest.mark.parametrize(("changes", "why"), [
+    ([(100.0, 230.0)], "longer than the tool's 120 s"),
+    ([(10.0, 20.0)], "before the run began"),
+    ([(100.0, 160.0), (200.0, 255.0)], "together cover 125.0 s"),
 ])
-def test_a_window_the_tool_would_refuse_fails_before_anything_is_typed(fresh, monkeypatch, start, end, why):
+def test_windows_the_tool_would_refuse_fail_before_anything_is_typed(fresh, monkeypatch, changes, why):
     monkeypatch.setattr(presscheck, "_RUN_STARTED", 50.0)
     monkeypatch.setattr(presscheck.time, "monotonic", lambda: 1000.0)  # not this machine's clock: CI's is small
-    presscheck.note_own_change(BOARD.hostname, start, end)
+    for start, end in changes:
+        presscheck.note_own_change(BOARD.hostname, start, end)
     session = Session(IDLE)
     with pytest.raises(AssertionError, match=f"could not state the run's own ~/Uploads changes: .*{why}"):
         presscheck.check_before_press(session, "the Reset")
