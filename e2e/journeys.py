@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from e2e import acorn, ipv6, loader, pagestate, presscheck, presslog, releasefixtures
+from e2e import acorn, inuse, ipv6, loader, pagestate, presscheck, presslog, releasefixtures
 from e2e.camera import CameraNotShown, ClockOrder, box_verdict, player_name
 from e2e.evidence import EvidenceLog
 from e2e.picker import named
@@ -38,7 +38,7 @@ from e2e.sshclient import (
     log_in_with_the_printed_command,
     said_unknown_terminal,
 )
-from e2e.terminal import TMUX_STARTED, TerminalNotOwn
+from e2e.terminal import TMUX_STARTED, TerminalBusy, TerminalNotOwn
 
 # /proc/uptime is exactly two floats on one line: seconds up, seconds idle.
 # Anchored, because an unanchored number picks up the clock in the prompt
@@ -521,6 +521,7 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
     pressed: list[float] = []  # the click's time, once the Reset was pressed
     try:
         _reset_and_boot(session, evidence, before, cycles, pressed)
+        read_the_card_after_the_reset(session, evidence, watch, cycles)
     finally:
         samples = watch.stop()
         ok, detail = registry_verdict(samples)
@@ -537,6 +538,72 @@ def reset_power_cycles_the_board(session: BoardSession, evidence: EvidenceLog) -
             evidence.claim(
                 "the board list did not offer the board from the power cut until the registry offered it again",
                 ok, detail=detail)
+
+
+# The Acorn card's own reading after a Reset (e2e-tests issue 168): what it is called in the press log and the evidence,
+# and how long the registry may take, after the uptime read, to show the board's new boot checked.
+CARD_READ = "the PCIe read after the Reset"
+CARD_BACK = "the card is back on the PCIe bus after the Reset"
+REGISTRY_BACK_WAIT = 180.0
+
+
+def back_after(sample, cut: datetime.datetime) -> bool:
+    """Is this registry read the board's new boot, checked: operational, offered, check "pass" set after the cut?"""
+    return (not sample.error and sample.offered is True and sample.condition == "operational"
+            and sample.check == "pass" and sample.check_at is not None and sample.check_at >= cut)
+
+
+def _card_not_read(session: BoardSession, why: str) -> None:
+    """The card was not read, because typing on the board then could reach someone: said in the log and the press
+    log (the daily run's summary, as a "checked:" line: it is no press), and no claim either way."""
+    presslog.record(f"{named(session.board)}: {CARD_READ}: not read at {inuse.now_utc()}: {why}")
+
+
+def read_the_card_after_the_reset(session: BoardSession, evidence: EvidenceLog, watch, cycles: list) -> None:
+    """For a board the run would load (an Acorn CLE-215+, acorn_fixture_for), the card's own reading after the Reset:
+    load.md step 2's listing (acorn.IDENTIFY), judged by acorn.identify, once and only once. Nothing else is typed:
+    no detach, no rescan, no load, no write.
+
+    In order: the gateway's cut must have been read, so that the registry's new boot can be told from its old one;
+    the registry watch must show the board back (back_after) within REGISTRY_BACK_WAIT, or the card is not read and
+    that fails; the run's terminal must be in its own window, and the board must read idle at the in-use check just
+    before the listing (require_may_disrupt), or nothing is typed, which is said and is no claim (not a skip: the
+    Reset was pressed, PR 159). A card that is not listed, or not the design on a CLE-215+, fails the Reset test.
+    """
+    board, terminal = session.board, session.terminal
+    if acorn_fixture_for(board) is None:
+        return
+    if not cycles:
+        evidence.ground_truth(CARD_BACK, False, detail="not read: the gateway's off line was not read, so the "
+                              "registry's new boot cannot be told from the boot before the Reset")
+        return
+    near = watch.samples[0].at if watch.samples and watch.samples[0].at else datetime.datetime.now(datetime.UTC)
+    cut = cut_time(cycles[0].off_at, near)
+    back = watch.wait_for(lambda s: back_after(s, cut), REGISTRY_BACK_WAIT)
+    if back is None:
+        last = watch.samples[-1].said() if watch.samples else "no read"
+        evidence.ground_truth(CARD_BACK, False, detail=(
+            f"not read: the registry did not show the board operational, offered and checked after the cut within "
+            f"REGISTRY_BACK_WAIT ({REGISTRY_BACK_WAIT:.0f} s) of the uptime read; its last read: {last}"))
+        return
+    joined = terminal.joined_window()
+    if joined is not None:
+        _card_not_read(session, f"the run's terminal is not in a window of its own ({joined}), so nothing was typed")
+        return
+    try:
+        require_may_disrupt(session, CARD_READ)
+        seen = terminal.run(acorn.IDENTIFY)
+    except (presscheck.InUseBeforePress, TerminalBusy) as exc:  # a visitor on the board, or on the shell's line
+        _card_not_read(session, f"{exc}; so the listing was not typed")
+        return
+    except DisruptionRefused as exc:
+        evidence.ground_truth(CARD_BACK, False, detail=f"not read: {exc}")
+        return
+    ok, detail = acorn.identify(seen.text)
+    shown = " | ".join(line.strip() for line in seen.text.splitlines() if line.strip()) or "nothing"
+    evidence.ground_truth(CARD_BACK, ok, detail=(
+        f"`{acorn.IDENTIFY}` printed {quoted(shown)}; expected acorn.DESIGN_ID with acorn.CLE215P_SUBSYSTEM "
+        f"(acorn.identify): {detail}; the registry showed the new boot checked at {back.said()}"))
 
 
 def registry_offered(cycles: list[pagestate.PowerCycle], samples: list) -> tuple[bool, str]:
