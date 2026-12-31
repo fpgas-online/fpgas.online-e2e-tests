@@ -221,6 +221,8 @@ class Session:
 
     def close(self, failed=False):
         print(f"[close] {{self.board.hostname}} failed={{failed}}")
+        if self.board.hostname in {close_raises!r}:
+            raise RuntimeError(f"Target page, context or browser has been closed ({{self.board.hostname}})")
         return []
 
 
@@ -283,6 +285,7 @@ def _nested(
     joined=None,
     resolved=None,
     left_by_host=None,
+    close_raises=(),
 ):
     pytester.makeconftest(
         CONFTEST.format(
@@ -297,6 +300,7 @@ def _nested(
             wanted=set(wanted),
             left=left,
             left_by_host=left_by_host or {},
+            close_raises=set(close_raises),
             busy_hosts=set(busy_hosts),
             joined=joined,
             resolved=resolved or {},
@@ -694,3 +698,35 @@ def test_a_window_left_on_a_later_board_keeps_the_recordings_of_the_boards_befor
     assert "[close] pi-sw2-p47 failed=True" in out
     assert "[close] pi-sw2-p46 failed=True" in out
     assert out.index("the web terminal " + said) < out.index("[close] pi-sw2-p47")
+
+
+def test_a_close_that_raises_still_closes_the_pages_after_it_and_is_the_error(pytester):
+    """Issue 46: the first board's close raises; the second board's page is still closed, and the close's error is
+    the teardown's error."""
+    result = _nested(pytester, "None", busy_hosts={"pi-sw2-p47"}, close_raises={"pi-sw2-p47"})
+    result.assert_outcomes(passed=1, errors=1)
+    out = result.stdout.str()
+    assert "[close] pi-sw2-p46 failed=False" in out
+    order = [out.index(line) for line in ("[close] pi-sw2-p47", "closing the board page raised", "[close] pi-sw2-p46")]
+    assert order == sorted(order), out
+    result.stdout.fnmatch_lines(["*RuntimeError: Target page, context or browser has been closed (pi-sw2-p47)*"])
+
+
+def test_a_window_left_behind_is_the_error_even_when_a_close_raises(pytester):
+    """Issue 46: a window left on the second board is still reported, and named first, when the first board's close
+    raises; every page is closed before it is raised."""
+    said = "did not close window 4; tmux's bar now reads '[default-40:h- 4:bash*'"
+    result = _nested(
+        pytester,
+        "None",
+        busy_hosts={"pi-sw2-p47"},
+        left_by_host={"pi-sw2-p46": (False, said)},
+        close_raises={"pi-sw2-p47"},
+    )
+    result.assert_outcomes(passed=1, errors=1)
+    out = result.stdout.str()
+    assert "[close] pi-sw2-p46 failed=True" in out
+    result.stdout.fnmatch_lines(
+        ["*WindowLeftBehind: the test left its web terminal window behind on the board: *" + said
+         + "; closing * page also raised *Target page, context or browser has been closed (pi-sw2-p47)*"]
+    )

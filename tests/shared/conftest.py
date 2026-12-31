@@ -238,12 +238,24 @@ def board_page(
             if not failed:
                 picture(session)  # the error raised below fails the test: the picture shows the window left
     # Closed only once every window is known: a window left on a later board fails the test, and the recordings of
-    # the boards closed before it must be kept for that failure too.
+    # the boards closed before it must be kept for that failure too. Every page is closed even when one close raises
+    # (issue 46): the pages after it, and their recordings, are not lost, and a window left behind is still the error.
+    close_failures: list[tuple[str, BaseException]] = []
     for session in opened:
-        for kept in session.close(failed=failed or bool(left_behind)):
-            print(f"[e2e] {named(session.board)}: the board page's recording is kept: {kept}")
+        try:
+            for kept in session.close(failed=failed or bool(left_behind)):
+                print(f"[e2e] {named(session.board)}: the board page's recording is kept: {kept}")
+        except Exception as exc:  # noqa: BLE001 - the remaining pages still have to be closed
+            print(f"[e2e] {named(session.board)}: closing the board page raised {quoted(exc)}")
+            close_failures.append((named(session.board), exc))
     if left_behind:
-        raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind))
+        also = "".join(f"; closing {board}'s page also raised {quoted(exc)}" for board, exc in close_failures)
+        raise WindowLeftBehind("the test left its web terminal window behind on the board: " + "; ".join(left_behind)
+                               + also)
+    if len(close_failures) == 1:
+        raise close_failures[0][1]
+    if close_failures:
+        raise ExceptionGroup("closing the board pages raised", [exc for _, exc in close_failures])
 
 
 def _report_left_for_tidy(board, leaving: Leaving) -> None:
