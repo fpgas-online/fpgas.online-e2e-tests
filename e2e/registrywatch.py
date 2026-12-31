@@ -25,6 +25,7 @@ import json
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from e2e.site import parse_boards
@@ -294,6 +295,18 @@ class RegistryWatch:
         if self._thread is not None:
             self._thread.join(timeout=2 * TIMEOUT + PERIOD + 5)  # a round is two reads
         return list(self.samples)
+
+    def wait_for(self, done: Callable[[Sample], bool], timeout: float, poll: float = PERIOD) -> Sample | None:
+        """The newest sample once it satisfies `done`, or None if none has within `timeout` seconds. It fetches
+        nothing: it reads what the watch's own rounds read (e2e-tests issue 168)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if self.samples and done(self.samples[-1]):
+                return self.samples[-1]
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            time.sleep(min(poll, remaining))
 
     def _run(self) -> None:
         began = time.monotonic()
