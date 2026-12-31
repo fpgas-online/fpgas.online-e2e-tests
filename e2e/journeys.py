@@ -561,8 +561,9 @@ def _card_not_read(session: BoardSession, why: str) -> None:
 
 def read_the_card_after_the_reset(session: BoardSession, evidence: EvidenceLog, watch, cycles: list) -> None:
     """For a board the run would load (an Acorn CLE-215+, acorn_fixture_for), the card's own reading after the Reset:
-    load.md step 2's listing (acorn.IDENTIFY), judged by acorn.identify, once and only once. Nothing else is typed:
-    no detach, no rescan, no load, no write.
+    load.md step 2's listing (acorn.IDENTIFY), judged by acorn.identify, once and only once. Besides it only the in-use
+    check's own marker and its exit-status read are typed (presscheck.check_before_press, as before a press): no
+    detach, no rescan, no load, no write.
 
     In order: the gateway's cut must have been read, so that the registry's new boot can be told from its old one;
     the registry watch must show the board back (back_after) within REGISTRY_BACK_WAIT, or the card is not read and

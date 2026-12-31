@@ -197,6 +197,17 @@ def test_wait_for_reads_the_watchs_own_samples_and_gives_up_at_its_timeout():
     assert fetched == []
 
 
+def test_wait_for_returns_the_sample_it_checked_when_the_watch_appends_meanwhile():
+    """The watch's thread may append between the check and the return: the sample checked is the one returned."""
+    watch = RegistryWatch("https://welland.fpgas.online", "pi-sw2-p44", fetch=lambda url: None)
+    watch.samples = [BEFORE, BACK]
+
+    def done(sample):
+        watch.samples.append(VERIFYING)  # what the watch's thread may do just then
+        return sample is BACK
+    assert watch.wait_for(done, timeout=0.0) is BACK
+
+
 def test_the_reset_journey_reads_the_card_after_the_boot_and_before_the_watch_stops(session, monkeypatch):  # noqa: F811
     log = []
     monkeypatch.setattr(journeys, "require_may_disrupt", lambda session, press: None)

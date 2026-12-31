@@ -301,8 +301,9 @@ class RegistryWatch:
         nothing: it reads what the watch's own rounds read (e2e-tests issue 168)."""
         deadline = time.monotonic() + timeout
         while True:
-            if self.samples and done(self.samples[-1]):
-                return self.samples[-1]
+            last = self.samples[-1] if self.samples else None  # read once: the watch's thread may append meanwhile
+            if last is not None and done(last):
+                return last
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
