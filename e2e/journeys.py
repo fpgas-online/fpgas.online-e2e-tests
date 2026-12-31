@@ -549,8 +549,12 @@ REGISTRY_BACK_WAIT = 180.0
 
 def back_after(sample, cut: datetime.datetime) -> bool:
     """Is this registry read the board's new boot, checked: operational, offered, check "pass" set after the cut?"""
+    # `cut` is the start of the second the gateway's off line names, and the power went off somewhere in that second,
+    # while the registry dates its check to the fraction: a check dated within that second may precede the cut, so only
+    # one dated from the next second on is the new boot's. A new boot's check comes a boot's time later, not within it.
     return (not sample.error and sample.offered is True and sample.condition == "operational"
-            and sample.check == "pass" and sample.check_at is not None and sample.check_at >= cut)
+            and sample.check == "pass" and sample.check_at is not None
+            and sample.check_at >= cut + datetime.timedelta(seconds=1))
 
 
 def _card_not_read(session: BoardSession, why: str) -> None:
@@ -567,9 +571,10 @@ def read_the_card_after_the_reset(session: BoardSession, evidence: EvidenceLog, 
 
     In order: the gateway's cut must have been read, so that the registry's new boot can be told from its old one;
     the registry watch must show the board back (back_after) within REGISTRY_BACK_WAIT, or the card is not read and
-    that fails; the run's terminal must be in its own window, and the board must read idle at the in-use check just
-    before the listing (require_may_disrupt), or nothing is typed, which is said and is no claim (not a skip: the
-    Reset was pressed, PR 159). A card that is not listed, or not the design on a CLE-215+, fails the Reset test.
+    that fails; the run's terminal must be in its own window, or TerminalNotOwn is raised with nothing typed (a
+    failure, as everywhere, #74); and the board must read idle at the in-use check just before the listing
+    (require_may_disrupt), or the listing is not typed, which is said and is no claim (not a skip: the Reset was
+    pressed, PR 159). A card that is not listed, or not the design on a CLE-215+, fails the Reset test.
     """
     board, terminal = session.board, session.terminal
     if acorn_fixture_for(board) is None:
@@ -588,9 +593,8 @@ def read_the_card_after_the_reset(session: BoardSession, evidence: EvidenceLog, 
             f"REGISTRY_BACK_WAIT ({REGISTRY_BACK_WAIT:.0f} s) of the uptime read; its last read: {last}"))
         return
     joined = terminal.joined_window()
-    if joined is not None:
-        _card_not_read(session, f"the run's terminal is not in a window of its own ({joined}), so nothing was typed")
-        return
+    if joined is not None:  # the run's own terminal is in a window it did not make: a failure, as everywhere (#74)
+        raise TerminalNotOwn(f"before {CARD_READ}, nothing typed: {joined}")
     try:
         require_may_disrupt(session, CARD_READ)
         seen = terminal.run(acorn.IDENTIFY)

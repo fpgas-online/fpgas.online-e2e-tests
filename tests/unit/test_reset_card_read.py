@@ -14,7 +14,7 @@ from e2e import acorn, inuse, journeys, presscheck, presslog
 from e2e.board import Board
 from e2e.evidence import EvidenceLog
 from e2e.registrywatch import RegistryWatch, Sample
-from e2e.terminal import TerminalBusy
+from e2e.terminal import TerminalBusy, TerminalNotOwn
 from tests.unit.test_acorn_decisions import CLE101, CLE215P, SQRL_FACTORY, VENDOR_XDMA
 from tests.unit.test_reset_refusal import session as session  # noqa: F401 - the Reset journey's fixture
 
@@ -134,11 +134,14 @@ def test_a_busy_shell_line_types_nothing_said_and_no_claim(harness):
     assert "someone typed; so the listing was not typed" in harness.said[0]
 
 
-def test_a_terminal_not_in_its_own_window_types_nothing_and_asks_nothing(harness):
-    typed, evidence, raised = _read(harness, joined="the login joined a window it did not make")
-    assert (typed, evidence.entries, raised) == ([], [], None)
+def test_a_terminal_not_in_its_own_window_fails_as_everywhere_and_types_nothing(harness):
+    """After the run opened its own terminal, a window not its own means something is wrong: TerminalNotOwn (#74)."""
+    session, watch = harness.make(joined="the login joined a window it did not make")
+    evidence = EvidenceLog()
+    with pytest.raises(TerminalNotOwn, match="before the PCIe read after the Reset, nothing typed: the login joined"):
+        journeys.read_the_card_after_the_reset(session, evidence, watch, CYCLES)
+    assert session.terminal.typed == [] and evidence.entries == [] and harness.said == []
     assert harness.log == ["registry back?", "own window?"]  # no in-use check either: it types its marker
-    assert "did not make" in harness.said[0]
 
 
 @pytest.mark.parametrize("samples", [
@@ -181,6 +184,12 @@ def test_any_board_the_run_would_not_load_is_left_alone(harness, fpga_board):
     (Sample(t=1.0, condition="checking", offered=True, check="pass", at=BACK.at, check_at=BACK.check_at), False),
     (Sample(t=1.0, condition="operational", offered=True, check="pass", at=BACK.at), False),  # no check time
     (Sample(t=1.0, error="HTTPError 502", at=BACK.at), False),
+    # The boundary: the power went off somewhere in the off line's second, so a check dated within it may precede it.
+    (Sample(t=1.0, condition="operational", offered=True, check="pass", at=BACK.at, check_at=CUT), False),
+    (Sample(t=1.0, condition="operational", offered=True, check="pass", at=BACK.at,
+            check_at=CUT + datetime.timedelta(milliseconds=999)), False),
+    (Sample(t=1.0, condition="operational", offered=True, check="pass", at=BACK.at,
+            check_at=CUT + datetime.timedelta(seconds=1)), True),
 ])
 def test_back_after_is_the_new_boot_checked(sample, back):
     assert journeys.back_after(sample, CUT) is back

@@ -357,14 +357,15 @@ deploy holds welland, and by nothing else.
     108).
   - on a board the run would load, an Acorn CLE-215+ only, that the card is back on the PCIe bus. Once the terminal
     works again, it waits up to `REGISTRY_BACK_WAIT` for the registry to show the board's new boot checked: operational,
-    offered, check "pass", its check dated after the cut. Then the board's in-use check, as before a press, and then one
-    command in the run's own terminal, the load page's own listing (`e2e.acorn.IDENTIFY`). The listing must show the
-    design on a CLE-215+, as before a load (`e2e.acorn.identify`). It is typed once; besides it only the in-use check's
-    own marker and its exit-status read are typed, as before a press: no load, no rescan, no write. A card not listed,
-    or not the design, fails the Reset; so does a registry that does not show the new boot in time, and then nothing is
-    typed. A board in use at the check or a busy shell line types no listing, and a terminal not in its own window types
-    nothing at all: that is said in the log and the day's summary, with no result either way (fpgas.online-e2e-tests
-    issue 168). Every other board types nothing more.
+    offered, check "pass", its check dated after the second the gateway's off line names. Then the board's in-use check,
+    as before a press, and then one command in the run's own terminal, the load page's own listing
+    (`e2e.acorn.IDENTIFY`). The listing must show the design on a CLE-215+, as before a load (`e2e.acorn.identify`). It
+    is typed once; besides it only the in-use check's own marker and its exit-status read are typed, as before a press:
+    no load, no rescan, no write. A card not listed, or not the design, fails the Reset; so does a registry that does
+    not show the new boot in time, and then nothing is typed; so does a terminal no longer in the run's own window, with
+    nothing typed, as everywhere in the suite. A board in use at the check, or a busy shell line, types no listing: that
+    is said in the log and the day's summary, with no result either way (fpgas.online-e2e-tests issue 168). Every other
+    board types nothing more.
 - **The release of a board's address lease at a Reset.** The browser test does not see it. The gateway's own tests in
   fpgas.online-poe cover it: `tests/test_snmp_switch.py` and `tests/test_leave_off.py` for the release a power
   cycle makes, and `tests/test_release.py` for the release command.
