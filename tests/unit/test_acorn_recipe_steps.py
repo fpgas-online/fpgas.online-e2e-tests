@@ -8,7 +8,6 @@ from tests.unit.test_acorn_recipe import (
     CLEANUP,
     ECHO,
     LISTED,
-    LOADED,
     LOADER,
     NOT_CONFIGURED,
     FakeTerminal,
@@ -193,9 +192,6 @@ def test_a_pins_command_that_never_returns_after_a_failed_load_reports_the_load_
 
 # -- the loader's whole capture line (e2e-tests issue 132) -----------------------------------------------------------
 
-# A load that printed `done 1` but ended with isc_done 0, as daily full run 52014869734 did on acorn-olive.
-ISC_DONE_0 = LOADED.replace("Shift IR 35\nir: 1 isc_done 1", "Shift IR 31\nir: 1 isc_done 0")
-
 
 def test_the_capture_line_is_recorded_as_its_own_claim():
     evidence, _ = drive(FakeTerminal())
@@ -204,13 +200,82 @@ def test_the_capture_line_is_recorded_as_its_own_claim():
     assert line[0].detail == "`Shift IR 35`, `ir: 1 isc_done 1 isc_ena 0 init 1 done 1`"
 
 
-def test_a_card_that_does_not_come_back_names_the_capture_line_and_isc_done_0():
-    terminal = FakeTerminal(replies={LOADER: ISC_DONE_0, acorn.LIST: [""]})
+# The loader's output as the daily full runs recorded it (the evidence's quoted tail, its escapes undone), on
+# acorn-olive: 53057118065 (1 Jan 2027) ended isc_done 0 and the card stayed off the bus; 52864413475 (31 Dec 2026)
+# ended isc_done 1 and the card came back on the first listing.
+_PROGRESS = (
+    "===================================        ] 84.00%\r"
+    "Load SRAM: [=============================================     ] 89.00%\r"
+    "Load SRAM: [===============================================   ] 94.00%\r"
+    "Load SRAM: [==================================================] 99.00%\r"
+    "Load SRAM: [==================================================] 100.00%\nDone\n\n\n\n"
+)
+RECORDED_ISC_DONE_0 = _PROGRESS + "Shift IR 31\n\n\n\nir: 1 isc_done 0 isc_ena 0 init 1 done 1"
+RECORDED_GOOD = _PROGRESS + "Shift IR 35\n\n\n\nir: 1 isc_done 1 isc_ena 0 init 1 done 1"
+ISC_DONE_CLAUSE = "isc_done 0, in the loader's last capture"
+
+
+def loaded_entry(evidence):
+    return [e for e in evidence.entries if e.description.startswith("openFPGALoader programmed")]
+
+
+def test_isc_done_0_with_done_1_fails_the_load_at_once_after_one_rescan():
+    terminal = FakeTerminal(replies={LOADER: RECORDED_ISC_DONE_0, acorn.LIST: [""]})
+    evidence, recorder, said = drive_failing(terminal)
+    assert "exit status 0; done 1; isc_done 0" in said
+    assert f"{ISC_DONE_CLAUSE}: `Shift IR 31`, `ir: 1 isc_done 0 isc_ena 0 init 1 done 1`" in said
+    assert "issue 132" in said and "would overturn" in said
+    assert "five" not in said  # the setting's place, not a count of loads that drifts
+    assert "did not come back" in said
+    assert after(terminal.typed, LOADER) == AFTER_A_FAILED_LOAD  # pins, wait, ONE rescan and listing, cleanup
+    assert recorder.waits == []  # not the five listings of a good load
+    assert loaded_entry(evidence) and not loaded_entry(evidence)[0].passed
+    assert not any(e.description.startswith("the card came back") for e in evidence.entries)
+
+
+def test_the_recorded_good_load_passes_as_before():
+    terminal = FakeTerminal(replies={LOADER: RECORDED_GOOD})
+    evidence, _ = drive(terminal)
+    assert evidence.failures == []
+    assert loaded_entry(evidence)[0].passed and ISC_DONE_CLAUSE not in loaded_entry(evidence)[0].detail
+
+
+def test_isc_done_0_with_the_card_back_still_fails_and_records_that_the_card_is_back():
+    """The first counterexample to the rule would be failed loudly, with the card's return in the log to judge by."""
+    terminal = FakeTerminal(replies={LOADER: RECORDED_ISC_DONE_0})  # the listing shows the card after the rescan
     evidence, _, said = drive_failing(terminal)
-    assert "the loader's last capture: `Shift IR 31`, `ir: 1 isc_done 0 isc_ena 0 init 1 done 1`" in said
-    assert "issue 132" in said
-    loaded = [e for e in evidence.entries if e.description.startswith("openFPGALoader programmed")]
-    assert loaded and loaded[0].passed  # judged by done 1 and the exit status, as before: said, not judged
+    assert ISC_DONE_CLAUSE in said
+    assert "the card is back on the bus" in said and "10ee:7021" in said
+    assert any(e.passed and e.description.startswith("after the failed load") for e in evidence.entries)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "Load SRAM: 100.00%\nDone",  # no capture line
+        "Shift IR 31\nir: 1 isc_done ? isc_ena 0 init 1 done 1",  # not readable
+        "Shift IR 31\nir: 1 isc_done 0 isc_ena 0 init 1",  # cut off before `done`
+    ],
+)
+def test_a_missing_or_unreadable_capture_line_is_not_isc_done_0_and_is_judged_as_before(output):
+    """As before the rule: loader.loaded reads no `done 1`, so the load fails, on that and not on isc_done."""
+    terminal = FakeTerminal(replies={LOADER: output})
+    _, _, said = drive_failing(terminal)
+    assert "exit status 0; no `ir: ... done N` line in the output" in said
+    assert ISC_DONE_CLAUSE not in said and "issue 132" not in said
+    assert after(terminal.typed, LOADER) == AFTER_A_FAILED_LOAD
+
+
+@pytest.mark.parametrize(
+    ("replies", "statuses", "shown"),
+    [
+        ({LOADER: NOT_CONFIGURED}, {}, "exit status 0; done 0"),  # isc_done 0 with done 0: failed by done 0 alone
+        ({LOADER: RECORDED_ISC_DONE_0}, {LOADER: 1}, "exit status 1; done 1"),  # failed by its exit status
+    ],
+)
+def test_a_load_already_failed_gets_no_isc_done_clause(replies, statuses, shown):
+    _, _, said = drive_failing(FakeTerminal(replies=replies, statuses=statuses))
+    assert shown in said and ISC_DONE_CLAUSE not in said
 
 
 def test_a_load_with_no_capture_line_fails_its_claim_too():

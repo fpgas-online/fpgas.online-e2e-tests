@@ -318,7 +318,8 @@ def load_through_the_terminal(
       3. gpiochip0 made the header's GPIO chip, as the include says, or stop. This comes before the detach, not after
          it as on the page: it does not touch the card, and a stop here then leaves the card on the bus;
       4. `may_disrupt("the detach")`, then the detach, and the GATE (`detach_gate`), or the loader is never typed;
-      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`);
+      5. the load, judged by e2e.loader.loaded (exit status 0 and `done 1`), and failed too when its capture line
+         shows `isc_done 0` (e2e-tests issue 132);
       6. once the loader returned to the prompt, loaded or not, the JTAG pins put back to inputs (`RELEASE_PINS`),
          its exit status read; after a failed load, the wait, one rescan and listing, recorded, then the failure;
       7. the wait (`sleep 1`), the rescan, and the listing until it shows the design's ID, RESCAN_TRIES times; then
@@ -423,6 +424,14 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
     programming = terminal.run(load_command(path), timeout=LOAD_TIMEOUT)
     status, status_detail = terminal.exit_status()
     loaded, loaded_detail = loader.loaded(programming.text, status)
+    # The whole capture line (e2e-tests issue 132), read here so that the load is judged by it too. ISC_DONE low with
+    # DONE high fails the load at once: no recorded load that ended so brought the card back (the record is issue
+    # 132's). Only that: a line that is missing or cannot be read is judged by loader.loaded alone, as before (no
+    # `done 1` read, so a failed load). The plain loads of other boards (journeys.py) keep loader.loaded alone.
+    seen = loader.capture(programming.text)
+    captured = loader.describe(seen)
+    if loaded and seen is not None and seen.isc_done == 0:
+        loaded, loaded_detail = False, f"{loaded_detail}; isc_done 0, in the loader's last capture: {captured}"
     # load.md step 6, whatever the load did: the loader drove the pins either way. A command that cannot be typed or
     # does not return is folded into what is reported, never raised over the load's own result (the load is judged
     # next, with its output); after it nothing more is typed but the cleanup.
@@ -436,8 +445,6 @@ def _gated_load_and_rescan(terminal, evidence: EvidenceLog, path: str, wait) -> 
         pins_status, pins_lost = None, exc
         pins = f"`{RELEASE_PINS}` (load.md step 6) could not be typed or did not return ({exc}); {OFF_THE_BUS}"
     # The whole capture line, as its own record (e2e-tests issue 132): what a recurrence needs, from the log alone.
-    seen = loader.capture(programming.text)
-    captured = loader.describe(seen)
     evidence.claim(
         "openFPGALoader printed its last capture line (isc_done, isc_ena, init, done)",
         seen is not None,
