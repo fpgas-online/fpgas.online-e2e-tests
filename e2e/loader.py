@@ -89,13 +89,12 @@ def _agrees(value: int, ir: int, bits: dict[str, int]) -> bool:
     return value & 0x3F == spelled
 
 
-# e2e-tests issue 132: one load ended `isc_done 0 ... done 1` (Shift IR 31) and its card stayed off the PCIe bus. The
-# sentence is bounded by the record it rests on (issue 124's comment of five loads), so that a later load which shows
-# isc_done 0 and brings the card back is never told the opposite by its own evidence. One case is not a rule, so this
-# is said, not judged.
+# e2e-tests issue 132: loads that ended `isc_done 0 ... done 1` (Shift IR 31) left the card off the PCIe bus, and no
+# recorded load that ended so brought it back, so the Acorn recipe (e2e.acorn) fails such a load at once. The sentence
+# names where the record is kept, not how many loads it holds, and what would overturn the rule.
 ISC_DONE_0 = (
-    "isc_done 0 with done 1: in the record of five loads to 26 Dec 2026, every load that brought the card back had "
-    "isc_done 1, and the one with isc_done 0 left it off the bus (fpgas.online-e2e-tests issue 132)"
+    "isc_done 0 with done 1: the Acorn load fails on it, as no load recorded in fpgas.online-e2e-tests issue 132 that "
+    "ended so brought the card back; one that did would overturn that"
 )
 
 
